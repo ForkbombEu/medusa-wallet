@@ -1,5 +1,5 @@
 import type { OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
-import type { TxCodeSpec } from '../errors.js'
+import { OfferResolutionError, type TxCodeSpec } from '../errors.js'
 
 const PRE_AUTHORIZED_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
 
@@ -24,6 +24,15 @@ export interface ResolvedOffer {
 const credoOffers = new WeakMap<ResolvedOffer, OpenId4VciResolvedCredentialOffer>()
 
 export function toResolvedOffer(credo: OpenId4VciResolvedCredentialOffer): ResolvedOffer {
+  // Credo drops offered ids the issuer metadata does not define; an offer left with nothing to request is broken.
+  const offeredIds = credo.credentialOfferPayload.credential_configuration_ids ?? []
+  if (offeredIds.length === 0) throw new OfferResolutionError('The offer names no credential configuration')
+  const undefinedIds = offeredIds.filter((id) => !Object.hasOwn(credo.offeredCredentialConfigurations, id))
+  if (undefinedIds.length > 0) {
+    throw new OfferResolutionError(
+      `The issuer metadata does not define the offered credential configuration(s): ${undefinedIds.join(', ')}`,
+    )
+  }
   const grants = credo.credentialOfferPayload.grants ?? {}
   const preAuthorized = grants[PRE_AUTHORIZED_GRANT]
   const authorizationCode = grants.authorization_code
