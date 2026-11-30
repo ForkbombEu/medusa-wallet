@@ -17,6 +17,18 @@ export interface SessionOptions {
   fixture_id?: string
   document_number?: string
   evidence_mode?: 'redacted' | 'full'
+  /** Test-only: RFC 6901 JSON Pointer edits to the by-value offer. */
+  offer_mutation?: { set?: Record<string, unknown>; unset?: string[] }
+  /** Test-only: replaces what the wallet receives from the PAR or Credential Endpoint. */
+  issuance_response_scenario?: { par?: EndpointResponseScenario; credential?: EndpointResponseScenario }
+}
+
+export interface EndpointResponseScenario {
+  status?: number
+  content_type?: string
+  body?: string
+  extra_parameters?: Record<string, unknown>
+  omit_parameters?: string[]
 }
 
 export interface IssuanceSessionOptions extends SessionOptions {
