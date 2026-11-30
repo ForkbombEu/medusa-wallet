@@ -7,11 +7,14 @@ import { IssuanceError, OfferResolutionError, openWallet, TxCodeRequiredError, t
 import { toResolvedOffer } from '../src/issuance/offer.js'
 
 // Just enough of Credo's resolved offer for medusa's mapping and pre-flight checks.
-function credoOffer(grants: Record<string, unknown>): OpenId4VciResolvedCredentialOffer {
+function credoOffer(
+  grants: Record<string, unknown>,
+  credentialConfigurationIds = ['pid-sd-jwt'],
+): OpenId4VciResolvedCredentialOffer {
   return {
     credentialOfferPayload: {
       credential_issuer: 'https://issuer.medusa.test',
-      credential_configuration_ids: ['pid-sd-jwt'],
+      credential_configuration_ids: credentialConfigurationIds,
       grants,
     },
     offeredCredentialConfigurations: { 'pid-sd-jwt': { format: 'dc+sd-jwt', vct: 'urn:eudi:pid:1' } },
@@ -53,6 +56,14 @@ describe('issuance', () => {
         authorizationCode: { issuerState: 'state-1' },
       },
     })
+  })
+
+  it('rejects an offer that names no credential configuration', () => {
+    expect(() => toResolvedOffer(credoOffer({}, []))).toThrow(OfferResolutionError)
+  })
+
+  it('rejects an offer naming a configuration the issuer metadata does not define', () => {
+    expect(() => toResolvedOffer(credoOffer({}, ['pid-sd-jwt', 'unknown']))).toThrow(/unknown/)
   })
 
   it('rejects an offer that is not a credential offer', async () => {

@@ -24,3 +24,4 @@ medusa is a holder wallet for testing issuers and verifiers. It claims no confor
 - The key attestation profile (ARF/HAIP): which `key_storage` and `user_authentication` values issuers expect. medusa claims `iso_18045_moderate` for both; capture-wallet accepts it.
 - The `attestation` proof type (key attestation carrying the `c_nonce`) is not implemented; medusa always sends `jwt` proofs.
 - The wallet attestation profile (`attest_jwt_client_auth`), not implemented.
+- Deferred issuance (Deferred Credential Endpoint) is not implemented: a deferred response (`transaction_id`) fails with `IssuanceError`.
