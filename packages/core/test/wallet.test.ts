@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DateOnly } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   CredentialNotFoundError,
@@ -71,6 +72,20 @@ describe('wallet', () => {
       validFrom: new Date('2026-01-01T00:00:00Z'),
       expiresAt: new Date('2036-01-01T00:00:00Z'),
       raw,
+    })
+  })
+
+  it('decodes mdoc full-dates and nested maps into plain values', async () => {
+    const raw = await issuer.mdoc({
+      birth_date: new DateOnly('1990-01-01'),
+      place_of_birth: new Map([['locality', 'München']]),
+      nationality: ['FR', 'DE'],
+    })
+
+    const { claims } = await wallet.credentials.import(raw)
+
+    expect(claims).toEqual({
+      [PID_DOCTYPE]: { birth_date: '1990-01-01', place_of_birth: { locality: 'München' }, nationality: ['FR', 'DE'] },
     })
   })
 
