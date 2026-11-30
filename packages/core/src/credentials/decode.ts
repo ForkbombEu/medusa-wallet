@@ -1,4 +1,4 @@
-import { type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
+import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
 import type { Credential } from './types.js'
 
 // Registered JWT and SD-JWT VC claims that Credential surfaces as fields (or that bind the holder).
@@ -24,6 +24,19 @@ export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
   }
 }
 
+// mdoc element values arrive CBOR-decoded: maps as Map and full-dates (tag 1004) as Credo's DateOnly.
+// Frontends get plain values instead: objects and `YYYY-MM-DD` strings. Byte strings stay Uint8Array.
+function plainValue(value: unknown): unknown {
+  if (value instanceof DateOnly) return value.toString()
+  if (value instanceof Map)
+    return Object.fromEntries([...value].map(([key, entry]) => [String(key), plainValue(entry)]))
+  if (Array.isArray(value)) return value.map(plainValue)
+  if (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, plainValue(entry)]))
+  }
+  return value
+}
+
 export function decodeMdocRecord(record: MdocRecord): Credential {
   const mdoc = record.firstCredential
   const { signed, validFrom, validUntil } = mdoc.validityInfo
@@ -32,7 +45,7 @@ export function decodeMdocRecord(record: MdocRecord): Credential {
     format: 'mso_mdoc',
     type: mdoc.docType,
     issuer: X509Certificate.fromRawCertificate(mdoc.signingCertificate).subject,
-    claims: mdoc.issuerSignedNamespaces,
+    claims: plainValue(mdoc.issuerSignedNamespaces) as Record<string, unknown>,
     issuedAt: signed,
     validFrom,
     expiresAt: validUntil,
