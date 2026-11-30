@@ -82,7 +82,18 @@ capture-wallet's start page has an "Advanced" section: `POST /sessions` options 
 | `document_number`                        | `MEDUSA-42`                                                                                                                         | the stored `document_number`                                            |
 | `evidence_mode`                          | `full`                                                                                                                              | base assertions; the session page shows unredacted evidence             |
 
-Not run yet: `status_list_enabled` and `status_reference` (medusa does not trust the status list signer, which uses a different chain from the issuer), and the test-only scenarios `offer_mutation` and `issuance_response_scenario`, which call for negative tests.
+Not run yet: `status_list_enabled` and `status_reference`. medusa does not trust the status list signer, which uses a different chain from the issuer.
+
+### Misbehaving issuer
+
+capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.credential` replaces the Credential Endpoint response. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:
+
+- medusa throws the expected typed error (`OfferResolutionError`, `IssuanceError`, `TxCodeRequiredError`), at the expected step: resolving the offer, or receiving with it
+- `IssuanceError.response` carries the issuer's error body where it sent one (e.g. `{ "error": "invalid_grant" }`)
+- nothing is stored
+- capture-wallet logged `issuance_response_scenario_applied`, for response scenarios
+
+The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). PAR scenarios wait for the authorization code flow.
 
 ## Writing an e2e test
 
