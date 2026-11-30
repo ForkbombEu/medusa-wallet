@@ -10,13 +10,16 @@ import {
   getSession,
   getSessionEvents,
   type IssuerCase,
+  type SessionOptions,
 } from './support/capture-wallet.js'
 import { expectedType } from './support/issuer-matrix.js'
+import { representativeCases, type SessionVariant, variantsFor } from './support/session-variants.js'
 
 // Discovered at collection time so each combination is its own test: a new capture-wallet issuer or
 // configuration is exercised without touching this file.
 const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
 const issuerIds = [...new Set(cases.map((issuerCase) => issuerCase.issuerId))]
+const representatives = representativeCases(cases)
 
 describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
   let dir: string
@@ -49,16 +52,42 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       it(name, () => receivesAndStores(wallet, issuerCase))
     }
   })
+
+  describe('session options', () => {
+    it('has a representative configuration for each format', () => {
+      expect(representatives.map((representative) => representative.configuration.format)).toEqual([
+        'dc+sd-jwt',
+        'mso_mdoc',
+      ])
+    })
+
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        for (const variant of variantsFor(representative.configuration.format)) {
+          it(variant.name, () => receivesVariant(wallet, representative, variant))
+        }
+      },
+    )
+  })
 })
 
-async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: SessionVariant): Promise<void> {
+  const credential = await receivesAndStores(wallet, issuerCase, variant.options)
+  const claims = variant.claims?.[issuerCase.configuration.format as keyof typeof variant.claims]
+  if (claims) expect(credential?.claims).toMatchObject(claims)
+}
+
+async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options: SessionOptions = {}) {
   const { format } = issuerCase.configuration
   const type = expectedType(issuerCase.configuration)
   const session = await createIssuanceSession({
     issuer_configuration_id: issuerCase.issuerId,
     credential_configuration_id: issuerCase.configurationId,
     flow: issuerCase.flow,
+    ...options,
   })
+  expect(session.deeplink.startsWith(options.offer_scheme ?? 'openid-credential-offer://')).toBe(true)
 
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
@@ -76,4 +105,5 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase): Promis
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)
   expect(issuerStates.at(-1)).toBe('Completed')
+  return credential
 }
