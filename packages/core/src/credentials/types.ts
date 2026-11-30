@@ -10,7 +10,8 @@ export interface Credential {
   issuer: string | undefined
   /**
    * Subject claims. SD-JWT VC: the disclosed payload without the
-   * registered/metadata claims surfaced as fields here. mdoc: elements grouped by namespace.
+   * registered/metadata claims surfaced as fields here. mdoc: elements grouped by namespace,
+   * with CBOR maps as objects, full-dates as `YYYY-MM-DD` strings and byte strings as Uint8Array.
    */
   claims: Record<string, unknown>
   issuedAt: Date | undefined
