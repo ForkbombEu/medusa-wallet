@@ -9,11 +9,20 @@ import {
 /** Minimal client for capture-wallet's session API, used by e2e tests to create flows and read evidence. */
 export const captureWalletUrl = process.env.CAPTURE_WALLET_URL?.replace(/\/$/, '')
 
-export interface IssuanceSessionOptions {
+/** `POST /sessions` options beyond the issuer, configuration and flow; see `$CAPTURE_WALLET_URL/openapi.json`. */
+export interface SessionOptions {
+  credential_offer_mode?: 'credential_offer' | 'credential_offer_uri'
+  offer_scheme?: 'openid-credential-offer://' | 'eu-eaa-offer://' | 'haip-vci://'
+  digest_algorithm?: 'sha-256' | 'sha-384' | 'sha-512'
+  fixture_id?: string
+  document_number?: string
+  evidence_mode?: 'redacted' | 'full'
+}
+
+export interface IssuanceSessionOptions extends SessionOptions {
   issuer_configuration_id: string
   credential_configuration_id: string
   flow?: Flow
-  credential_offer_mode?: 'credential_offer' | 'credential_offer_uri'
 }
 
 export interface IssuanceSession {

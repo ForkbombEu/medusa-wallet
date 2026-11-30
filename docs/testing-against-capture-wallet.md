@@ -70,6 +70,20 @@ CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm vitest run --project e
 
 A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability (next: auth code), relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
 
+### Session options
+
+capture-wallet's start page has an "Advanced" section: `POST /sessions` options that change what the wallet receives without changing the credential configuration. The suite runs them on one representative configuration per format, the first runnable pre-authorized PID (SD-JWT VC `urn:eudi:pid:1`, mdoc `eu.europa.ec.eudi.pid.1`), instead of on every configuration. The variants live in `packages/core/test/support/session-variants.ts`:
+
+| Option                                   | Values run                                                                                                                          | Asserted                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `credential_offer_mode` × `offer_scheme` | by value and by reference × `openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://` (the by-value default is the base suite) | the deeplink scheme, then the base assertions                           |
+| `digest_algorithm` (SD-JWT VC only)      | `sha-384`, `sha-512`                                                                                                                | base assertions                                                         |
+| `fixture_id`                             | all 9 PID fixtures                                                                                                                  | the claim each fixture changes (e.g. `ROSSI`, `München`, `["FR","DE"]`) |
+| `document_number`                        | `MEDUSA-42`                                                                                                                         | the stored `document_number`                                            |
+| `evidence_mode`                          | `full`                                                                                                                              | base assertions; the session page shows unredacted evidence             |
+
+Not run yet: `status_list_enabled` and `status_reference` (medusa does not trust the status list signer, which uses a different chain from the issuer), and the test-only scenarios `offer_mutation` and `issuance_response_scenario`, which call for negative tests.
+
 ## Writing an e2e test
 
 Create sessions with `createIssuanceSession` (`packages/core/test/support/capture-wallet.ts`). It prints each session's browser page, `capture-wallet session <id>: $CAPTURE_WALLET_URL/ui/sessions/<id>`, under the test name, so any run (local or CI) can be inspected in capture-wallet's UI. Vitest hides output from passing tests when it detects an AI agent (`CLAUDECODE`, `AI_AGENT`); pass `--silent=false` there.
