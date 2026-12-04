@@ -9,7 +9,7 @@ async function paste(text = 'openid-credential-offer://?credential_offer_uri=htt
   const user = userEvent.setup()
   await user.click(screen.getByLabelText('Offer deeplink'))
   await user.paste(text)
-  await user.click(screen.getByRole('button', { name: 'Inspect' }))
+  await user.click(screen.getByRole('button', { name: 'Receive' }))
   return user
 }
 
@@ -20,46 +20,28 @@ function setup(proxyUrl = 'https://it.proxy.credimi.io/') {
 }
 
 describe('Receive', () => {
-  it('disables Inspect until there is an offer', () => {
+  it('disables Receive until there is an offer', () => {
     setup()
-    expect((screen.getByRole('button', { name: 'Inspect' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Receive' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Inspect' })).toBeNull()
   })
 
-  it('inspects an offer: issuer, configurations and grants', async () => {
+  it('asks for the transaction code the offer declares before calling the issuer', async () => {
     const { stub } = setup()
-    stub.resolveOffer.mockResolvedValue(
-      offer({
-        credentialConfigurations: [
-          { id: 'pid-sd-jwt', format: 'dc+sd-jwt', type: 'urn:eudi:pid:1' },
-          { id: 'mdl', format: 'mso_mdoc', type: 'org.iso.18013.5.1.mDL' },
-        ],
-      }),
-    )
-    await paste('  haip-vci://?credential_offer=abc  ')
+    const resolved = offer({ grants: { preAuthorizedCode: { txCode: { inputMode: 'numeric', length: 4 } } } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = await paste()
 
-    expect(await screen.findByText('https://issuer.example')).toBeTruthy()
-    expect(stub.resolveOffer).toHaveBeenCalledWith('  haip-vci://?credential_offer=abc  ')
-    const table = screen.getByRole('table', { name: 'Offered credential configurations' })
-    expect(within(table).getByText('pid-sd-jwt')).toBeTruthy()
-    expect(within(table).getByText('SD-JWT VC')).toBeTruthy()
-    expect(within(table).getByText('mDoc')).toBeTruthy()
-    expect(within(table).getByText('org.iso.18013.5.1.mDL')).toBeTruthy()
-    expect(screen.getByText('Offered')).toBeTruthy()
-    expect(screen.getByText('Not offered')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Receive' })).toBeTruthy()
-  })
+    const input = await screen.findByLabelText('Transaction code')
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
+    expect(screen.getByText('4 digits')).toBeTruthy()
+    await user.type(input, '1234')
+    await user.click(screen.getByRole('button', { name: 'Receive with code' }))
 
-  it('says when a type is not declared and when a tx_code is needed', async () => {
-    const { stub } = setup()
-    stub.resolveOffer.mockResolvedValue(
-      offer({
-        credentialConfigurations: [{ id: 'x', format: 'jwt_vc_json', type: undefined }],
-        grants: { preAuthorizedCode: { txCode: { length: 4 } } },
-      }),
-    )
-    await paste()
-    expect(await screen.findByText('Offered, requires a transaction code')).toBeTruthy()
-    expect(screen.getByText('—')).toBeTruthy()
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledTimes(1)
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { txCode: '1234' })
   })
 
   it('offers nothing to receive when only the authorization code grant is present', async () => {
@@ -67,8 +49,7 @@ describe('Receive', () => {
     stub.resolveOffer.mockResolvedValue(offer({ grants: { authorizationCode: { issuerState: undefined } } }))
     await paste()
     expect(await screen.findByText('Nothing to receive here')).toBeTruthy()
-    expect(screen.getByText('Offered, not supported yet')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Receive' })).toBeNull()
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
   })
 
   it('receives with the pre-authorized flow and links to the new credential', async () => {
@@ -76,10 +57,10 @@ describe('Receive', () => {
     const resolved = offer()
     stub.resolveOffer.mockResolvedValue(resolved)
     stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
-    const user = await paste()
-    await user.click(await screen.findByRole('button', { name: 'Receive' }))
+    await paste('  haip-vci://?credential_offer=abc  ')
 
     expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.resolveOffer).toHaveBeenCalledWith('  haip-vci://?credential_offer=abc  ')
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
     expect(screen.getByRole('link', { name: 'urn:eudi:pid:1' }).getAttribute('href')).toBe('#/credentials/new%20id')
     expect(screen.getByRole('link', { name: 'See all issuances ↗' }).getAttribute('href')).toBe('#/issuances')
@@ -94,7 +75,6 @@ describe('Receive', () => {
     )
     stub.exchanges.list.mockResolvedValue([exchange({ id: 'newest', status: 'failed' }), exchange()])
     const user = await paste()
-    await user.click(await screen.findByRole('button', { name: 'Receive' }))
 
     const link = await screen.findByRole('link', { name: 'See the exchange log ↗' })
     expect(link.getAttribute('href')).toBe('#/issuances/newest/log')
@@ -122,17 +102,14 @@ describe('Receive', () => {
     expect(screen.queryByRole('link', { name: 'See the exchange log ↗' })).toBeNull()
   })
 
-  it('prompts for a numeric tx_code of the stated length and retries with it', async () => {
+  it('prompts for a numeric tx_code when the issuer asks for one, and retries with it', async () => {
     const { stub } = setup()
-    const resolved = offer({
-      grants: { preAuthorizedCode: { txCode: { inputMode: 'numeric', length: 6, description: 'Sent by SMS' } } },
-    })
+    const resolved = offer()
     stub.resolveOffer.mockResolvedValue(resolved)
     stub.receivePreAuthorized
       .mockRejectedValueOnce(new TxCodeRequiredError({ inputMode: 'numeric', length: 6, description: 'Sent by SMS' }))
       .mockResolvedValueOnce([credential(), credential({ id: 'two', type: 'org.iso.18013.5.1.mDL' })])
     const user = await paste()
-    await user.click(await screen.findByRole('button', { name: 'Receive' }))
 
     const input = (await screen.findByLabelText('Transaction code')) as HTMLInputElement
     expect(screen.getByText('Sent by SMS')).toBeTruthy()
@@ -155,7 +132,6 @@ describe('Receive', () => {
     stub.resolveOffer.mockResolvedValue(offer())
     stub.receivePreAuthorized.mockRejectedValueOnce(new TxCodeRequiredError({ inputMode: 'text' }))
     const user = await paste()
-    await user.click(await screen.findByRole('button', { name: 'Receive' }))
     const input = (await screen.findByLabelText('Transaction code')) as HTMLInputElement
     expect(input.getAttribute('inputmode')).toBe('text')
     expect(input.hasAttribute('maxlength')).toBe(false)
@@ -169,7 +145,6 @@ describe('Receive', () => {
       .mockRejectedValueOnce(new TxCodeRequiredError({ inputMode: 'numeric', length: 4 }))
       .mockRejectedValueOnce(new IssuanceError('Token request failed: invalid_grant', { error: 'invalid_grant' }))
     const user = await paste()
-    await user.click(await screen.findByRole('button', { name: 'Receive' }))
     await user.type(await screen.findByLabelText('Transaction code'), '0000')
     await user.click(screen.getByRole('button', { name: 'Receive with code' }))
 
@@ -195,16 +170,17 @@ describe('Receive', () => {
     expect(message.textContent).toBe('Could not resolve the credential offer: 404\nsecond line')
     // brand/style.css keeps line breaks inside .alert-body (asserted in brand.test.ts).
     expect(message.closest('.alert-body')).toBeTruthy()
-    expect(screen.queryByText('What the issuer offers')).toBeNull()
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
   })
 
-  it('dismisses an error and clears the result when the offer is edited', async () => {
+  it('clears the result when the offer is edited', async () => {
     const { stub } = setup()
     stub.resolveOffer.mockResolvedValueOnce(offer())
+    stub.receivePreAuthorized.mockResolvedValueOnce([credential()])
     const user = await paste()
-    expect(await screen.findByText('What the issuer offers')).toBeTruthy()
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
     await user.type(screen.getByLabelText('Offer deeplink'), 'x')
-    await waitFor(() => expect(screen.queryByText('What the issuer offers')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('1 credential received')).toBeNull())
   })
 
   it('notes that requests go direct when no proxy is set', () => {

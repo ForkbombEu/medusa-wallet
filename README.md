@@ -58,7 +58,7 @@ What the wallet does, a **Receive a credential** button (verifying is coming), a
 
 ### Receive
 
-Paste an offer deeplink and press **Inspect**: the page shows the issuer, the offered credential configurations and the grants. Press **Receive** to run the pre-authorized code flow; if the issuer needs a transaction code the page asks for it. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log.
+Paste an offer deeplink and press **Receive**: the page resolves the offer and runs the pre-authorized code flow in one step; if the offer or the issuer needs a transaction code the page asks for it. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log.
 
 ### Credential
 
