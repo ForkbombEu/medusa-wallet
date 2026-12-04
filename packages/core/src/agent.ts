@@ -39,14 +39,18 @@ function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<Ve
   }
 }
 
-export function createAgent({ platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions) {
+/** `fetch` replaces the platform's, e.g. to record exchanges; it should call the platform's in turn. */
+export function createAgent(
+  { platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions,
+  fetch: typeof globalThis.fetch = platform.dependencies.fetch,
+) {
   return new Agent({
     config: {
       logger: new ConsoleLogger(LogLevel.Off),
       allowInsecureHttpUrls: allowInsecureHttp,
       getTrustedIssuersForVerification: trustedIssuers(trust),
     },
-    dependencies: platform.dependencies,
+    dependencies: { ...platform.dependencies, fetch },
     modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
   })
 }

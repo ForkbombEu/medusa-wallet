@@ -17,6 +17,19 @@ export {
   UnsupportedCredentialError,
   WalletOpenError,
 } from './errors.js'
+export type {
+  Exchange,
+  ExchangeError,
+  ExchangeFilter,
+  ExchangeKind,
+  ExchangeLog,
+  ExchangeMessage,
+  ExchangeRequest,
+  ExchangeResponse,
+  ExchangeStatus,
+  ExchangeStep,
+  ExchangeStepName,
+} from './exchanges/types.js'
 export {
   type AuthorizationOptions,
   type AuthorizationSession,

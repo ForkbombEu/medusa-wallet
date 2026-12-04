@@ -42,6 +42,8 @@ export interface AuthorizationSession {
   dpop: { alg: string; jwk: Record<string, unknown> } | undefined
   /** The resolved offer and issuer metadata, so completing needs no second resolution. Opaque to frontends. */
   resolvedOffer: Record<string, unknown>
+  /** The pending exchange `completeAuthorization` appends to; without it, completing starts a new exchange. */
+  exchangeId?: string
 }
 
 export interface StartedAuthorization {

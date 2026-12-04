@@ -3,6 +3,9 @@ import type { MedusaAgent } from '../agent.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from '../credentials/decode.js'
 import type { Credential } from '../credentials/types.js'
 import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCredentialError } from '../errors.js'
+import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
+import type { ExchangeStore } from '../exchanges/store.js'
+import type { Exchange } from '../exchanges/types.js'
 import { p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import {
@@ -63,7 +66,17 @@ function issuerResponse(error: unknown): unknown {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-export function createIssuance(agent: MedusaAgent): Issuance {
+export interface IssuanceExchanges {
+  recorder: ExchangeRecorder
+  store: ExchangeStore
+}
+
+/**
+ * Each flow call records its exchange with the issuer and stores it, whether it succeeds or fails. The offer step,
+ * recorded by `resolveOffer`, is stored with the flow call that uses the offer: an offer resolved and never received
+ * leaves no exchange, unless resolving it failed.
+ */
+export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges }: IssuanceExchanges): Issuance {
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
   let keyAttester: Promise<KeyAttester> | undefined
@@ -74,6 +87,8 @@ export function createIssuance(agent: MedusaAgent): Issuance {
     })
     return keyAttester
   })
+  // The exchange each resolved offer started, holding its offer step.
+  const offerExchanges = new WeakMap<ResolvedOffer, Exchange>()
 
   async function store(record: unknown): Promise<Credential> {
     if (record instanceof SdJwtVcRecord) return decodeSdJwtVcRecord(await agent.sdJwtVc.store({ record }))
@@ -81,33 +96,84 @@ export function createIssuance(agent: MedusaAgent): Issuance {
     throw new UnsupportedCredentialError('The issuer returned a credential format medusa does not store yet')
   }
 
+  // Storing the log must never mask the outcome of the flow it records.
+  async function persist(exchange: Exchange): Promise<void> {
+    try {
+      await exchanges.save(exchange)
+    } catch {
+      // The flow's own result or error wins.
+    }
+  }
+
+  /**
+   * Runs one flow call as (part of) `exchange` and stores the exchange, whatever the outcome. With `pending`, a
+   * successful call leaves the exchange open for the next call of the flow.
+   */
+  function run<T>(exchange: Exchange, task: () => Promise<T>, { pending = false } = {}): Promise<T> {
+    return recorder.record(exchange, async () => {
+      try {
+        const result = await task()
+        if (!pending) settle(exchange)
+        return result
+      } catch (error) {
+        settle(exchange, error)
+        throw error
+      } finally {
+        await persist(exchange)
+      }
+    })
+  }
+
+  // A fresh exchange for each flow call, starting with the offer step of `offer`; reusing an offer copies it.
+  function exchangeFor(offer: ResolvedOffer): Exchange {
+    const resolved = offerExchanges.get(offer)
+    if (!resolved) return newExchange('issuance', { counterparty: offer.credentialIssuer })
+    return { ...structuredClone(resolved), id: crypto.randomUUID() }
+  }
+
+  // The pending exchange `startAuthorization` stored; a new one when it is gone (deleted, never stored, or settled).
+  async function resume(session: AuthorizationSession): Promise<Exchange> {
+    const stored =
+      session.exchangeId === undefined ? undefined : await exchanges.get(session.exchangeId).catch(() => undefined)
+    return stored?.status === 'pending' ? stored : newExchange('issuance', { counterparty: session.credentialIssuer })
+  }
+
   type CredoOffer = ReturnType<typeof credoOfferFor>
   type Token = Awaited<ReturnType<typeof holder.requestToken>>
 
   // Shared by both grants: the credential request and what medusa accepts as its outcome.
   async function requestAndStore(
+    exchange: Exchange,
     resolvedCredentialOffer: CredoOffer,
     token: Token,
     options: { credentialConfigurationIds?: string[] | undefined; clientId?: string },
   ): Promise<Credential[]> {
-    let response: Awaited<ReturnType<typeof holder.requestCredentials>>
-    try {
-      response = await holder.requestCredentials({
-        resolvedCredentialOffer,
-        accessToken: token.accessToken,
-        ...(token.cNonce !== undefined && { cNonce: token.cNonce }),
-        ...(token.dpop !== undefined && { dpop: token.dpop }),
-        ...(options.clientId !== undefined && { clientId: options.clientId }),
-        ...(options.credentialConfigurationIds && { credentialConfigurationIds: options.credentialConfigurationIds }),
-        allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-        credentialBindingResolver,
-      })
-    } catch (cause) {
-      throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
-    }
+    const response = await recorder.step('issuance', async () => {
+      try {
+        return await holder.requestCredentials({
+          resolvedCredentialOffer,
+          accessToken: token.accessToken,
+          ...(token.cNonce !== undefined && { cNonce: token.cNonce }),
+          ...(token.dpop !== undefined && { dpop: token.dpop }),
+          ...(options.clientId !== undefined && { clientId: options.clientId }),
+          ...(options.credentialConfigurationIds && { credentialConfigurationIds: options.credentialConfigurationIds }),
+          allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
+          credentialBindingResolver,
+        })
+      } catch (cause) {
+        throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
+      }
+    })
 
-    const credentials: Credential[] = []
-    for (const { record } of response.credentials) credentials.push(await store(record))
+    const credentials = await recorder.step('storage', async () => {
+      const stored: Credential[] = []
+      for (const { record } of response.credentials) {
+        const credential = await store(record)
+        stored.push(credential)
+        exchange.credentialIds.push(credential.id)
+      }
+      return stored
+    })
     if (response.deferredCredentials.length > 0) {
       const deferred = response.deferredCredentials.map(({ credentialConfigurationId, transactionId, interval }) => ({
         credentialConfigurationId,
@@ -123,47 +189,20 @@ export function createIssuance(agent: MedusaAgent): Issuance {
     return credentials
   }
 
-  const issuance: Issuance = {
-    async resolveOffer(offerUri) {
-      try {
-        return toResolvedOffer(await holder.resolveCredentialOffer(offerUri.trim()))
-      } catch (cause) {
-        throw new OfferResolutionError(`Could not resolve the credential offer: ${errorMessage(cause)}`, { cause })
-      }
-    },
+  async function authorize(offer: ResolvedOffer, options: AuthorizationOptions): Promise<StartedAuthorization> {
+    const resolvedCredentialOffer = credoOfferFor(offer)
+    if (!offer.grants.authorizationCode) throw new IssuanceError('The offer has no authorization_code grant', undefined)
+    const sessionOptions = {
+      ...options,
+      clientId: options.clientId ?? DEFAULT_CLIENT_ID,
+      redirectUri: options.redirectUri ?? DEFAULT_REDIRECT_URI,
+    }
+    // Credo scopes the request to every offered configuration; narrow it to the requested ones.
+    const scope = options.credentialConfigurationIds
+      ?.map((id) => resolvedCredentialOffer.offeredCredentialConfigurations[id]?.scope)
+      .filter((candidate) => candidate !== undefined)
 
-    async receivePreAuthorized(offer, options = {}) {
-      const resolvedCredentialOffer = credoOfferFor(offer)
-      const preAuthorized = offer.grants.preAuthorizedCode
-      if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
-      if (preAuthorized.txCode && options.txCode === undefined) throw new TxCodeRequiredError(preAuthorized.txCode)
-
-      let token: Token
-      try {
-        token = await holder.requestToken({
-          resolvedCredentialOffer,
-          ...(options.txCode !== undefined && { txCode: options.txCode }),
-        })
-      } catch (cause) {
-        throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
-      }
-      return requestAndStore(resolvedCredentialOffer, token, options)
-    },
-
-    async startAuthorization(offer, options = {}) {
-      const resolvedCredentialOffer = credoOfferFor(offer)
-      if (!offer.grants.authorizationCode)
-        throw new IssuanceError('The offer has no authorization_code grant', undefined)
-      const sessionOptions = {
-        ...options,
-        clientId: options.clientId ?? DEFAULT_CLIENT_ID,
-        redirectUri: options.redirectUri ?? DEFAULT_REDIRECT_URI,
-      }
-      // Credo scopes the request to every offered configuration; narrow it to the requested ones.
-      const scope = options.credentialConfigurationIds
-        ?.map((id) => resolvedCredentialOffer.offeredCredentialConfigurations[id]?.scope)
-        .filter((candidate) => candidate !== undefined)
-
+    return recorder.step('authorization', async () => {
       let request: Awaited<ReturnType<typeof holder.resolveOpenId4VciAuthorizationRequest>>
       try {
         request = await holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
@@ -186,14 +225,12 @@ export function createIssuance(agent: MedusaAgent): Issuance {
         authorizationUrl: request.authorizationRequestUrl,
         session: toAuthorizationSession(resolvedCredentialOffer, sessionOptions, request.codeVerifier, request.dpop),
       }
-    },
+    })
+  }
 
-    async completeAuthorization(session, redirectUrl) {
-      const { resolvedCredentialOffer, dpop } = fromAuthorizationSession(session)
-      if (!isRedirectToWallet(redirectUrl, session.redirectUri)) {
-        throw new IssuanceError(`${redirectUrl} is not a redirect to ${session.redirectUri}`, undefined)
-      }
-
+  async function complete(exchange: Exchange, session: AuthorizationSession, redirectUrl: string) {
+    const { resolvedCredentialOffer, dpop } = fromAuthorizationSession(session)
+    const token = await recorder.step('authorization', async () => {
       let code: string
       try {
         code = holder.parseAuthorizationCodeFromAuthorizationResponse({
@@ -204,9 +241,8 @@ export function createIssuance(agent: MedusaAgent): Issuance {
         throw new IssuanceError(`Authorization failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
       }
 
-      let token: Token
       try {
-        token = await holder.requestToken({
+        return await holder.requestToken({
           resolvedCredentialOffer,
           code,
           clientId: session.clientId,
@@ -217,17 +253,93 @@ export function createIssuance(agent: MedusaAgent): Issuance {
       } catch (cause) {
         throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
       }
-      return requestAndStore(resolvedCredentialOffer, token, session)
+    })
+    return requestAndStore(exchange, resolvedCredentialOffer, token, session)
+  }
+
+  return {
+    async resolveOffer(offerUri) {
+      const exchange = newExchange('issuance', { offer: offerUri })
+      return recorder.record(exchange, async () => {
+        try {
+          const offer = await recorder.step('offer', async () => {
+            try {
+              return toResolvedOffer(await holder.resolveCredentialOffer(offerUri.trim()))
+            } catch (cause) {
+              throw new OfferResolutionError(`Could not resolve the credential offer: ${errorMessage(cause)}`, {
+                cause,
+              })
+            }
+          })
+          exchange.counterparty = offer.credentialIssuer
+          offerExchanges.set(offer, exchange)
+          return offer
+        } catch (error) {
+          settle(exchange, error)
+          await persist(exchange)
+          throw error
+        }
+      })
+    },
+
+    async receivePreAuthorized(offer, options = {}) {
+      const resolvedCredentialOffer = credoOfferFor(offer)
+      const exchange = exchangeFor(offer)
+      return run(exchange, async () => {
+        const preAuthorized = offer.grants.preAuthorizedCode
+        if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
+        if (preAuthorized.txCode && options.txCode === undefined) throw new TxCodeRequiredError(preAuthorized.txCode)
+
+        const token = await recorder.step('authorization', async () => {
+          try {
+            return await holder.requestToken({
+              resolvedCredentialOffer,
+              ...(options.txCode !== undefined && { txCode: options.txCode }),
+            })
+          } catch (cause) {
+            throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
+          }
+        })
+        return requestAndStore(exchange, resolvedCredentialOffer, token, options)
+      })
+    },
+
+    async startAuthorization(offer, options = {}) {
+      credoOfferFor(offer)
+      const exchange = exchangeFor(offer)
+      return run(
+        exchange,
+        async () => {
+          const { authorizationUrl, session } = await authorize(offer, options)
+          return { authorizationUrl, session: { ...session, exchangeId: exchange.id } }
+        },
+        { pending: true },
+      )
+    },
+
+    async completeAuthorization(session, redirectUrl) {
+      fromAuthorizationSession(session)
+      // A URL that is not the redirect leaves the exchange pending, so the frontend can ask for it again.
+      if (!isRedirectToWallet(redirectUrl, session.redirectUri)) {
+        throw new IssuanceError(`${redirectUrl} is not a redirect to ${session.redirectUri}`, undefined)
+      }
+      const exchange = await resume(session)
+      return run(exchange, () => complete(exchange, session, redirectUrl))
     },
 
     async receiveWithAuthorization(offer, options = {}) {
-      const { authorizationUrl, session } = await issuance.startAuthorization(offer, options)
-      const redirectUrl = await followAuthorizationRedirects(authorizationUrl, session.redirectUri, {
-        fetch: agent.config.agentDependencies.fetch,
-        allowInsecureHttp: agent.config.allowInsecureHttpUrls,
+      credoOfferFor(offer)
+      const exchange = exchangeFor(offer)
+      return run(exchange, async () => {
+        const { authorizationUrl, session } = await authorize(offer, options)
+        const redirectUrl = await recorder.step('authorization', () =>
+          followAuthorizationRedirects(authorizationUrl, session.redirectUri, {
+            fetch: agent.config.agentDependencies.fetch,
+            allowInsecureHttp: agent.config.allowInsecureHttpUrls,
+          }),
+        )
+        return complete(exchange, session, redirectUrl)
       })
-      return issuance.completeAuthorization(session, redirectUrl)
     },
   }
-  return issuance
 }
