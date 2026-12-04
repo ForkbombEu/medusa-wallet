@@ -82,6 +82,7 @@ describe('Receive', () => {
     expect(await screen.findByText('1 credential received')).toBeTruthy()
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
     expect(screen.getByRole('link', { name: 'urn:eudi:pid:1' }).getAttribute('href')).toBe('#/credentials/new%20id')
+    expect(screen.getByRole('link', { name: 'See all issuances ↗' }).getAttribute('href')).toBe('#/issuances')
   })
 
   it('prompts for a numeric tx_code of the stated length and retries with it', async () => {

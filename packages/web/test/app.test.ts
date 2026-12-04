@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.svelte'
 import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
-import { credential, stubWallet } from './support.js'
+import { credential, exchange, stubWallet } from './support.js'
 
 function fakeSource() {
   const wallet = stubWallet()
@@ -39,7 +39,7 @@ describe('App', () => {
       expect(link.getAttribute('rel')).toBe('noopener')
     }
     expect(screen.getByRole('link', { name: 'ForkBomb BV' }).getAttribute('href')).toBe('https://forkbomb.solutions/')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Receive a credential')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Get a credential or verify it')
     expect(screen.getByRole('link', { name: 'Skip to content' })).toBeTruthy()
   })
 
@@ -47,23 +47,39 @@ describe('App', () => {
     const { stub, source } = fakeSource()
     stub.list.mockResolvedValue([credential()])
     stub.get.mockResolvedValue(credential())
+    stub.exchanges.list.mockResolvedValue([exchange()])
+    stub.exchanges.get.mockResolvedValue(exchange())
     render(App, { source })
     const nav = within(screen.getByRole('navigation', { name: 'Main' }))
-    expect(nav.getByRole('link', { name: 'Receive' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Receive', 'Settings'])
+    expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page')
 
     const user = userEvent.setup()
-    await user.click(nav.getByRole('link', { name: 'Credentials' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Credentials' })).toBeTruthy()
-    expect(nav.getByRole('link', { name: 'Credentials' }).getAttribute('aria-current')).toBe('page')
+    await user.click(nav.getByRole('link', { name: 'Receive' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Receive a credential' })).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Receive' }).getAttribute('aria-current')).toBe('page')
 
+    await user.click(nav.getByRole('link', { name: 'Home' }))
+    await user.click(screen.getByRole('tab', { name: /Verifications/ }))
+    expect(await screen.findByText('No verifications yet')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Verifications/ }).getAttribute('aria-selected')).toBe('true')
+    await user.click(screen.getByRole('tab', { name: /Issuances/ }))
+
+    await user.click(await screen.findByRole('link', { name: /^Log of urn:eudi:pid:1/ }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Exchange log' })).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page')
+    await user.click(await screen.findByRole('link', { name: 'See the issuance' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Issuance' })).toBeTruthy()
+
+    await user.click(nav.getByRole('link', { name: 'Home' }))
     await user.click(await screen.findByRole('link', { name: 'urn:eudi:pid:1' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'urn:eudi:pid:1' })).toBeTruthy()
-    expect(nav.getByRole('link', { name: 'Credentials' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page')
 
     await user.click(screen.getByRole('button', { name: 'Delete' }))
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Credentials' })).toBeTruthy()
-    expect(location.hash).toBe('#/credentials')
+    expect(await screen.findByRole('tab', { name: /Issuances/ })).toBeTruthy()
+    expect(location.hash).toBe('#/issuances')
   })
 })
 
@@ -98,8 +114,8 @@ describe('Settings', () => {
     })
     expect(close).toHaveBeenCalledTimes(1)
 
-    await user.click(screen.getByRole('link', { name: 'Credentials' }))
-    await screen.findByText('No credentials yet')
+    await user.click(screen.getByRole('link', { name: 'Home' }))
+    await screen.findByText('No issuances yet')
     expect(seen.at(-1)).toEqual({ proxyUrl: 'http://localhost:8787/', allowInsecureHttp: true })
 
     // A fresh page load reads the stored settings back.

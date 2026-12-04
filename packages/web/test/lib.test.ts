@@ -1,6 +1,6 @@
 import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
-import { describeError, toJson } from '../src/lib/errors.js'
+import { describeError, describeExchangeError, toJson } from '../src/lib/errors.js'
 import { flattenClaims, formatDate, formatDateTime, formatLabel, imageType } from '../src/lib/format.js'
 import { links, parseRoute } from '../src/lib/route.js'
 import {
@@ -98,6 +98,7 @@ describe('errors', () => {
       name: 'OfferResolutionError',
       message: 'Could not resolve the offer:\nline two\nline three',
       response: undefined,
+      responseLabel: 'Issuer response',
     })
   })
 
@@ -113,7 +114,22 @@ describe('errors', () => {
   })
 
   it('describes errors that are not Errors', () => {
-    expect(describeError('boom')).toEqual({ name: 'Error', message: 'boom', response: undefined })
+    expect(describeError('boom')).toEqual({
+      name: 'Error',
+      message: 'boom',
+      response: undefined,
+      responseLabel: 'Issuer response',
+    })
+  })
+
+  it('describes the error a stored exchange kept, labelling detail that is not an issuer response', () => {
+    const issuance = describeExchangeError({ name: 'IssuanceError', message: 'refused', detail: { error: 'x' } })
+    expect(issuance).toMatchObject({ name: 'IssuanceError', message: 'refused', responseLabel: 'Issuer response' })
+    expect(JSON.parse(issuance.response ?? '')).toEqual({ error: 'x' })
+    expect(
+      describeExchangeError({ name: 'TxCodeRequiredError', message: 'code', detail: { length: 4 } }),
+    ).toMatchObject({ responseLabel: 'Detail' })
+    expect(describeExchangeError({ name: 'Error', message: 'boom' }).response).toBeUndefined()
   })
 
   it('renders bytes, bigints and cycles as text instead of throwing', () => {
@@ -205,17 +221,29 @@ describe('format', () => {
 })
 
 describe('route', () => {
-  it('parses hash routes', () => {
-    expect(parseRoute('')).toEqual({ name: 'receive' })
+  it('parses hash routes, Home and its issuances tab by default', () => {
+    expect(parseRoute('')).toEqual({ name: 'home', tab: 'issuances' })
+    expect(parseRoute('#/')).toEqual({ name: 'home', tab: 'issuances' })
+    expect(parseRoute('#/issuances')).toEqual({ name: 'home', tab: 'issuances' })
+    expect(parseRoute('#/verifications')).toEqual({ name: 'home', tab: 'verifications' })
     expect(parseRoute('#/receive')).toEqual({ name: 'receive' })
-    expect(parseRoute('#/credentials')).toEqual({ name: 'credentials' })
+    // The old address of the credentials list lands on the issuances tab.
+    expect(parseRoute('#/credentials')).toEqual({ name: 'home', tab: 'issuances' })
     expect(parseRoute('#/credentials/a%20b')).toEqual({ name: 'credential', id: 'a b' })
+    expect(parseRoute('#/issuances/ex-1')).toEqual({ name: 'issuance', id: 'ex-1' })
+    expect(parseRoute('#/issuances/ex-1/log')).toEqual({ name: 'log', kind: 'issuance', id: 'ex-1' })
+    expect(parseRoute('#/verifications/ex-2/log')).toEqual({ name: 'log', kind: 'verification', id: 'ex-2' })
     expect(parseRoute('#/settings')).toEqual({ name: 'settings' })
-    expect(parseRoute('#/unknown')).toEqual({ name: 'receive' })
+    expect(parseRoute('#/unknown')).toEqual({ name: 'home', tab: 'issuances' })
   })
 
   it('builds links that parse back', () => {
+    expect(parseRoute(links.home)).toEqual({ name: 'home', tab: 'issuances' })
+    expect(parseRoute(links.verifications)).toEqual({ name: 'home', tab: 'verifications' })
     expect(parseRoute(links.credential('x/y'))).toEqual({ name: 'credential', id: 'x/y' })
+    expect(parseRoute(links.issuance('x/y'))).toEqual({ name: 'issuance', id: 'x/y' })
+    expect(parseRoute(links.log('issuance', 'x/y'))).toEqual({ name: 'log', kind: 'issuance', id: 'x/y' })
+    expect(parseRoute(links.log('verification', 'v'))).toEqual({ name: 'log', kind: 'verification', id: 'v' })
   })
 })
 

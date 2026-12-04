@@ -217,7 +217,7 @@ const txHint = $derived.by(() => {
               <li><a class="data" href={links.credential(credential.id)}>{credential.type}</a></li>
             {/each}
           </ul>
-          <a href={links.credentials}>See all credentials ↗</a>
+          <a href={links.issuances}>See all issuances ↗</a>
         </Alert>
       {/if}
     </div>

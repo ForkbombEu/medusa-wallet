@@ -1,7 +1,9 @@
 <script lang="ts">
 import Chrome from './components/Chrome.svelte'
 import CredentialDetail from './components/CredentialDetail.svelte'
-import Credentials from './components/Credentials.svelte'
+import ExchangeLog from './components/ExchangeLog.svelte'
+import Home from './components/Home.svelte'
+import IssuanceDetail from './components/IssuanceDetail.svelte'
 import Receive from './components/Receive.svelte'
 import SettingsScreen from './components/Settings.svelte'
 import { links, parseRoute } from './lib/route.js'
@@ -32,8 +34,10 @@ function onsave(next: Settings): boolean {
 
 $effect(() => {
   const onhashchange = () => {
-    route = parseRoute(location.hash)
-    window.scrollTo(0, 0)
+    const next = parseRoute(location.hash)
+    // Switching tabs on Home keeps the page where it is.
+    if (next.name !== 'home' || route.name !== 'home') window.scrollTo(0, 0)
+    route = next
   }
   addEventListener('hashchange', onhashchange)
   return () => removeEventListener('hashchange', onhashchange)
@@ -41,12 +45,16 @@ $effect(() => {
 </script>
 
 <Chrome {route}>
-  {#if route.name === 'receive'}
+  {#if route.name === 'home'}
+    <Home tab={route.tab} getWallet={wallet.get} />
+  {:else if route.name === 'receive'}
     <Receive getWallet={wallet.get} proxyUrl={settings.proxyUrl} />
-  {:else if route.name === 'credentials'}
-    <Credentials getWallet={wallet.get} />
   {:else if route.name === 'credential'}
-    <CredentialDetail id={route.id} getWallet={wallet.get} ondeleted={() => (location.hash = links.credentials)} />
+    <CredentialDetail id={route.id} getWallet={wallet.get} ondeleted={() => (location.hash = links.issuances)} />
+  {:else if route.name === 'issuance'}
+    <IssuanceDetail id={route.id} getWallet={wallet.get} ondeleted={() => (location.hash = links.issuances)} />
+  {:else if route.name === 'log'}
+    <ExchangeLog id={route.id} getWallet={wallet.get} />
   {:else}
     <SettingsScreen {settings} {onsave} />
   {/if}
