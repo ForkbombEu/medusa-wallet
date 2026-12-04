@@ -16,6 +16,8 @@ let error = $state.raw<unknown>()
 let received = $state.raw<Credential[]>([])
 let txSpec = $state.raw<TxCodeSpec | undefined>()
 let txCode = $state('')
+/** The log of the exchange that just failed. */
+let failedLog = $state<string | undefined>()
 
 const preAuthorized = $derived(offer?.grants.preAuthorizedCode)
 
@@ -25,6 +27,19 @@ function reset() {
   received = []
   txSpec = undefined
   txCode = ''
+  failedLog = undefined
+}
+
+// core runs exchanges one at a time and stores each before the flow returns, so the newest one is the one that failed.
+async function fail(cause: unknown) {
+  error = cause
+  failedLog = undefined
+  try {
+    const [newest] = await (await getWallet()).exchanges.list({ kind: 'issuance' })
+    if (newest && error === cause) failedLog = links.log(newest.kind, newest.id)
+  } catch {
+    // No link, then: the error itself is what matters.
+  }
 }
 
 async function inspect(event: SubmitEvent) {
@@ -34,7 +49,7 @@ async function inspect(event: SubmitEvent) {
   try {
     offer = await (await getWallet()).issuance.resolveOffer(offerText)
   } catch (cause) {
-    error = cause
+    await fail(cause)
   } finally {
     busy = undefined
   }
@@ -43,6 +58,7 @@ async function inspect(event: SubmitEvent) {
 async function receive(withTxCode?: string) {
   if (!offer) return
   error = undefined
+  failedLog = undefined
   busy = 'receiving'
   try {
     received = await (await getWallet()).issuance.receivePreAuthorized(offer, {
@@ -52,7 +68,7 @@ async function receive(withTxCode?: string) {
     txCode = ''
   } catch (cause) {
     if (cause instanceof TxCodeRequiredError) txSpec = cause.txCode
-    else error = cause
+    else await fail(cause)
   } finally {
     busy = undefined
   }
@@ -118,6 +134,7 @@ const txHint = $derived.by(() => {
 
     {#if error && !offer}
       <ErrorAlert {error} ondismiss={() => (error = undefined)} />
+      {#if failedLog}<a class="see-all" href={failedLog}>See the exchange log ↗</a>{/if}
     {/if}
   </div>
 </section>
@@ -208,6 +225,7 @@ const txHint = $derived.by(() => {
 
       {#if error}
         <ErrorAlert {error} ondismiss={() => (error = undefined)} />
+        {#if failedLog}<a class="see-all" href={failedLog}>See the exchange log ↗</a>{/if}
       {/if}
 
       {#if received.length > 0}

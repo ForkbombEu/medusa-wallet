@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import Receive from '../src/components/Receive.svelte'
-import { credential, offer, stubWallet } from './support.js'
+import { credential, exchange, offer, stubWallet } from './support.js'
 
 async function paste(text = 'openid-credential-offer://?credential_offer_uri=https://issuer.example/o/1') {
   const user = userEvent.setup()
@@ -83,6 +83,43 @@ describe('Receive', () => {
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
     expect(screen.getByRole('link', { name: 'urn:eudi:pid:1' }).getAttribute('href')).toBe('#/credentials/new%20id')
     expect(screen.getByRole('link', { name: 'See all issuances ↗' }).getAttribute('href')).toBe('#/issuances')
+    expect(screen.queryByRole('link', { name: /exchange log/ })).toBeNull()
+  })
+
+  it('links a failed receive to the log of its exchange, the newest one', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockRejectedValue(
+      new IssuanceError('Credential request failed', { error: 'invalid_proof' }),
+    )
+    stub.exchanges.list.mockResolvedValue([exchange({ id: 'newest', status: 'failed' }), exchange()])
+    const user = await paste()
+    await user.click(await screen.findByRole('button', { name: 'Receive' }))
+
+    const link = await screen.findByRole('link', { name: 'See the exchange log ↗' })
+    expect(link.getAttribute('href')).toBe('#/issuances/newest/log')
+    expect(stub.exchanges.list).toHaveBeenCalledWith({ kind: 'issuance' })
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('link', { name: 'See the exchange log ↗' })).toBeNull()
+  })
+
+  it('links an offer that failed to resolve to its log too', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockRejectedValue(new OfferResolutionError('Could not resolve the offer'))
+    stub.exchanges.list.mockResolvedValue([exchange({ id: 'resolve', status: 'failed', credentialIds: [] })])
+    await paste()
+    expect((await screen.findByRole('link', { name: 'See the exchange log ↗' })).getAttribute('href')).toBe(
+      '#/issuances/resolve/log',
+    )
+  })
+
+  it('shows the error without a link when the log cannot be read', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockRejectedValue(new OfferResolutionError('Could not resolve the offer'))
+    stub.exchanges.list.mockRejectedValue(new Error('store closed'))
+    await paste()
+    expect(await screen.findByText('Could not resolve the offer')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'See the exchange log ↗' })).toBeNull()
   })
 
   it('prompts for a numeric tx_code of the stated length and retries with it', async () => {
