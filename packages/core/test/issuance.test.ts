@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
+import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { IssuanceError, OfferResolutionError, openWallet, TxCodeRequiredError, type Wallet } from '../src/index.js'
 import { toResolvedOffer } from '../src/issuance/offer.js'
@@ -30,7 +31,7 @@ describe('issuance', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-issuance-test-'))
-    wallet = await openWallet({ path: join(dir, 'wallet.db'), key: 'secret' })
+    wallet = await openWallet({ platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' }) })
   })
   afterEach(async () => {
     await wallet.close()

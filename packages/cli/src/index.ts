@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { coreVersion, IssuanceError, MedusaError } from '@medusa-wallet/core'
+import { IssuanceError, MedusaError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
@@ -8,13 +8,15 @@ import { type Io, processIo } from './io.js'
 import { toJson } from './output.js'
 import { UsageError } from './wallet.js'
 
-const pkg = createRequire(import.meta.url)('../package.json') as { version: string }
+const require = createRequire(import.meta.url)
+const pkg = require('../package.json') as { version: string }
+const corePkg = require('@medusa-wallet/core/package.json') as { version: string }
 
 export function createProgram(io: Io = processIo): Command {
   const program = new Command()
     .name('medusa-wallet')
     .description('Headless EUDI-ARF holder wallet for testing issuers and verifiers')
-    .version(`${pkg.version} (core ${coreVersion})`)
+    .version(`${pkg.version} (core ${corePkg.version})`)
     .addHelpText('beforeAll', banner)
     .option('--wallet-dir <dir>', 'wallet storage directory (env MEDUSA_WALLET_DIR, default ~/.medusa-wallet)')
     .option('--insecure-http', 'allow plain-http issuer URLs, e.g. a local capture-wallet')
