@@ -8,6 +8,9 @@
       "path": "packages/node"
     },
     {
+      "path": "packages/browser"
+    },
+    {
       "path": "packages/cli"
     }
   ]

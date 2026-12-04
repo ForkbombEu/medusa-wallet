@@ -89,6 +89,26 @@
       }
     },
     {
+      "includes": ["packages/browser/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "The browser platform runs in a page: Node.js APIs belong in packages/node."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/cli/src/**", "packages/cli/test/**"],
       "linter": {
         "rules": {
