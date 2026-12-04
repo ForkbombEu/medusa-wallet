@@ -24,7 +24,7 @@ pnpm workspace `medusa-wallet`:
 
 - Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`. `packages/browser` depends on `@credo-ts/core` and `events` only; its tests use `fake-indexeddb`.
 - Upgrade Credo only when an e2e test shows the pinned version lacks a protocol feature; record the gap in `docs/architecture.md`. Interop is defined by the specs in `STANDARDS.md`, not by matching the counterparty's library version.
-- Web: Svelte 5 (`svelte@5.60.2`), Vite 8, `@sveltejs/vite-plugin-svelte`; `events` and `buffer` npm packages stand in for Node's. Tests: `@testing-library/svelte` + jsdom; one Playwright smoke test (`playwright-core`). Lint: `svelte-check` (with a pinned `typescript@6.0.3`, because svelte-check cannot load TypeScript 7) and stylelint's undefined-custom-property rule.
+- Web: Svelte 5 (`svelte@5.60.2`), Vite 8, `@sveltejs/vite-plugin-svelte`; `shiki@4.6.0` through its fine-grained core API (JSON grammar, Catppuccin Frappe theme, JavaScript regex engine), loaded lazily; `events` and `buffer` npm packages stand in for Node's. Tests: `@testing-library/svelte` + jsdom; one Playwright smoke test (`playwright-core`). Lint: `svelte-check` (with a pinned `typescript@6.0.3`, because svelte-check cannot load TypeScript 7) and stylelint's undefined-custom-property rule.
 - CLI: `commander`. Tests: `vitest`. Lint/format: Biome. Dev runner: `tsx`.
 
 ## Application architecture

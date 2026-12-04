@@ -17,6 +17,11 @@ let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
 let tab = $state<'claims' | 'json'>('claims')
+// Raw JSON (and the highlighter behind it) is built the first time the tab opens.
+let jsonOpened = $state(false)
+$effect(() => {
+  if (tab === 'json') jsonOpened = true
+})
 
 const tabs = [
   { name: 'claims', label: 'Claims' },
@@ -126,7 +131,7 @@ function moveTab(event: KeyboardEvent) {
           {/if}
         </div>
         <div role="tabpanel" id="panel-json" aria-labelledby="tab-json" hidden={tab !== 'json'}>
-          <JsonView text={json} label="Credential as JSON" />
+          {#if jsonOpened}<JsonView text={json} label="Credential as JSON" />{/if}
         </div>
       </div>
 
