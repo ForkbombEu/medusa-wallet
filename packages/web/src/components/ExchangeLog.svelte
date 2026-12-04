@@ -60,7 +60,10 @@ function download() {
 {#snippet heroActions()}
   {#if exchange}
     <button class="btn btn-lg btn-on-primary" type="button" onclick={download}>Download JSON</button>
-    {#if exchange.kind === 'issuance'}
+    <!-- An issuance stores one credential for now: it is what the exchange produced, so it is where it leads. -->
+    {#if exchange.kind === 'issuance' && exchange.credentialIds[0]}
+      <a class="btn btn-lg btn-outline-on-primary" href={links.credential(exchange.credentialIds[0])}>See the credential</a>
+    {:else if exchange.kind === 'issuance'}
       <a class="btn btn-lg btn-outline-on-primary" href={links.issuance(exchange.id)}>See the issuance</a>
     {/if}
   {/if}

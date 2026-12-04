@@ -78,8 +78,8 @@ describe('App', () => {
     await user.click(await screen.findByRole('link', { name: /^Log of urn:eudi:pid:1/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Exchange log' })).toBeTruthy()
     expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page')
-    await user.click(await screen.findByRole('link', { name: 'See the issuance' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Issuance' })).toBeTruthy()
+    await user.click(await screen.findByRole('link', { name: 'See the credential' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'urn:eudi:pid:1' })).toBeTruthy()
 
     await user.click(nav.getByRole('link', { name: 'Home' }))
     await user.click(await screen.findByRole('link', { name: 'urn:eudi:pid:1' }))
