@@ -185,8 +185,13 @@ const matchText = {
             class="btn btn-sm btn-copy"
             type="button"
             aria-label={isMdoc ? 'Copy the encoded mdoc as base64url' : 'Copy the encoded SD-JWT'}
-            onclick={copy}>Copy</button
+            onclick={copy}
           >
+            <svg class="btn-copy-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+            </svg>
+            <span>Copy</span>
+          </button>
           <span class="enc-copied" role="status">{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : ''}</span>
         </div>
         <div class="enc-binary enc-binary-{anatomy.format}">
