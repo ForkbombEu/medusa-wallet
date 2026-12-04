@@ -28,9 +28,9 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe('settings', () => {
-  it('defaults to the ghisa proxy and https only', () => {
+  it('defaults to the Credimi proxy and https only', () => {
     expect(loadSettings(memoryStorage())).toEqual({ proxyUrl: DEFAULT_PROXY_URL, allowInsecureHttp: false })
-    expect(DEFAULT_PROXY_URL).toBe('https://ghisa.forkbomb.eu/')
+    expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
   })
 
   it('round-trips through storage', () => {
@@ -84,7 +84,7 @@ describe('settings', () => {
   it('validates the proxy URL', () => {
     expect(proxyUrlProblem('')).toBeUndefined()
     expect(proxyUrlProblem('  ')).toBeUndefined()
-    expect(proxyUrlProblem('https://ghisa.forkbomb.eu/')).toBeUndefined()
+    expect(proxyUrlProblem('https://it.proxy.credimi.io/')).toBeUndefined()
     expect(proxyUrlProblem('http://localhost:8080')).toBeUndefined()
     expect(proxyUrlProblem('ghisa')).toMatch(/full URL/)
     expect(proxyUrlProblem('ftp://example.com')).toMatch(/http or https/)

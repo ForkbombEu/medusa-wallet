@@ -13,7 +13,7 @@ async function paste(text = 'openid-credential-offer://?credential_offer_uri=htt
   return user
 }
 
-function setup(proxyUrl = 'https://ghisa.forkbomb.eu/') {
+function setup(proxyUrl = 'https://it.proxy.credimi.io/') {
   const wallet = stubWallet()
   render(Receive, { getWallet: wallet.getWallet, proxyUrl })
   return wallet

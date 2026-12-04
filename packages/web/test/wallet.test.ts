@@ -22,15 +22,15 @@ describe('createWalletSource', () => {
   it('opens the browser wallet lazily, once, with the proxy and insecure-http settings', async () => {
     const wallet = fakeWallet()
     openWallet.mockResolvedValue(wallet)
-    const source = createWalletSource(() => ({ proxyUrl: ' https://ghisa.forkbomb.eu/ ', allowInsecureHttp: true }))
+    const source = createWalletSource(() => ({ proxyUrl: ' https://it.proxy.credimi.io/ ', allowInsecureHttp: true }))
     expect(openWallet).not.toHaveBeenCalled()
 
     expect(await source.get()).toBe(wallet)
     expect(await source.get()).toBe(wallet)
     expect(openWallet).toHaveBeenCalledTimes(1)
-    expect(browserPlatform).toHaveBeenCalledWith({ proxyUrl: 'https://ghisa.forkbomb.eu/' })
+    expect(browserPlatform).toHaveBeenCalledWith({ proxyUrl: 'https://it.proxy.credimi.io/' })
     expect(openWallet).toHaveBeenCalledWith({
-      platform: { platform: { proxyUrl: 'https://ghisa.forkbomb.eu/' } },
+      platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' } },
       allowInsecureHttp: true,
     })
   })
