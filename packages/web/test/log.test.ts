@@ -1,5 +1,5 @@
 import { WalletOpenError } from '@medusa-wallet/core'
-import { render, screen, within } from '@testing-library/svelte'
+import { cleanup, render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ExchangeLog from '../src/components/ExchangeLog.svelte'
@@ -196,6 +196,20 @@ describe('ExchangeLog', () => {
     expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('medusa-exchange-ex-9.json')
     const blob = createObjectURL.mock.calls[0]?.[0] as Blob
     expect(JSON.parse(await blob.text())).toMatchObject({ id: 'ex-9', status: 'failed' })
+  })
+
+  it('leads to the credential it stored, or to the issuance when it stored none', async () => {
+    setup(exchange({ id: 'ex-ok', credentialIds: ['cred-1'] }))
+    const credentialLink = await screen.findByRole('link', { name: 'See the credential' })
+    expect(credentialLink.getAttribute('href')).toBe('#/credentials/cred-1')
+    expect(screen.queryByRole('link', { name: 'See the issuance' })).toBeNull()
+    cleanup()
+
+    setup()
+    expect((await screen.findByRole('link', { name: 'See the issuance' })).getAttribute('href')).toBe(
+      '#/issuances/ex-9',
+    )
+    expect(screen.queryByRole('link', { name: 'See the credential' })).toBeNull()
   })
 
   it('says so when the exchange is gone', async () => {
