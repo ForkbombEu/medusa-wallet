@@ -53,10 +53,14 @@ export class TestIssuer {
     return Kms.PublicJwk.fromPublicJwk(publicJwk)
   }
 
-  async sdJwtVc(claims: Record<string, unknown> = { given_name: 'Ada', family_name: 'Lovelace' }): Promise<string> {
+  /** Bound to `holder`, or to a key of its own. */
+  async sdJwtVc(
+    claims: Record<string, unknown> = { given_name: 'Ada', family_name: 'Lovelace' },
+    holder?: Kms.PublicJwk,
+  ): Promise<string> {
     const { compact } = await this.agent.sdJwtVc.sign({
       issuer: { method: 'x5c', x5c: [this.certificate], issuer: ISSUER_URL },
-      holder: { method: 'jwk', jwk: await this.holderKey() },
+      holder: { method: 'jwk', jwk: holder ?? (await this.holderKey()) },
       payload: { vct: PID_VCT, iat: 1_700_000_000, exp: 2_000_000_000, ...claims },
       disclosureFrame: { _sd: Object.keys(claims) },
     })
