@@ -43,7 +43,11 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 
 ### Authorization-code flow without a browser
 
-`startAuthorization` returns the authorization URL plus a session (PKCE verifier, DPoP key, issuer state). When the authorization server auto-approves, as capture-wallet's does, core follows the redirects itself until it reaches the wallet's `redirect_uri` and extracts the code. When a human step is needed, the frontend shows the URL and passes the final redirect URL to `completeAuthorization`.
+`issuance.startAuthorization(offer)` pushes the authorization request (PAR) and returns the authorization URL plus an `AuthorizationSession`: plain JSON holding the PKCE verifier, the DPoP public key, the `client_id` and `redirect_uri`, and a snapshot of the resolved offer and issuer metadata. A frontend can persist it between the two steps; the DPoP private key stays in the wallet's KMS, so only the wallet that started a session can complete it. When a human step is needed, the frontend shows the URL and passes the URL the browser was redirected to, to `completeAuthorization(session, redirectUrl)`, which exchanges the code and stores the credentials exactly like the pre-authorized flow.
+
+`issuance.receiveWithAuthorization(offer)` does both steps headless. When the authorization server auto-approves, as capture-wallet's does, core follows the redirects itself (https only, unless `allowInsecureHttp`), stops at the first one pointing at the wallet's `redirect_uri` without requesting it, and reads the code from it. A server that answers anything but a redirect, such as a login page, fails with `IssuanceError` carrying its answer.
+
+The defaults are `client_id` `medusa-wallet` and `redirect_uri` `https://medusa-wallet.invalid/callback`; `.invalid` never resolves, so the code reaches no server.
 
 ## Trust
 
@@ -57,4 +61,5 @@ See `SPECS.md` (Frameworks and dependencies). Record here each Credo gap found b
 
 - The OpenID4VCI Notification Endpoint is not called after storing a credential. capture-wallet advertises one and records `notification_issued`.
 - `receive` does not prompt for a tx_code on a TTY; pass `--tx-code`.
+- The authorization code flow sends no `state` and supports neither presentation during issuance nor interactive authorization (see `STANDARDS.md`).
 - Only `dc+sd-jwt` and `mso_mdoc` responses are stored; W3C formats raise `UnsupportedCredentialError`.
