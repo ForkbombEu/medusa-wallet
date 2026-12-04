@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.check.json",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "vitest run --project unit",
+    "test": "vitest run --project unit --project web",
     "test:watch": "vitest",
     "test:e2e": "vitest run --project e2e",
     "medusa": "tsx --conditions=medusa-source packages/cli/src/bin.ts"
@@ -22,6 +22,8 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/node": "^24.19.2",
+    "stylelint": "18.2.0",
+    "stylelint-value-no-unknown-custom-properties": "7.0.0",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

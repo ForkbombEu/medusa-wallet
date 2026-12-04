@@ -1,0 +1,32 @@
+{
+  "name": "@medusa-wallet/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Client-only web frontend for the medusa wallet: Svelte, Vite and the browser platform",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@medusa-wallet/browser": "workspace:*",
+    "@medusa-wallet/core": "workspace:*",
+    "buffer": "6.0.3",
+    "events": "3.3.0",
+    "reflect-metadata": "0.2.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@testing-library/svelte": "5.4.2",
+    "@testing-library/user-event": "14.6.14",
+    "jsdom": "31.0.1",
+    "playwright-core": "1.65.2",
+    "svelte": "5.60.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.3.8"
+  }
+}

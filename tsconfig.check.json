@@ -8,5 +8,6 @@
     "noEmit": true,
     "customConditions": ["medusa-source"]
   },
-  "include": ["packages/*/src", "packages/*/test", "*.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "*.config.ts"],
+  "exclude": ["packages/web"]
 }

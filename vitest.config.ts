@@ -12,8 +12,14 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', include: ['packages/*/test/**/*.test.ts'], exclude: ['**/*.e2e.test.ts'] },
+        test: {
+          name: 'unit',
+          include: ['packages/*/test/**/*.test.ts'],
+          // The web package needs a browser-like environment and the Svelte compiler: see packages/web/vitest.config.ts.
+          exclude: ['**/*.e2e.test.ts', 'packages/web/**'],
+        },
       },
+      'packages/web',
       {
         extends: true,
         test: {
