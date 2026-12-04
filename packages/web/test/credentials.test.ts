@@ -86,7 +86,7 @@ describe('CredentialDetail', () => {
       .map((row) =>
         within(row)
           .getAllByRole('cell')
-          .map((cell) => cell.textContent),
+          .map((cell) => cell.textContent?.trim()),
       )
     expect(rows).toEqual([
       ['given_name', 'Ada'],
@@ -166,5 +166,41 @@ describe('CredentialDetail', () => {
   it('says so when the credential carries no claims', async () => {
     setup(credential({ claims: {} }))
     expect(await screen.findByText('The credential carries no claims.')).toBeTruthy()
+  })
+
+  it('renders image claims as bounded images with the claim name as alt, never as text', async () => {
+    const uri = `data:image/jpeg;base64,${'A'.repeat(600)}`
+    setup(credential({ claims: { picture: uri, portrait: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]) } }))
+    const picture = (await screen.findByRole('img', { name: 'picture' })) as HTMLImageElement
+    expect(picture.getAttribute('src')).toBe(uri)
+    expect(picture.classList.contains('claim-image')).toBe(true)
+    expect((screen.getByRole('img', { name: 'portrait' }) as HTMLImageElement).src).toMatch(/^data:image\/jpeg;base64,/)
+    expect(screen.getByRole('table', { name: 'Claims' }).textContent).not.toContain('AAAAAAAA')
+  })
+
+  it('truncates long strings behind an accessible Show all toggle', async () => {
+    const long = `${'abc'.repeat(100)}END`
+    setup(credential({ claims: { note: long } }))
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Claims' })
+    expect(table.textContent).not.toContain('END')
+    const toggle = within(table).getByRole('button', { name: 'Show all of note' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    await user.click(toggle)
+    expect(table.textContent).toContain(long)
+    const less = within(table).getByRole('button', { name: 'Show less of note' })
+    expect(less.getAttribute('aria-expanded')).toBe('true')
+    await user.click(less)
+    expect(table.textContent).not.toContain('END')
+  })
+
+  it('keeps the whole value in Raw JSON, inside a scrolling code block', async () => {
+    const uri = `data:image/jpeg;base64,${'A'.repeat(600)}`
+    setup(credential({ claims: { picture: uri } }))
+    await screen.findByRole('table', { name: 'Claims' })
+    const pre = screen.getByLabelText('Credential as JSON', { selector: 'pre' })
+    expect(pre.textContent).toContain(uri)
+    expect(pre.classList.contains('code-display-scroller')).toBe(true)
   })
 })
