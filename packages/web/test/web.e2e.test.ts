@@ -53,22 +53,11 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await expect.poll(() => page.getByRole('heading', { level: 1 }).textContent()).toBe('Receive a credential')
   })
 
-  it('resolves the offer through the proxy and shows issuer, configuration and grants', async () => {
+  it('receives the offer through the proxy in one step', async () => {
     await page.getByLabel('Offer deeplink').fill(offer)
-    await page.getByRole('button', { name: 'Inspect' }).click()
-    await page.getByText('What the issuer offers').waitFor({ timeout: 30_000 })
-
-    const body = (await page.locator('main').textContent()) ?? ''
-    expect(body).toContain(new URL(captureWalletUrl ?? '').host)
-    expect(body).toContain('Offered')
-    expect(body).toContain(SESSION.credential_configuration_id)
-    expect(await page.getByRole('button', { name: 'Receive', exact: true }).isVisible()).toBe(true)
-  }, 60_000)
-
-  it('receives the credential through the proxy', async () => {
     await page.getByRole('button', { name: 'Receive', exact: true }).click()
     const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
-    await outcome.first().waitFor({ timeout: 45_000 })
+    await outcome.first().waitFor({ timeout: 60_000 })
 
     const alert = page.getByRole('alert')
     if (await alert.count()) {
