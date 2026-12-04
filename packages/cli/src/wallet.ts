@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { openWallet, type Wallet } from '@medusa-wallet/core'
+import { nodePlatform } from '@medusa-wallet/node'
 import { defaultWalletDir, type Io } from './io.js'
 
 export interface WalletFlags {
@@ -16,8 +17,7 @@ export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wa
   const key = io.env.MEDUSA_WALLET_KEY
   if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const wallet = await openWallet({
-    path: join(flags.walletDir ?? defaultWalletDir(io.env), 'wallet.db'),
-    key,
+    platform: nodePlatform({ path: join(flags.walletDir ?? defaultWalletDir(io.env), 'wallet.db'), key }),
     allowInsecureHttp: flags.insecureHttp ?? false,
   })
   try {

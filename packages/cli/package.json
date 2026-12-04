@@ -19,6 +19,7 @@
   ],
   "dependencies": {
     "@medusa-wallet/core": "workspace:*",
+    "@medusa-wallet/node": "workspace:*",
     "commander": "15.1.0"
   }
 }

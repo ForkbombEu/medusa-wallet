@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DateOnly } from '@credo-ts/core'
+import { nodePlatform } from '@medusa-wallet/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   CredentialNotFoundError,
@@ -29,7 +30,7 @@ describe('wallet', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-wallet-test-'))
     path = join(dir, 'nested', 'wallet.db')
-    wallet = await openWallet({ path, key: 'secret' })
+    wallet = await openWallet({ platform: nodePlatform({ path, key: 'secret' }) })
   })
   afterEach(async () => {
     await wallet.close()
@@ -107,9 +108,9 @@ describe('wallet', () => {
     const stored = await wallet.credentials.import(await issuer.sdJwtVc())
     await wallet.close()
 
-    wallet = await openWallet({ path, key: 'secret' })
+    wallet = await openWallet({ platform: nodePlatform({ path, key: 'secret' }) })
     expect(await wallet.credentials.list()).toEqual([stored])
 
-    await expect(openWallet({ path, key: 'wrong' })).rejects.toBeInstanceOf(WalletOpenError)
+    await expect(openWallet({ platform: nodePlatform({ path, key: 'wrong' }) })).rejects.toBeInstanceOf(WalletOpenError)
   })
 })

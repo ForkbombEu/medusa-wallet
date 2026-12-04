@@ -1,4 +1,3 @@
-import { AskarModule } from '@credo-ts/askar'
 import {
   Agent,
   ConsoleLogger,
@@ -6,9 +5,8 @@ import {
   LogLevel,
   type VerificationSigner,
 } from '@credo-ts/core'
-import { agentDependencies } from '@credo-ts/node'
 import { OpenId4VcModule } from '@credo-ts/openid4vc'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
+import type { WalletPlatform } from './platform.js'
 
 /**
  * How issuer X.509 certificate chains are trusted when a credential is verified.
@@ -20,9 +18,8 @@ import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 export type TrustPolicy = 'presented-chain' | { certificates: string[] }
 
 export interface AgentOptions {
-  /** SQLite file holding the encrypted Askar store. */
-  path: string
-  key: string
+  /** Where the store and keys live, built by an adapter such as `@medusa-wallet/node`. */
+  platform: WalletPlatform
   /** Defaults to `presented-chain`. */
   trust?: TrustPolicy
   /** Allow plain-http issuer and verifier URLs, e.g. a local capture-wallet. Defaults to false. */
@@ -42,21 +39,15 @@ function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<Ve
   }
 }
 
-export function createAgent({ path, key, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions) {
+export function createAgent({ platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions) {
   return new Agent({
     config: {
       logger: new ConsoleLogger(LogLevel.Off),
       allowInsecureHttpUrls: allowInsecureHttp,
       getTrustedIssuersForVerification: trustedIssuers(trust),
     },
-    dependencies: agentDependencies,
-    modules: {
-      askar: new AskarModule({
-        askar: askarNodeJS,
-        store: { id: 'medusa', key, database: { type: 'sqlite', config: { path } } },
-      }),
-      openid4vc: new OpenId4VcModule(),
-    },
+    dependencies: platform.dependencies,
+    modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
   })
 }
 

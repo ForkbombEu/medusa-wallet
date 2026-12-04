@@ -1,5 +1,3 @@
-import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import { type AgentOptions, createAgent } from './agent.js'
 import { type CredentialRepository, createCredentialRepository } from './credentials/repository.js'
 import { WalletOpenError } from './errors.js'
@@ -13,9 +11,9 @@ export interface Wallet {
   close(): Promise<void>
 }
 
-/** Opens the persistent SQLite wallet store, creating it on first use. Call `close()` when done. */
+/** Opens the platform's persistent wallet store, creating it on first use. Call `close()` when done. */
 export async function openWallet(options: WalletOptions): Promise<Wallet> {
-  await mkdir(dirname(options.path), { recursive: true, mode: 0o700 })
+  await options.platform.prepare?.()
   const agent = createAgent(options)
   try {
     await agent.initialize()
