@@ -227,6 +227,7 @@ describe('route', () => {
     expect(parseRoute('#/issuances')).toEqual({ name: 'home', tab: 'issuances' })
     expect(parseRoute('#/verifications')).toEqual({ name: 'home', tab: 'verifications' })
     expect(parseRoute('#/receive')).toEqual({ name: 'receive' })
+    expect(parseRoute('#/verify')).toEqual({ name: 'verify' })
     // The old address of the credentials list lands on the issuances tab.
     expect(parseRoute('#/credentials')).toEqual({ name: 'home', tab: 'issuances' })
     expect(parseRoute('#/credentials/a%20b')).toEqual({ name: 'credential', id: 'a b' })
@@ -240,6 +241,7 @@ describe('route', () => {
   it('builds links that parse back', () => {
     expect(parseRoute(links.home)).toEqual({ name: 'home', tab: 'issuances' })
     expect(parseRoute(links.verifications)).toEqual({ name: 'home', tab: 'verifications' })
+    expect(parseRoute(links.verify)).toEqual({ name: 'verify' })
     expect(parseRoute(links.credential('x/y'))).toEqual({ name: 'credential', id: 'x/y' })
     expect(parseRoute(links.issuance('x/y'))).toEqual({ name: 'issuance', id: 'x/y' })
     expect(parseRoute(links.log('issuance', 'x/y'))).toEqual({ name: 'log', kind: 'issuance', id: 'x/y' })

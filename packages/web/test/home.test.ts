@@ -52,11 +52,16 @@ describe('Home', () => {
     setup()
     expect(screen.getByRole('heading', { level: 1, name: 'Get a credential or verify it' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Receive a credential' }).getAttribute('href')).toBe('#/receive')
-    const verify = screen.getByRole('button', { name: 'Verify' }) as HTMLButtonElement
-    expect(verify.disabled).toBe(true)
+    const verify = screen.getByRole('link', { name: 'Verify' })
+    expect(verify.getAttribute('href')).toBe('#/verify')
     expect(verify.getAttribute('aria-describedby')).toBe('verify-soon')
     expect(document.getElementById('verify-soon')?.textContent).toMatch(/OpenID4VP is coming soon/)
     expect(screen.getByText(/failures included/)).toBeTruthy()
+    expect(screen.getByText('Supported').nextElementSibling?.textContent).toBe('OpenID4VCI and OpenID4VP')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Exchanges' })).toBeNull()
+    expect(screen.getByText('EUDI Issuance and Verification').nextElementSibling?.textContent).toBe(
+      'OpenID4VCI · pre-authorized code · tx_code · OpenID4VP · DCQL',
+    )
   })
 
   it('shows Issuances and Verifications as tabs with counts', async () => {

@@ -7,10 +7,13 @@ import { links, type Route } from '../lib/route.js'
 let { route, children }: { route: Route; children: Snippet } = $props()
 
 // Home holds the issuances and verifications tabs, so the pages they lead to keep it current.
-const current = $derived(route.name === 'receive' || route.name === 'settings' ? route.name : 'home')
+const current = $derived(
+  route.name === 'receive' || route.name === 'verify' || route.name === 'settings' ? route.name : 'home',
+)
 const nav = [
   { name: 'home', label: 'Home', href: links.home },
-  { name: 'receive', label: 'Receive', href: links.receive },
+  { name: 'receive', label: 'Issuance', href: links.receive },
+  { name: 'verify', label: 'Verification', href: links.verify },
   { name: 'settings', label: 'Settings', href: links.settings },
 ] as const
 </script>
