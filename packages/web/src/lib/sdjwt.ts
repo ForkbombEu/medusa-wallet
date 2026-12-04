@@ -154,6 +154,7 @@ export async function sdJwtAnatomy(raw: string): Promise<Anatomy> {
         ['Digest', hash ?? `${algorithm} is not supported`],
       ],
       json: shorten(fields[fields.length - 1]),
+      ...(isObjectProperty ? { claim: String(fields[1]) } : fields.length === 2 ? { element: String(fields[1]) } : {}),
       match: hash === undefined ? 'unchecked' : signed.has(hash) ? 'matched' : 'unmatched',
       ...(fields.length < 2 && { note: 'Could not decode this disclosure.' }),
     }

@@ -96,22 +96,12 @@ describe('CredentialDetail', () => {
     expect(within(claims).getByText('[1]').getAttribute('title')).toBe('nationalities[1]')
   })
 
-  it('switches to the encoded view with the keyboard', async () => {
+  it('shows claims and the encoded view together, with no tabs', async () => {
     setup()
-    await screen.findByRole('table', { name: 'Claims' })
-    expect(screen.queryByRole('region', { name: 'Colour legend' })).toBeNull()
-    const user = userEvent.setup()
-    const claimsTab = screen.getByRole('tab', { name: 'Claims' })
-    expect(claimsTab.getAttribute('aria-selected')).toBe('true')
-    claimsTab.focus()
-    await user.keyboard('{ArrowRight}')
-
-    const encodedTab = screen.getByRole('tab', { name: 'Encoded' })
-    expect(encodedTab.getAttribute('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(encodedTab)
-    expect(screen.getByRole('tabpanel', { name: 'Encoded' })).toBeTruthy()
-    expect(screen.queryByRole('tabpanel', { name: 'Claims' })).toBeNull()
+    expect(await screen.findByRole('table', { name: 'Claims' })).toBeTruthy()
     expect(await screen.findByText('Encoded SD-JWT')).toBeTruthy()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('asks for an inline confirmation before deleting, and can be cancelled', async () => {
@@ -187,13 +177,5 @@ describe('CredentialDetail', () => {
     expect(less.getAttribute('aria-expanded')).toBe('true')
     await user.click(less)
     expect(table.textContent).not.toContain('END')
-  })
-
-  it('builds the encoded view only when its tab opens', async () => {
-    setup()
-    await screen.findByRole('table', { name: 'Claims' })
-    expect(screen.queryByText('Encoded SD-JWT')).toBeNull()
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'Encoded' }))
-    expect(await screen.findByText('Encoded SD-JWT')).toBeTruthy()
   })
 })

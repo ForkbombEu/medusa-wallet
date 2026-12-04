@@ -21,6 +21,8 @@ export function formatLabel(format: string): string {
 
 export interface ClaimRow {
   path: string
+  /** mdoc: the namespace the element belongs to. */
+  namespace?: string
   /** Text to show; for an image it is a short description. */
   value: string
   /** A `data:` URI to render as an image, when the claim is a JPEG, PNG, GIF or WebP. */
@@ -79,4 +81,12 @@ export function flattenClaims(claims: unknown, prefix = ''): ClaimRow[] {
     return entries.flatMap(([key, value]) => flattenClaims(value, prefix ? `${prefix}.${key}` : key))
   }
   return [leaf(prefix, claims)]
+}
+
+/** The rows of a credential's claims: mdoc claims are grouped by namespace, whose names contain dots. */
+export function claimRows(credential: { format: string; claims: Record<string, unknown> }): ClaimRow[] {
+  if (credential.format !== 'mso_mdoc') return flattenClaims(credential.claims)
+  return Object.entries(credential.claims).flatMap(([namespace, elements]) =>
+    flattenClaims(elements).map((row) => ({ ...row, namespace })),
+  )
 }

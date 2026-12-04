@@ -1,10 +1,9 @@
 <script lang="ts">
 import type { Credential } from '@medusa-wallet/core'
-import { flattenClaims, formatDateTime, formatLabel } from '../lib/format.js'
+import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
-import ClaimsTable from './ClaimsTable.svelte'
 import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import PageHero from './PageHero.svelte'
@@ -15,17 +14,6 @@ let credential = $state.raw<Credential | undefined>()
 let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
-let tab = $state<'claims' | 'encoded'>('claims')
-// The encoded view (and the highlighter behind it) is built the first time the tab opens.
-let encodedOpened = $state(false)
-$effect(() => {
-  if (tab === 'encoded') encodedOpened = true
-})
-
-const tabs = [
-  { name: 'claims', label: 'Claims' },
-  { name: 'encoded', label: 'Encoded' },
-] as const
 
 $effect(() => {
   let current = true
@@ -44,7 +32,7 @@ $effect(() => {
   }
 })
 
-const rows = $derived(credential ? flattenClaims(credential.claims) : [])
+const rows = $derived(credential ? claimRows(credential) : [])
 
 async function remove() {
   deleting = true
@@ -57,13 +45,6 @@ async function remove() {
   } finally {
     deleting = false
   }
-}
-
-function moveTab(event: KeyboardEvent) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  event.preventDefault()
-  tab = tab === 'claims' ? 'encoded' : 'claims'
-  document.getElementById(`tab-${tab}`)?.focus()
 }
 </script>
 
@@ -96,32 +77,7 @@ function moveTab(event: KeyboardEvent) {
         <div><dt>Identifier</dt><dd class="data cell-wrap">{credential.id}</dd></div>
       </dl>
 
-      <div>
-        <div class="tabs" role="tablist" aria-label="Credential views" tabindex="-1" onkeydown={moveTab}>
-          {#each tabs as item (item.name)}
-            <button
-              class="tab-btn"
-              type="button"
-              role="tab"
-              id="tab-{item.name}"
-              aria-selected={tab === item.name}
-              aria-controls="panel-{item.name}"
-              tabindex={tab === item.name ? 0 : -1}
-              onclick={() => (tab = item.name)}>{item.label}</button
-            >
-          {/each}
-        </div>
-        <div role="tabpanel" id="panel-claims" aria-labelledby="tab-claims" hidden={tab !== 'claims'}>
-          {#if rows.length === 0}
-            <p class="muted">The credential carries no claims.</p>
-          {:else}
-            <ClaimsTable {rows} />
-          {/if}
-        </div>
-        <div role="tabpanel" id="panel-encoded" aria-labelledby="tab-encoded" hidden={tab !== 'encoded'}>
-          {#if encodedOpened && credential}<Encoded {credential} />{/if}
-        </div>
-      </div>
+      <Encoded {credential} {rows} />
 
       <div class="stack">
         {#if confirming}

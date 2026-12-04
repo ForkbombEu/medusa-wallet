@@ -259,7 +259,44 @@ main:focus {
   border-top: 1px solid var(--border);
 }
 .claims-table .claim-image {
-  max-height: calc(var(--space-16) * 2);
+  max-height: calc(var(--space-12) * 2);
+  max-width: calc(var(--space-12) * 2);
+}
+.claims-table button.claim-key {
+  all: unset;
+  display: block;
+  max-width: 38cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+.claims-table button.claim-key:hover {
+  text-decoration: underline;
+}
+.claims-table button.claim-key:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.claims-table tr.linked {
+  cursor: pointer;
+}
+.claims-table tr.linked.active td {
+  background: var(--k-bg);
+}
+.claims-table tr.linked.active .claim-key {
+  color: var(--k);
+}
+.claims-table tr.linked.selected td {
+  background: var(--k-bg);
+  font-weight: 700;
+}
+.claims-table tr.linked.selected .claim-key {
+  color: var(--k);
+  text-decoration: underline;
+}
+.claims-table tr.linked.selected td:first-child {
+  box-shadow: inset var(--space-1) 0 0 var(--k);
 }
 
 /* --- Encoded view: colour-coded binary beside its decoded parts --- */
@@ -315,7 +352,7 @@ main:focus {
 
 .enc-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
 }
@@ -355,32 +392,38 @@ main:focus {
 span.enc-seg {
   color: var(--fg-muted);
 }
-button.enc-seg {
-  all: unset;
-  display: inline;
+.enc-seg[role="button"] {
   cursor: pointer;
   color: var(--k);
   font-weight: 500;
   border-radius: var(--radius-xs);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   transition: background 150ms ease-out;
 }
-button.enc-seg.alt {
+.enc-seg[role="button"].alt {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
-button.enc-seg:hover,
-button.enc-seg.active {
+.enc-seg[role="button"]:hover,
+.enc-seg[role="button"].active {
   background: var(--k-bg);
 }
-button.enc-seg.selected {
+.enc-seg[role="button"].selected {
   font-weight: 800;
   outline: 2px solid var(--k);
   outline-offset: 1px;
   text-decoration: underline;
 }
-button.enc-seg:focus-visible {
+.enc-seg[role="button"]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+/* SD-JWT separators: still muted, but easy to spot between the parts. */
+.enc-binary-sd-jwt span.enc-seg.kind-separator {
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  line-height: 1;
 }
 
 .enc-section {
@@ -456,13 +499,16 @@ button.enc-seg:focus-visible {
   font-size: var(--fs-sm);
 }
 .enc-facts dt {
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
+  display: inline;
+  font-weight: 600;
+  color: var(--fg-subtle);
+}
+.enc-facts dt::after {
+  content: ":";
 }
 .enc-facts dd {
+  display: inline;
+  margin-left: var(--space-1);
   overflow-wrap: anywhere;
   word-break: break-all;
   font-feature-settings: var(--font-data-features);
@@ -475,7 +521,35 @@ button.enc-seg:focus-visible {
   font-size: var(--fs-xs);
 }
 
+.enc-wide {
+  grid-column: span 3;
+}
+.enc-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.enc-heading .subsection-heading {
+  margin-right: auto;
+}
+.enc-copied {
+  min-width: var(--space-16);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--success-border);
+}
+.enc-subhead {
+  font: 700 var(--fs-base) / var(--lh-base) var(--font-sans);
+  color: var(--fg-subtle);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 1100px) {
+  .enc-wide {
+    grid-column: auto;
+  }
   .enc-grid {
     grid-template-columns: 1fr;
   }

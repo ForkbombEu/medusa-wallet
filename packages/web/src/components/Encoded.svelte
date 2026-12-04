@@ -1,18 +1,22 @@
 <script lang="ts">
 import type { Credential } from '@medusa-wallet/core'
-import { type Anatomy, describeEncoded, type Section, type SegmentKind } from '../lib/anatomy.js'
+import { type Anatomy, claimGroup, describeEncoded, type Section, type SegmentKind } from '../lib/anatomy.js'
+import type { ClaimRow } from '../lib/format.js'
+import ClaimsTable from './ClaimsTable.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import JsonView from './JsonView.svelte'
 
-let { credential }: { credential: Pick<Credential, 'format' | 'raw'> } = $props()
+let { credential, rows }: { credential: Pick<Credential, 'format' | 'raw'>; rows: ClaimRow[] } = $props()
 
 let anatomy = $state.raw<Anatomy | undefined>()
 let error = $state.raw<unknown>()
 let selected = $state<string | undefined>()
 let hovered = $state<string | undefined>()
+let copied = $state<'copied' | 'failed' | undefined>()
 let root = $state<HTMLElement | undefined>()
 
 const active = $derived(hovered ?? selected)
+const isMdoc = $derived(credential.format === 'mso_mdoc')
 
 $effect(() => {
   let current = true
@@ -44,17 +48,40 @@ const legend = $derived(
   ),
 )
 
+const groupOf = (row: ClaimRow) => (anatomy ? claimGroup(anatomy, row) : '')
+const kindOf = (group: string): SegmentKind =>
+  anatomy?.segments.find((segment) => segment.group === group)?.kind ?? 'separator'
+
 const scrollTo = (element: Element | null | undefined) => element?.scrollIntoView?.({ block: 'nearest' })
 
-function selectFromSegment(group: string) {
+/** Selects a group, or clears it on a second click, and scrolls its other representations into view. */
+function select(group: string, scrollTargets: Array<'segment' | 'section' | 'claim'>) {
   selected = selected === group ? undefined : group
-  if (selected) scrollTo(root?.querySelector(`[data-section-group="${group}"]`))
+  if (!selected) return
+  const attribute = { segment: 'data-segment-group', section: 'data-section-group', claim: 'data-claim-group' }
+  for (const target of scrollTargets) scrollTo(root?.querySelector(`[${attribute[target]}="${group}"]`))
 }
 
-function selectFromSection(group: string) {
-  selected = selected === group ? undefined : group
-  if (selected) scrollTo(root?.querySelector(`[data-segment-group="${group}"]`))
+function activate(event: KeyboardEvent, group: string) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  select(group, ['section', 'claim'])
 }
+
+let timer: ReturnType<typeof setTimeout> | undefined
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(credential.raw)
+    copied = 'copied'
+  } catch {
+    copied = 'failed'
+  }
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    copied = undefined
+  }, 2000)
+}
+$effect(() => () => clearTimeout(timer))
 
 const matchText = {
   matched: 'Digest matches the signed part',
@@ -79,7 +106,7 @@ const matchText = {
           type="button"
           aria-pressed={selected === group}
           aria-label="Highlight {section.title} in the encoded credential"
-          onclick={() => selectFromSection(group)}
+          onclick={() => select(group, ['segment', 'claim'])}
           onmouseenter={() => (hovered = group)}
           onmouseleave={() => (hovered = undefined)}
           onfocus={() => (hovered = group)}
@@ -115,29 +142,60 @@ const matchText = {
   </article>
 {/snippet}
 
-{#if error}
-  <ErrorAlert {error} />
-{:else if !anatomy}
-  <p class="muted" role="status">Decoding the credential…</p>
-{:else}
-  <div class="encoded" bind:this={root}>
+<div class="encoded" bind:this={root}>
+  {#if anatomy}
     <ul class="enc-legend" aria-label="Colour legend">
       {#each legend as kind (kind)}
         <li class="kind-{kind}"><span class="enc-swatch" aria-hidden="true"></span>{LEGEND[kind]}</li>
       {/each}
-      <li class="kind-separator"><span class="enc-swatch" aria-hidden="true"></span>{anatomy.format === 'sd-jwt' ? 'Separators' : 'CBOR framing'}</li>
+      <li class="kind-separator">
+        <span class="enc-swatch" aria-hidden="true"></span>{anatomy.format === 'sd-jwt' ? 'Separators' : 'CBOR framing'}
+      </li>
     </ul>
-    <p class="muted">Select a coloured part of the encoded credential, or a section, to see the other.</p>
+    <p class="muted">Select a claim, a coloured part of the encoded credential, or a section: the others light up.</p>
+  {/if}
 
-    <div class="enc-grid">
+  <div class="enc-grid">
+    <section class="enc-column" aria-labelledby="enc-claims-title">
+      <h3 class="subsection-heading" id="enc-claims-title">Claims</h3>
+      {#if rows.length === 0}
+        <p class="muted">The credential carries no claims.</p>
+      {:else}
+        <ClaimsTable
+          {rows}
+          groupOf={anatomy ? groupOf : undefined}
+          kindOf={anatomy ? kindOf : undefined}
+          {active}
+          {selected}
+          onselect={(group) => select(group, ['segment', 'section'])}
+          onhover={(group) => (hovered = group)}
+        />
+      {/if}
+    </section>
+
+    {#if error}
+      <div class="enc-wide"><ErrorAlert {error} /></div>
+    {:else if !anatomy}
+      <p class="muted enc-wide" role="status">Decoding the credential…</p>
+    {:else}
       <section class="enc-column enc-encoded" aria-labelledby="enc-encoded-title">
-        <h3 class="subsection-heading" id="enc-encoded-title">{anatomy.encodedTitle}</h3>
-        <div class="enc-binary" tabindex="-1">
+        <div class="enc-heading">
+          <h3 class="subsection-heading" id="enc-encoded-title">{anatomy.encodedTitle}</h3>
+          <button
+            class="btn btn-sm btn-copy"
+            type="button"
+            aria-label={isMdoc ? 'Copy the encoded mdoc as base64url' : 'Copy the encoded SD-JWT'}
+            onclick={copy}>Copy</button
+          >
+          <span class="enc-copied" role="status">{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : ''}</span>
+        </div>
+        <div class="enc-binary enc-binary-{anatomy.format}">
           {#each anatomy.segments as segment, index (index)}
             {#if segment.group}
               {@const group = segment.group}
-              <button
-                type="button"
+              <span
+                role="button"
+                tabindex="0"
                 class="enc-seg kind-{segment.kind}"
                 class:alt={segment.kind === 'disclosure' && Number(group.replace('disclosure-', '')) % 2 === 1}
                 class:active={active === group}
@@ -145,11 +203,12 @@ const matchText = {
                 data-segment-group={group}
                 aria-label={segment.label}
                 aria-pressed={selected === group}
-                onclick={() => selectFromSegment(group)}
+                onclick={() => select(group, ['section', 'claim'])}
+                onkeydown={(event) => activate(event, group)}
                 onmouseenter={() => (hovered = group)}
                 onmouseleave={() => (hovered = undefined)}
                 onfocus={() => (hovered = group)}
-                onblur={() => (hovered = undefined)}>{segment.text}</button
+                onblur={() => (hovered = undefined)}>{segment.text}</span
               >
             {:else}
               <span class="enc-seg kind-separator">{segment.text}</span>
@@ -159,13 +218,14 @@ const matchText = {
       </section>
 
       <section class="enc-column" aria-labelledby="enc-issuer-title">
-        <h3 class="subsection-heading" id="enc-issuer-title">{anatomy.format === 'sd-jwt' ? 'Header, payload and signature' : 'Issuer-signed data'}</h3>
-        <div class="enc-pane">{#each anatomy.issuer as section (section.key)}{@render card(section)}{/each}</div>
-      </section>
-
-      <section class="enc-column" aria-labelledby="enc-kb-title">
-        <h3 class="subsection-heading" id="enc-kb-title">Key binding</h3>
-        <div class="enc-pane">{#each anatomy.keyBinding as section (section.key)}{@render card(section)}{/each}</div>
+        <h3 class="subsection-heading" id="enc-issuer-title">
+          {anatomy.format === 'sd-jwt' ? 'Issuer-signed JWT and key binding' : 'Issuer-signed data and key binding'}
+        </h3>
+        <div class="enc-pane">
+          {#each anatomy.issuer as section (section.key)}{@render card(section)}{/each}
+          <h4 class="enc-subhead">Key binding</h4>
+          {#each anatomy.keyBinding as section (section.key)}{@render card(section)}{/each}
+        </div>
       </section>
 
       <section class="enc-column" aria-labelledby="enc-disclosures-title">
@@ -173,10 +233,12 @@ const matchText = {
           {anatomy.format === 'sd-jwt' ? 'Disclosures' : 'Issuer signed items'}
           <span class="count-chip" aria-label="{anatomy.disclosures.length} items">{anatomy.disclosures.length}</span>
         </h3>
-        <div class="enc-pane">{#each anatomy.disclosures as section, index (section.key)}{@render card(section, index)}{:else}
-          <p class="muted">The credential discloses nothing selectively.</p>
-        {/each}</div>
+        <div class="enc-pane">
+          {#each anatomy.disclosures as section, index (section.key)}{@render card(section, index)}{:else}
+            <p class="muted">The credential discloses nothing selectively.</p>
+          {/each}
+        </div>
       </section>
-    </div>
+    {/if}
   </div>
-{/if}
+</div>
