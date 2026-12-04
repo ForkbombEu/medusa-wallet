@@ -1,0 +1,202 @@
+import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
+import { describe, expect, it, vi } from 'vitest'
+import { describeError, toJson } from '../src/lib/errors.js'
+import { flattenClaims, formatDate, formatDateTime, formatLabel } from '../src/lib/format.js'
+import { links, parseRoute } from '../src/lib/route.js'
+import {
+  DEFAULT_PROXY_URL,
+  DEFAULT_SETTINGS,
+  loadSettings,
+  proxyUrlProblem,
+  SETTINGS_KEY,
+  saveSettings,
+} from '../src/lib/settings.js'
+import { printSignature } from '../src/lib/signature.js'
+
+function memoryStorage(initial: Record<string, string> = {}): Storage {
+  const data = new Map(Object.entries(initial))
+  return {
+    get length() {
+      return data.size
+    },
+    clear: () => data.clear(),
+    getItem: (key) => data.get(key) ?? null,
+    key: (index) => [...data.keys()][index] ?? null,
+    removeItem: (key) => void data.delete(key),
+    setItem: (key, value) => void data.set(key, value),
+  }
+}
+
+describe('settings', () => {
+  it('defaults to the ghisa proxy and https only', () => {
+    expect(loadSettings(memoryStorage())).toEqual({ proxyUrl: DEFAULT_PROXY_URL, allowInsecureHttp: false })
+    expect(DEFAULT_PROXY_URL).toBe('https://ghisa.forkbomb.eu/')
+  })
+
+  it('round-trips through storage', () => {
+    const storage = memoryStorage()
+    expect(saveSettings({ proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true }, storage)).toBe(true)
+    expect(loadSettings(storage)).toEqual({ proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true })
+  })
+
+  it('keeps an empty proxy URL, which means direct requests', () => {
+    const storage = memoryStorage()
+    saveSettings({ proxyUrl: '', allowInsecureHttp: false }, storage)
+    expect(loadSettings(storage).proxyUrl).toBe('')
+  })
+
+  it.each([
+    ['corrupt JSON', '{nope'],
+    ['a non-object', '42'],
+    ['null', 'null'],
+  ])('falls back to the defaults on %s', (_name, stored) => {
+    expect(loadSettings(memoryStorage({ [SETTINGS_KEY]: stored }))).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it('ignores stored fields of the wrong type', () => {
+    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes' }) })
+    expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it('survives storage that throws or is missing', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
+    } as unknown as Storage
+    expect(loadSettings(broken)).toEqual(DEFAULT_SETTINGS)
+    expect(saveSettings(DEFAULT_SETTINGS, broken)).toBe(false)
+  })
+
+  it('works without localStorage at all', () => {
+    vi.stubGlobal('localStorage', undefined)
+    try {
+      expect(loadSettings()).toEqual(DEFAULT_SETTINGS)
+      expect(saveSettings(DEFAULT_SETTINGS)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('validates the proxy URL', () => {
+    expect(proxyUrlProblem('')).toBeUndefined()
+    expect(proxyUrlProblem('  ')).toBeUndefined()
+    expect(proxyUrlProblem('https://ghisa.forkbomb.eu/')).toBeUndefined()
+    expect(proxyUrlProblem('http://localhost:8080')).toBeUndefined()
+    expect(proxyUrlProblem('ghisa')).toMatch(/full URL/)
+    expect(proxyUrlProblem('ftp://example.com')).toMatch(/http or https/)
+  })
+})
+
+describe('errors', () => {
+  it('names the error and keeps a multi-line message intact', () => {
+    const view = describeError(new OfferResolutionError('Could not resolve the offer:\nline two\nline three'))
+    expect(view).toEqual({
+      name: 'OfferResolutionError',
+      message: 'Could not resolve the offer:\nline two\nline three',
+      response: undefined,
+    })
+  })
+
+  it('pretty-prints the issuer response of an IssuanceError', () => {
+    const view = describeError(new IssuanceError('Token request failed', { error: 'invalid_grant' }))
+    expect(view.name).toBe('IssuanceError')
+    expect(JSON.parse(view.response ?? '')).toEqual({ error: 'invalid_grant' })
+    expect(view.response).toContain('\n')
+  })
+
+  it('has no response when the issuer sent none', () => {
+    expect(describeError(new IssuanceError('The issuer returned no credential', undefined)).response).toBeUndefined()
+  })
+
+  it('describes errors that are not Errors', () => {
+    expect(describeError('boom')).toEqual({ name: 'Error', message: 'boom', response: undefined })
+  })
+
+  it('renders bytes, bigints and cycles as text instead of throwing', () => {
+    expect(toJson({ bytes: new Uint8Array([1, 255]), big: 10n })).toBe('{\n  "bytes": "0x01ff",\n  "big": "10"\n}')
+    const cycle: Record<string, unknown> = {}
+    cycle.self = cycle
+    expect(toJson(cycle)).toBe('[object Object]')
+    expect(toJson(undefined)).toBe('undefined')
+  })
+})
+
+describe('format', () => {
+  it('formats dates as DD/MM/YYYY and date-times as DD MMM YYYY, HH:mm', () => {
+    const date = new Date(2026, 4, 20, 14, 32)
+    expect(formatDate(date)).toBe('20/05/2026')
+    expect(formatDateTime(date)).toBe('20 May 2026, 14:32')
+    expect(formatDate(new Date(2026, 0, 5))).toBe('05/01/2026')
+    expect(formatDate(undefined)).toBe('—')
+    expect(formatDateTime(undefined)).toBe('—')
+  })
+
+  it('names the credential formats and passes unknown ones through', () => {
+    expect(formatLabel('dc+sd-jwt')).toBe('SD-JWT VC')
+    expect(formatLabel('mso_mdoc')).toBe('mDoc')
+    expect(formatLabel('jwt_vc_json')).toBe('jwt_vc_json')
+  })
+
+  it('flattens nested claims into dotted paths', () => {
+    expect(
+      flattenClaims({
+        name: 'Ada',
+        address: { country: 'NL' },
+        nationalities: ['NL', 'IT'],
+        portrait: new Uint8Array(3),
+        empty: {},
+        none: [],
+        gone: null,
+        age: 36,
+      }),
+    ).toEqual([
+      { path: 'name', value: 'Ada' },
+      { path: 'address.country', value: 'NL' },
+      { path: 'nationalities[0]', value: 'NL' },
+      { path: 'nationalities[1]', value: 'IT' },
+      { path: 'portrait', value: '3 bytes' },
+      { path: 'empty', value: '{}' },
+      { path: 'none', value: '[]' },
+      { path: 'gone', value: 'null' },
+      { path: 'age', value: '36' },
+    ])
+    expect(flattenClaims({})).toEqual([])
+    expect(flattenClaims({ born: new Date('2000-01-02T00:00:00Z') })).toEqual([
+      { path: 'born', value: '2000-01-02T00:00:00.000Z' },
+    ])
+  })
+})
+
+describe('route', () => {
+  it('parses hash routes', () => {
+    expect(parseRoute('')).toEqual({ name: 'receive' })
+    expect(parseRoute('#/receive')).toEqual({ name: 'receive' })
+    expect(parseRoute('#/credentials')).toEqual({ name: 'credentials' })
+    expect(parseRoute('#/credentials/a%20b')).toEqual({ name: 'credential', id: 'a b' })
+    expect(parseRoute('#/settings')).toEqual({ name: 'settings' })
+    expect(parseRoute('#/unknown')).toEqual({ name: 'receive' })
+  })
+
+  it('builds links that parse back', () => {
+    expect(parseRoute(links.credential('x/y'))).toEqual({ name: 'credential', id: 'x/y' })
+  })
+})
+
+describe('console signature', () => {
+  it('prints a styled line with the brand colours from the stylesheet', () => {
+    const root = document.createElement('div')
+    root.style.setProperty('--brand-primary', '#220E7E')
+    document.body.append(root)
+    const log = vi.fn()
+    printSignature(log, root)
+    const [format, titleStyle] = log.mock.calls[0] as [string, string]
+    expect(format).toContain('%cmedusa wallet')
+    expect(titleStyle).toContain('#220E7E')
+    expect(titleStyle).toContain('font: 700')
+    root.remove()
+  })
+})
