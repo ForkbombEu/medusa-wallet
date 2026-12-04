@@ -111,7 +111,6 @@ function onkeydown(event: KeyboardEvent) {
     <div><dt>Supported</dt><dd>OpenID4VCI and OpenID4VP</dd></div>
     <div><dt>Formats</dt><dd>SD-JWT VC · mDoc</dd></div>
     <div><dt>Keeps</dt><dd>This browser, in clear: test data only</dd></div>
-    <div><dt>Issuer calls</dt><dd>Through a CORS proxy, set in <a href={links.settings}>Settings</a></dd></div>
   {/snippet}
 </PageHero>
 

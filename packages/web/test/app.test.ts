@@ -70,7 +70,7 @@ describe('App', () => {
     expect(nav.getByRole('link', { name: 'Verification' }).getAttribute('aria-current')).toBe('page')
 
     await user.click(nav.getByRole('link', { name: 'Home' }))
-    await user.click(screen.getByRole('tab', { name: /Verifications/ }))
+    await user.click(await screen.findByRole('tab', { name: /Verifications/ }))
     expect(await screen.findByText('No verifications yet')).toBeTruthy()
     expect(screen.getByRole('tab', { name: /Verifications/ }).getAttribute('aria-selected')).toBe('true')
     await user.click(screen.getByRole('tab', { name: /Issuances/ }))
