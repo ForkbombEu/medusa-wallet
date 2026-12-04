@@ -25,14 +25,14 @@ Errors show the error name and message, with line breaks kept. An `IssuanceError
 
 ## Settings and the proxy
 
-Browsers block most cross-origin requests to issuers, so by default every cross-origin http(s) request goes through a CORS proxy, `https://ghisa.forkbomb.eu/`, as `<proxy>?url=<target>`. Settings are stored in `localStorage` under `medusa-web:settings`.
+Browsers block most cross-origin requests to issuers, so by default every cross-origin http(s) request goes through a CORS proxy, `https://it.proxy.credimi.io/`, as `<proxy>?url=<target>`. Settings are stored in `localStorage` under `medusa-web:settings`.
 
 - **CORS proxy URL**: empty sends requests directly, which works only when the issuer allows this page's origin.
 - **Allow insecure http**: core's `allowInsecureHttp`, for a capture-wallet on `http://localhost`.
 
 **The proxy sees every request, including access tokens and the credentials you receive.** Use test data only, and a proxy you trust. Credentials and keys live in this browser's IndexedDB, in clear (see `docs/architecture.md`).
 
-The proxy must let the `DPoP` header through its CORS preflight, or the token request fails in the browser with a "Request header field dpop is not allowed" error. That fix is ForkbombEu/ghisa PR #4. Until it is deployed, point the setting at a proxy that does.
+The proxy must let the `DPoP` header through its CORS preflight, or the token request fails in the browser with a "Request header field dpop is not allowed" error, and must expose `DPoP-Nonce` and `WWW-Authenticate`. The default, `https://it.proxy.credimi.io/`, runs [ghisa](https://github.com/ForkbombEu/ghisa) with the OpenID4VC headers (ForkbombEu/ghisa#4).
 
 ## Branding
 
@@ -55,7 +55,7 @@ The page prints a styled signature in the browser console on startup (`directive
 
 ## End-to-end smoke test
 
-`packages/web/test/web.e2e.test.ts` builds and previews the app, creates a pre-authorized capture-wallet session from Node, then drives Chromium: it checks the branded shell, pastes the deeplink, resolves it and asserts the issuer, configuration and grants, then attempts the receive through ghisa.
+`packages/web/test/web.e2e.test.ts` builds and previews the app, creates a pre-authorized capture-wallet session from Node, then drives Chromium: it checks the branded shell, pastes the deeplink, resolves it and asserts the issuer, configuration and grants, then receives the credential through the default proxy and checks that it appears in the list.
 
 ```sh
 CAPTURE_WALLET_URL=https://capture-wallet.credimi.io \
@@ -63,4 +63,4 @@ WEB_E2E_CHROME=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome \
   pnpm exec vitest run --project e2e packages/web
 ```
 
-It is skipped when `CAPTURE_WALLET_URL` is unset or no Chromium is found (`WEB_E2E_CHROME`, else the revision `playwright-core` expects). The receive step is skipped, with its reason, while ghisa does not yet allow the `DPoP` header in its preflight (ForkbombEu/ghisa PR #4); once it is deployed the step runs and checks that the credential appears in the list. Receive was also verified end to end against a local permissive CORS proxy set in Settings.
+It is skipped when `CAPTURE_WALLET_URL` is unset or no Chromium is found (`WEB_E2E_CHROME`, else the revision `playwright-core` expects).

@@ -5,7 +5,7 @@ export interface Settings {
   allowInsecureHttp: boolean
 }
 
-export const DEFAULT_PROXY_URL = 'https://ghisa.forkbomb.eu/'
+export const DEFAULT_PROXY_URL = 'https://it.proxy.credimi.io/'
 export const SETTINGS_KEY = 'medusa-web:settings'
 export const DEFAULT_SETTINGS: Settings = { proxyUrl: DEFAULT_PROXY_URL, allowInsecureHttp: false }
 
@@ -53,6 +53,6 @@ export function proxyUrlProblem(value: string): string | undefined {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'Use an http or https URL.'
     return undefined
   } catch {
-    return 'Enter a full URL, such as https://ghisa.forkbomb.eu/.'
+    return 'Enter a full URL, such as https://it.proxy.credimi.io/.'
   }
 }

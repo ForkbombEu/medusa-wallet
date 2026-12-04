@@ -66,7 +66,7 @@ Claims as a table, the credential as raw JSON, and **Delete** (asks for confirma
 
 ### Settings
 
-The CORS proxy URL (default `https://ghisa.forkbomb.eu/`) and **Allow insecure http** for a local capture-wallet. The proxy sees tokens and credentials: use test data only.
+The CORS proxy URL (default `https://it.proxy.credimi.io/`) and **Allow insecure http** for a local capture-wallet. The proxy sees tokens and credentials: use test data only.
 
 ## CLI examples
 

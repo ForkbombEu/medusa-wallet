@@ -5,7 +5,7 @@ import type { PreviewServer } from 'vite'
 import { build, preview } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-// Smoke test of the built app in a real browser against capture-wallet, through the ghisa CORS proxy.
+// Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
 // It needs CAPTURE_WALLET_URL and a Chromium (WEB_E2E_CHROME, or the one Playwright installed).
 const captureWalletUrl = process.env.CAPTURE_WALLET_URL?.replace(/\/$/, '')
 const chromePath = process.env.WEB_E2E_CHROME ?? chromium.executablePath()
@@ -16,10 +16,6 @@ const SESSION = {
   credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
   flow: 'pre_authorized_code',
 }
-
-// ghisa PR #4 (ForkbombEu/ghisa) lets the DPoP header through its CORS preflight. Until it is deployed, the
-// token request is blocked by the browser: not a defect of the app, so the receive step is skipped with this reason.
-const GHISA_PENDING = /DPoP|CORS|preflight|Failed to fetch|NetworkError|access control/i
 
 describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
   let server: PreviewServer
@@ -66,18 +62,14 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.getByRole('button', { name: 'Receive', exact: true }).isVisible()).toBe(true)
   }, 60_000)
 
-  it('receives the credential through the proxy', async (context) => {
+  it('receives the credential through the proxy', async () => {
     await page.getByRole('button', { name: 'Receive', exact: true }).click()
     const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
     await outcome.first().waitFor({ timeout: 45_000 })
 
     const alert = page.getByRole('alert')
     if (await alert.count()) {
-      const text = (await alert.first().textContent()) ?? ''
-      if (GHISA_PENDING.test(text)) {
-        context.skip('pending dependency: ghisa must allow the DPoP header in its CORS preflight (ForkbombEu/ghisa#4)')
-      }
-      expect.fail(`receive failed:\n${text}`)
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
     }
 
     await page.getByRole('link', { name: 'See all credentials ↗' }).click()
