@@ -59,6 +59,7 @@ Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous
    - what medusa stored: format and type (`vct` / `doctype`)
    - the session status `credential_issued`
    - the last Credo issuer state `Completed`
+   - the exchange medusa logged: `succeeded`, naming the stored credential, with messages in its `offer`, `authorization` and `issuance` steps
 
 `unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name. The skip list doubles as the backlog:
 
@@ -93,6 +94,7 @@ capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: 
 - medusa throws the expected typed error (`OfferResolutionError`, `IssuanceError`, `TxCodeRequiredError`), at the expected step: resolving the offer, or receiving with it
 - `IssuanceError.response` carries the issuer's error body where it sent one (e.g. `{ "error": "invalid_grant" }`)
 - nothing is stored
+- the wallet logged one `failed` exchange carrying that error, with the messages sent before the failure (none when a by-value offer does not parse)
 - capture-wallet logged `issuance_response_scenario_applied`, for response scenarios
 
 The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). Over the authorization code flow they cover offers without that grant or with a wrong `issuer_state`, and PAR responses that are an error, a server error, not JSON, or missing `request_uri`.

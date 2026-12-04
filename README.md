@@ -8,6 +8,7 @@ Main functionalities:
 
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
+- an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core). It is stored in clear inside the wallet, tokens and credentials included;
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
 - automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
 

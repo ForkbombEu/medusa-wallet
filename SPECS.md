@@ -46,6 +46,7 @@ CLI only (`medusa-wallet`). No web UI and no API, so `DESIGN.md` branding steps 
 
 - Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
 - Browser (`packages/browser`): records live in an IndexedDB database (`name` option, default `medusa`) **in clear**, and holder keys are WebCrypto P-256 keys generated non-extractable and persisted in the same database as structured-clone `CryptoKey` handles. This is a test wallet, so there is no wallet key. The optional `proxyUrl` sends every cross-origin http(s) request through a CORS proxy as `<proxyUrl>?url=<encoded target>`; it is all-or-nothing, with no fallback from a direct request to the proxy. Without it requests go direct.
+- The wallet store also holds the exchange log (`wallet.exchanges`): every request medusa sent and every answer it got during each flow, failed ones included, with tokens and credentials in clear inside the store. See `docs/architecture.md` (Exchange log).
 - `MEDUSA_WALLET_KEY`: wallet encryption key, read only from the environment.
 - `MEDUSA_WALLET_DIR` or `--wallet-dir` (default `~/.medusa-wallet`) selects the storage directory; the store is `<dir>/wallet.db`.
 - `--insecure-http` allows plain-http issuer URLs (core option `allowInsecureHttp`), for a local capture-wallet.
