@@ -1,4 +1,5 @@
 import type { Credential } from '@medusa-wallet/core'
+import type { ClaimRow } from './format.js'
 import { type CertificateSummary, summarizeCertificate } from './x509.js'
 
 export type SegmentKind = 'header' | 'payload' | 'signature' | 'disclosure' | 'kb' | 'separator'
@@ -23,6 +24,10 @@ export interface Section {
   note?: string
   /** Disclosures: whether the digest of the disclosure appears in the signed part. */
   match?: 'matched' | 'unmatched' | 'unchecked'
+  /** Disclosures: the claim they reveal (object property), its mdoc namespace, or the value of an array element. */
+  claim?: string
+  namespace?: string
+  element?: string
 }
 
 export interface Anatomy {
@@ -67,4 +72,29 @@ export async function describeEncoded(credential: Pick<Credential, 'format' | 'r
   // Loaded on demand with the Encoded tab.
   if (credential.format === 'mso_mdoc') return (await import('./mdoc.js')).mdocAnatomy(credential.raw)
   return (await import('./sdjwt.js')).sdJwtAnatomy(credential.raw)
+}
+
+/** The path of a claim as names and array indexes: `address.street[0]` gives `address`, `street`. */
+function pathNames(path: string): string[] {
+  return path.split(/[.[\]]/).filter(Boolean)
+}
+
+/**
+ * The group a claim belongs to: its disclosure (the deepest named part of its path that has one), else the signed
+ * payload, where always-visible claims live.
+ */
+export function claimGroup(anatomy: Anatomy, row: ClaimRow): string {
+  const alwaysVisible = anatomy.format === 'mdoc' ? 'payload' : 'issuer-payload'
+  const disclosures = anatomy.disclosures
+  if (anatomy.format === 'mdoc') {
+    const name = pathNames(row.path)[0]
+    return disclosures.find((item) => item.claim === name && item.namespace === row.namespace)?.group ?? alwaysVisible
+  }
+  const names = pathNames(row.path)
+  for (let index = names.length - 1; index >= 0; index -= 1) {
+    const hit = disclosures.find((item) => item.claim === names[index])
+    if (hit?.group) return hit.group
+  }
+  const element = disclosures.find((item) => item.element !== undefined && item.element === row.value)
+  return element?.group ?? alwaysVisible
 }

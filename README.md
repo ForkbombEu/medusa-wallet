@@ -62,7 +62,7 @@ A table of held credentials with format, type, issuer, issued and expiry dates. 
 
 ### Credential
 
-Claims as a compact table, an **Encoded** view that takes an SD-JWT or mdoc apart into colour-coded binary beside header and payload, key binding and disclosure columns (click a part to highlight its decoded section), and **Delete** (asks for confirmation in place).
+One view in four columns: the compact claims table, the colour-coded encoded SD-JWT or mdoc (with a copy button), the issuer-signed part with key binding, and the disclosures. Click a claim, a coloured part or a section to light up the others. **Delete** asks for confirmation in place.
 
 ### Settings
 
