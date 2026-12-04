@@ -14,12 +14,13 @@ Node.js with TypeScript. The wallet is built on Credo-TS (`@credo-ts/*`), the Ty
 
 pnpm workspace `medusa-wallet`:
 
-- `@medusa-wallet/core` (`packages/core`): wallet domain logic.
+- `@medusa-wallet/core` (`packages/core`): wallet domain logic, platform-neutral.
+- `@medusa-wallet/node` (`packages/node`): Node.js platform (Askar SQLite storage and keys).
 - `@medusa-wallet/cli` (`packages/cli`): command-line frontend, binary `medusa-wallet`.
 
 ## Frameworks and dependencies
 
-- Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`.
+- Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`.
 - Upgrade Credo only when an e2e test shows the pinned version lacks a protocol feature; record the gap in `docs/architecture.md`. Interop is defined by the specs in `STANDARDS.md`, not by matching the counterparty's library version.
 - CLI: `commander`. Tests: `vitest`. Lint/format: Biome. Dev runner: `tsx`.
 
@@ -27,9 +28,11 @@ pnpm workspace `medusa-wallet`:
 
 ```
 packages/cli ──depends on──▶ packages/core ──wraps──▶ Credo-TS
+      └──────depends on──▶ packages/node (WalletPlatform: Askar SQLite)
 ```
 
-- core owns wallet state (keys, credentials), protocol flows and domain types (`Credential`, `Wallet`, ...). It takes configuration as arguments, returns data, and throws typed errors from `packages/core/src/errors.ts`. Credo types never cross its public API (`packages/core/src/index.ts`).
+- core owns wallet state (keys, credentials), protocol flows and domain types (`Credential`, `Wallet`, ...). It takes configuration as arguments, returns data, and throws typed errors from `packages/core/src/errors.ts`. Credo types never cross its public API (`packages/core/src/index.ts`), except inside the `WalletPlatform` contract (`packages/core/src/platform.ts`) that platform packages build and frontends pass through to `openWallet`.
+- core is platform-neutral: storage, keys and runtime dependencies (fetch, events, file system) come from the `WalletPlatform`. A platform package builds it from Credo pieces and does not depend on core; TypeScript checks it against the contract where a frontend passes it to `openWallet`.
 - cli parses argv and environment, calls core, and renders results.
 
 Details: `docs/architecture.md`.
@@ -40,7 +43,7 @@ CLI only (`medusa-wallet`). No web UI and no API, so `DESIGN.md` branding steps 
 
 ## Configuration
 
-- Wallet storage is a persistent SQLite file (Askar). There is no in-memory/ephemeral mode.
+- Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
 - `MEDUSA_WALLET_KEY`: wallet encryption key, read only from the environment.
 - `MEDUSA_WALLET_DIR` or `--wallet-dir` (default `~/.medusa-wallet`) selects the storage directory; the store is `<dir>/wallet.db`.
 - `--insecure-http` allows plain-http issuer URLs (core option `allowInsecureHttp`), for a local capture-wallet.
@@ -66,6 +69,7 @@ Not yet defined: medusa runs as a local CLI. Docker and CI are pending (CREATE_P
 ## Important directories
 
 - `packages/core/src`, `packages/core/test` (`test/support/` holds test-only issuers and helpers).
+- `packages/node/src`.
 - `packages/cli/src`, `packages/cli/test`.
 - `docs/`: architecture, CLI reference, testing against capture-wallet.
 - `handoffs/`: local rolling handoffs (gitignored).
@@ -76,7 +80,7 @@ Not yet defined: medusa runs as a local CLI. Docker and CI are pending (CREATE_P
 
 ## Repository-specific constraints
 
-- **Boundary:** core never imports `commander` or the cli package and never uses the `process` or `console` globals. cli never imports `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
+- **Boundary:** core never imports `commander`, the cli package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli never imports `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
 - **Source resolution:** workspace packages resolve each other's TypeScript sources through the `medusa-source` export condition (`tsconfig.check.json`, `vitest.config.ts`, the `medusa` script), so development needs no build step. `tsc --build` uses `dist`.
 - **Native builds:** pnpm 11 blocks dependency build scripts. Native packages are listed in `allowBuilds` in `pnpm-workspace.yaml` (Askar, koffi, esbuild); `cbor-extract` is denied because cbor-x falls back to JavaScript.
 - **Template-owned files** (`AGENTS.md`, `CONTRIBUTING.md`, `DESIGN.md`, `brand/`, `directives/`, `HITL/`, `docs/CREATE_PROJECT.md`) are kept byte-identical to credimi-extras-template and excluded from Biome.

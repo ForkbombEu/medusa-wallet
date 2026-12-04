@@ -1,0 +1,23 @@
+{
+  "name": "@medusa-wallet/node",
+  "version": "0.0.0",
+  "description": "Node.js platform for the medusa wallet: Askar SQLite storage and keys",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "medusa-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@credo-ts/askar": "0.7.5",
+    "@credo-ts/core": "0.7.5",
+    "@credo-ts/node": "0.7.5",
+    "@openwallet-foundation/askar-nodejs": "0.6.1"
+  }
+}

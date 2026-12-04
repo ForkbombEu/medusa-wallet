@@ -61,9 +61,18 @@
               "options": {
                 "paths": {
                   "commander": "core is UI-agnostic: CLI code belongs in packages/cli.",
-                  "@medusa-wallet/cli": "core must not depend on a frontend.",
-                  "node:process": "core must not read process state: take configuration as arguments."
-                }
+                  "@medusa-wallet/cli": "core must not depend on a frontend."
+                },
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "core runs on every platform: Node.js APIs belong in a platform adapter such as packages/node."
+                  },
+                  {
+                    "group": ["@credo-ts/node", "@credo-ts/askar", "@openwallet-foundation/*"],
+                    "message": "core is platform-neutral: storage, keys and runtime dependencies come from the WalletPlatform passed to openWallet."
+                  }
+                ]
               }
             },
             "noRestrictedGlobals": {
