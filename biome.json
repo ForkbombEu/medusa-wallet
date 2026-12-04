@@ -130,6 +130,41 @@
           }
         }
       }
+    },
+    {
+      "includes": ["packages/web/src/**", "packages/web/test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@credo-ts/*", "@openid4vc/*", "@openwallet-foundation/*"],
+                    "message": "The web app talks only to @medusa-wallet/core and @medusa-wallet/browser: add what you need to core's public API."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/*.svelte"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "off",
+            "noUnusedImports": "off"
+          },
+          "style": {
+            "useConst": "off",
+            "useImportType": "off"
+          }
+        }
+      }
     }
   ]
 }

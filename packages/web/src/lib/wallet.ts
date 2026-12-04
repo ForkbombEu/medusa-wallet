@@ -1,0 +1,38 @@
+import { browserPlatform } from '@medusa-wallet/browser'
+import { openWallet, type Wallet } from '@medusa-wallet/core'
+import type { Settings } from './settings.js'
+
+/** The part of the core wallet the screens use; tests replace it with a stub. */
+export type WalletLike = Pick<Wallet, 'credentials' | 'issuance'>
+/** Gives the screens the wallet, opening it on first use. */
+export type GetWallet = () => Promise<WalletLike>
+
+export interface WalletSource {
+  get: GetWallet
+  /** Closes the open wallet, if any. The next `get` opens it again with the current settings. */
+  close(): Promise<void>
+}
+
+/** Opens the browser wallet lazily with the current settings, and again after `close()`. */
+export function createWalletSource(getSettings: () => Settings): WalletSource {
+  let open: Promise<Wallet> | undefined
+  return {
+    get() {
+      const { proxyUrl, allowInsecureHttp } = getSettings()
+      const trimmed = proxyUrl.trim()
+      open ??= openWallet({
+        platform: browserPlatform(trimmed === '' ? {} : { proxyUrl: trimmed }),
+        allowInsecureHttp,
+      }).catch((error: unknown) => {
+        open = undefined
+        throw error
+      })
+      return open
+    },
+    async close() {
+      const current = open
+      open = undefined
+      if (current) await (await current).close()
+    },
+  }
+}
