@@ -1,13 +1,12 @@
 <script lang="ts">
 import type { Credential } from '@medusa-wallet/core'
-import { toJson } from '../lib/errors.js'
 import { flattenClaims, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
-import ClaimValue from './ClaimValue.svelte'
+import ClaimsTable from './ClaimsTable.svelte'
+import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
-import JsonView from './JsonView.svelte'
 import PageHero from './PageHero.svelte'
 
 let { id, getWallet, ondeleted }: { id: string; getWallet: GetWallet; ondeleted: () => void } = $props()
@@ -16,16 +15,16 @@ let credential = $state.raw<Credential | undefined>()
 let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
-let tab = $state<'claims' | 'json'>('claims')
-// Raw JSON (and the highlighter behind it) is built the first time the tab opens.
-let jsonOpened = $state(false)
+let tab = $state<'claims' | 'encoded'>('claims')
+// The encoded view (and the highlighter behind it) is built the first time the tab opens.
+let encodedOpened = $state(false)
 $effect(() => {
-  if (tab === 'json') jsonOpened = true
+  if (tab === 'encoded') encodedOpened = true
 })
 
 const tabs = [
   { name: 'claims', label: 'Claims' },
-  { name: 'json', label: 'Raw JSON' },
+  { name: 'encoded', label: 'Encoded' },
 ] as const
 
 $effect(() => {
@@ -46,7 +45,6 @@ $effect(() => {
 })
 
 const rows = $derived(credential ? flattenClaims(credential.claims) : [])
-const json = $derived(credential ? toJson(credential) : '')
 
 async function remove() {
   deleting = true
@@ -64,7 +62,7 @@ async function remove() {
 function moveTab(event: KeyboardEvent) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
   event.preventDefault()
-  tab = tab === 'claims' ? 'json' : 'claims'
+  tab = tab === 'claims' ? 'encoded' : 'claims'
   document.getElementById(`tab-${tab}`)?.focus()
 }
 </script>
@@ -117,21 +115,11 @@ function moveTab(event: KeyboardEvent) {
           {#if rows.length === 0}
             <p class="muted">The credential carries no claims.</p>
           {:else}
-            <div class="test-table-wrap">
-              <table class="test-table">
-                <caption class="sr-only">Claims</caption>
-                <thead><tr><th scope="col">Claim</th><th scope="col">Value</th></tr></thead>
-                <tbody>
-                  {#each rows as row (row.path)}
-                    <tr><td class="data">{row.path}</td><td class="cell-wrap"><ClaimValue {row} /></td></tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
+            <ClaimsTable {rows} />
           {/if}
         </div>
-        <div role="tabpanel" id="panel-json" aria-labelledby="tab-json" hidden={tab !== 'json'}>
-          {#if jsonOpened}<JsonView text={json} label="Credential as JSON" />{/if}
+        <div role="tabpanel" id="panel-encoded" aria-labelledby="tab-encoded" hidden={tab !== 'encoded'}>
+          {#if encodedOpened && credential}<Encoded {credential} />{/if}
         </div>
       </div>
 

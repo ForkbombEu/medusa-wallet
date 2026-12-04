@@ -61,7 +61,7 @@ A table of held credentials with format, type, issuer, issued and expiry dates. 
 
 ### Credential
 
-Claims as a table, the credential as raw JSON, and **Delete** (asks for confirmation in place).
+Claims as a compact table, an **Encoded** view that takes an SD-JWT or mdoc apart into colour-coded binary beside header and payload, key binding and disclosure columns (click a part to highlight its decoded section), and **Delete** (asks for confirmation in place).
 
 ### Settings
 
