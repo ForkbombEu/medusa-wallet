@@ -1,0 +1,98 @@
+/** What the wallet was doing: receiving credentials (OpenID4VCI) or, later, presenting them (OpenID4VP). */
+export type ExchangeKind = 'issuance' | 'verification'
+
+/** `pending` while an authorization code flow waits for the login between its two calls. */
+export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
+
+/**
+ * The phase of a flow a message belongs to:
+ * - `offer`: resolving the credential offer and the issuer and authorization server metadata.
+ * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).
+ * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials (e.g. status lists).
+ * - `storage`: storing the received credentials.
+ * - `other`: requests made during an exchange outside any of the above.
+ */
+export type ExchangeStepName = 'offer' | 'authorization' | 'issuance' | 'storage' | 'other'
+
+/**
+ * A request as the wallet sent it, to the counterparty's own URL. Header names are lowercase; every header is kept,
+ * `authorization` and `dpop` included. A body whose content type is not text is base64 with `encoding: 'base64'`.
+ */
+export interface ExchangeRequest {
+  method: string
+  url: string
+  headers: Record<string, string>
+  body?: string
+  encoding?: 'base64'
+  /** ISO 8601 time the request was sent. */
+  at: string
+}
+
+/** The counterparty's answer, recorded like the request. */
+export interface ExchangeResponse {
+  status: number
+  statusText?: string
+  headers: Record<string, string>
+  body?: string
+  encoding?: 'base64'
+  /** ISO 8601 time the response headers arrived. */
+  at: string
+}
+
+/** One HTTP round trip: the response, or the error when the request never got one (network failure, CORS...). */
+export interface ExchangeMessage {
+  request: ExchangeRequest
+  response?: ExchangeResponse
+  error?: { message: string; at: string }
+}
+
+export interface ExchangeStep {
+  name: ExchangeStepName
+  startedAt: string
+  finishedAt?: string
+  messages: ExchangeMessage[]
+  /** Set when the step threw. */
+  error?: { name: string; message: string }
+}
+
+/** Why an exchange failed: the error core threw, with what the counterparty answered when known. */
+export interface ExchangeError {
+  name: string
+  message: string
+  /** `IssuanceError.response` or `TxCodeRequiredError.txCode`, as plain JSON. */
+  detail?: unknown
+}
+
+/**
+ * Everything the wallet sent to a counterparty and everything it answered during one flow, in steps. Stored in the
+ * wallet in clear, tokens and credentials included: medusa is a test wallet.
+ */
+export interface Exchange {
+  id: string
+  kind: ExchangeKind
+  status: ExchangeStatus
+  startedAt: string
+  finishedAt?: string
+  /** The credential issuer URL, once the offer names it. */
+  counterparty?: string
+  /** The credential offer URI as given to `resolveOffer`. */
+  offer?: string
+  /** Credentials stored during the exchange, even when it failed afterwards. */
+  credentialIds: string[]
+  error?: ExchangeError
+  steps: ExchangeStep[]
+}
+
+export interface ExchangeFilter {
+  kind?: ExchangeKind
+}
+
+/** The stored exchanges. Deleting an exchange leaves its credentials in the wallet. */
+export interface ExchangeLog {
+  /** Newest first. */
+  list(filter?: ExchangeFilter): Promise<Exchange[]>
+  get(id: string): Promise<Exchange | undefined>
+  /** Does nothing when there is no exchange with this id. */
+  delete(id: string): Promise<void>
+  deleteAll(filter?: ExchangeFilter): Promise<void>
+}
