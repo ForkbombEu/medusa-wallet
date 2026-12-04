@@ -21,24 +21,56 @@ export function formatLabel(format: string): string {
 
 export interface ClaimRow {
   path: string
+  /** Text to show; for an image it is a short description. */
   value: string
+  /** A `data:` URI to render as an image, when the claim is a JPEG, PNG, GIF or WebP. */
+  image?: string
 }
 
-const MAX_VALUE = 200
+const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/
 
-function scalar(value: unknown): string {
-  if (value instanceof Uint8Array) return `${value.length} bytes`
-  if (value instanceof Date) return value.toISOString()
-  if (value === null) return 'null'
-  const text = String(value)
-  // Embedded images arrive as data: URIs of tens of thousands of characters; the raw JSON keeps them whole.
-  return text.length > MAX_VALUE ? `${text.slice(0, MAX_VALUE)}… (${text.length} characters, whole in Raw JSON)` : text
+/** The image MIME type of bytes, by magic number, or undefined when they are not a supported image. */
+export function imageType(bytes: Uint8Array): string | undefined {
+  const at = (...magic: number[]) => magic.every((byte, index) => bytes[index] === byte)
+  if (at(0xff, 0xd8, 0xff)) return 'image/jpeg'
+  if (at(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png'
+  if (at(0x47, 0x49, 0x46, 0x38)) return 'image/gif'
+  if (at(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50)
+    return 'image/webp'
+  return undefined
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+function isByteArray(value: unknown[]): value is number[] {
+  return (
+    value.length > 0 &&
+    value.every((item) => Number.isInteger(item) && (item as number) >= 0 && (item as number) <= 255)
+  )
+}
+
+function leaf(path: string, value: unknown): ClaimRow {
+  if (typeof value === 'string' && DATA_IMAGE.test(value)) return { path, value: 'Image', image: value }
+  if (value instanceof Uint8Array) {
+    const type = imageType(value)
+    return type
+      ? { path, value: 'Image', image: `data:${type};base64,${toBase64(value)}` }
+      : { path, value: `${value.length} bytes` }
+  }
+  if (value instanceof Date) return { path, value: value.toISOString() }
+  return { path, value: value === null ? 'null' : String(value) }
 }
 
 /** Flattens nested claims into one row per leaf, keyed by its dotted path. */
 export function flattenClaims(claims: unknown, prefix = ''): ClaimRow[] {
   if (Array.isArray(claims)) {
     if (claims.length === 0) return prefix ? [{ path: prefix, value: '[]' }] : []
+    // A plain array of byte values (an mdoc byte string decoded to numbers) is one value, not N rows.
+    if (prefix && isByteArray(claims) && claims.length > 16) return [leaf(prefix, Uint8Array.from(claims))]
     return claims.flatMap((item, index) => flattenClaims(item, `${prefix}[${index}]`))
   }
   if (typeof claims === 'object' && claims !== null && !(claims instanceof Uint8Array) && !(claims instanceof Date)) {
@@ -46,5 +78,5 @@ export function flattenClaims(claims: unknown, prefix = ''): ClaimRow[] {
     if (entries.length === 0) return prefix ? [{ path: prefix, value: '{}' }] : []
     return entries.flatMap(([key, value]) => flattenClaims(value, prefix ? `${prefix}.${key}` : key))
   }
-  return [{ path: prefix, value: scalar(claims) }]
+  return [leaf(prefix, claims)]
 }

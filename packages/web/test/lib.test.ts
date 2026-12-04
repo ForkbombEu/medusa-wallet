@@ -1,7 +1,7 @@
 import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
 import { describeError, toJson } from '../src/lib/errors.js'
-import { flattenClaims, formatDate, formatDateTime, formatLabel } from '../src/lib/format.js'
+import { flattenClaims, formatDate, formatDateTime, formatLabel, imageType } from '../src/lib/format.js'
 import { links, parseRoute } from '../src/lib/route.js'
 import {
   DEFAULT_PROXY_URL,
@@ -141,10 +141,37 @@ describe('format', () => {
     expect(formatLabel('jwt_vc_json')).toBe('jwt_vc_json')
   })
 
-  it('shortens very long values and says where the whole value is', () => {
-    const [row] = flattenClaims({ picture: `data:image/jpeg;base64,${'A'.repeat(500)}` })
-    expect(row?.value.length).toBeLessThan(300)
-    expect(row?.value).toMatch(/… \(523 characters, whole in Raw JSON\)$/)
+  it('keeps long strings whole: the screen shortens them', () => {
+    const [row] = flattenClaims({ note: 'x'.repeat(500) })
+    expect(row?.value).toHaveLength(500)
+    expect(row?.image).toBeUndefined()
+  })
+
+  it('turns data: image strings into images and never into text', () => {
+    const uri = `data:image/jpeg;base64,${'A'.repeat(500)}`
+    expect(flattenClaims({ picture: uri })).toEqual([{ path: 'picture', value: 'Image', image: uri }])
+    expect(flattenClaims({ p: 'data:image/svg+xml;base64,AAAA' })[0]?.image).toBeUndefined()
+    expect(flattenClaims({ p: 'data:image/png;base64,<script>' })[0]?.image).toBeUndefined()
+  })
+
+  it('renders byte claims as images only when the magic number says so', () => {
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2])
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
+    const junk = Uint8Array.from([1, 2, 3])
+    expect(flattenClaims({ portrait: jpeg })[0]?.image).toBe(
+      `data:image/jpeg;base64,${btoa('\xff\xd8\xff\xe0\x01\x02')}`,
+    )
+    expect(flattenClaims({ portrait: png })[0]?.image).toMatch(/^data:image\/png;base64,/)
+    expect(flattenClaims({ portrait: junk })).toEqual([{ path: 'portrait', value: '3 bytes' }])
+    expect(imageType(Uint8Array.from([0x47, 0x49, 0x46, 0x38]))).toBe('image/gif')
+    expect(imageType(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]))).toBe('image/webp')
+    expect(imageType(new Uint8Array())).toBeUndefined()
+  })
+
+  it('treats a long array of byte numbers as one byte value', () => {
+    const bytes = [0xff, 0xd8, 0xff, ...Array.from({ length: 20 }, () => 7)]
+    expect(flattenClaims({ portrait: bytes })[0]?.image).toMatch(/^data:image\/jpeg;base64,/)
+    expect(flattenClaims({ small: [1, 2, 3] })).toHaveLength(3)
   })
 
   it('flattens nested claims into dotted paths', () => {
