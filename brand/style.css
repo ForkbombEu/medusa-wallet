@@ -50,6 +50,8 @@
   --bg-off-white:            #FAFAFA;   /* button text on primary */
   --card:                    #FFFFFF;
   --popover:                 #FFFFFF;
+  --code-frappe-bg:          #303446;   /* Catppuccin Frappé technical-output surface */
+  --code-frappe-fg:          #C6D0F5;   /* Catppuccin Frappé technical-output foreground */
 
   /* ---------- Color: text ---------- */
   --fg:                      #2F294B;   /* rgb(47,41,75)    body + heading ink */
@@ -60,7 +62,7 @@
 
   /* ---------- Color: borders / rings ---------- */
   --border:                  #E4E4E7;   /* input/card hairline */
-  --border-strong:           #9A97B5;   /* table cell divider, rule */
+  --border-strong:           #9A97B5;   /* rules, outlines, hover borders */
   --border-soft:             #C5C5CC;   /* section frame */
   --input:                   var(--border);
   --ring:                    var(--brand-accent);
@@ -100,9 +102,9 @@
   /* Figma source of truth: button/input 6, chip 4, callout 5, alert 8 */
   --radius-xs:               4px;       /* badges, status chips */
   --radius-sm:               5px;       /* callout containers */
-  --radius:                  6px;       /* CANONICAL — buttons, inputs, cards */
+  --radius:                  6px;       /* CANONICAL — inputs, cards */
   --radius-md:               8px;       /* alerts, avatar squares */
-  --radius-lg:               10px;      /* hero cards (rare) */
+  --radius-lg:               10px;      /* buttons, hero cards */
   --radius-xl:               12px;      /* large feature blocks (rare) */
   --radius-pill:             999px;     /* pills */
 
@@ -132,7 +134,10 @@
   /* ---------- Typography: families ---------- */
   --font-sans:    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono:    "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono:    "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace;   /* code only */
+  /* Identifiers, dates, versions and counts stay in Inter: tabular digits,
+     slashed zero, and the I/l/1 disambiguation set (DESIGN.md §6). */
+  --font-data-features: "tnum" 1, "zero" 1, "ss02" 1;
 
   /* ---------- Typography: scale (matches Figma masters) ---------- */
   --fs-xs:      12px;   --lh-xs: 1.4;
@@ -147,12 +152,16 @@
   --fs-display: 48px;   --lh-display: 48px;   /* display / page title */
 
   /* ---------- Layout ---------- */
-  --max-width: 1280px;
+  --max-width: 1440px;
   --topbar-height: 56px;
 }
 
 /* --- Reset & Base --- */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* An element with the hidden attribute stays hidden whatever display its component
+   class sets (DESIGN.md §11), so no component needs its own [hidden] rule. */
+[hidden] { display: none !important; }
 
 /*
   Inter and Source Code Pro are vendored in brand/fonts/ (SIL OFL 1.1) and
@@ -194,6 +203,29 @@ pre {
   line-height: 1.5;
 }
 
+/* JSON and code output follows Credimi's Shiki Catppuccin Frappé surface. The
+   class selector mirrors the application class contract without requiring a
+   utility-CSS framework in derived projects. */
+pre.shiki.catppuccin-frappe.code-display-scroller {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: 100%;
+  max-height: 350px;
+  padding: var(--space-4);
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--code-frappe-bg);
+  color: var(--code-frappe-fg);
+  font-size: var(--fs-sm);
+  transition: all 150ms ease-out;
+}
+pre.shiki.catppuccin-frappe.code-display-scroller:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* --- Layout --- */
 .container {
   max-width: var(--max-width);
@@ -226,12 +258,25 @@ pre {
   gap: var(--space-6);
 }
 
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.topbar-brand:hover { color: var(--fg); }
+
 .topbar-logo {
-  height: 22px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
 }
 
-.topbar-logo img { height: 100%; width: auto; }
+.topbar-project-title {
+  font: 600 var(--fs-md)/var(--lh-md) var(--font-sans);
+}
 
 .topbar-nav {
   display: flex;
@@ -374,6 +419,21 @@ pre {
 .card-grid-2 { grid-template-columns: repeat(2, 1fr); }
 .card-grid-3 { grid-template-columns: repeat(3, 1fr); }
 
+/* Metric cards (DESIGN.md §11 Metric cards): a value in display type above its
+   eyebrow label, four to a row (two on mobile). */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.metric-value {
+  display: block;
+  font: 700 var(--fs-3xl)/1 var(--font-display);
+  letter-spacing: -0.007em;
+  color: var(--brand-primary);
+  margin-bottom: var(--space-2);
+}
+
 /* --- Section Headers (legacy) ---
    The colon heading. New pages open sections with .section-intro and title panels with
    .panel-head instead (DESIGN.md §8); this stays for existing applications. */
@@ -469,6 +529,33 @@ pre {
 
 .btn-destructive:hover { background: oklch(0.42 0.20 25); }
 
+/* On indigo (the hero band) .btn-primary would vanish into the band: the main action
+   turns lavender, the second one an outline in translucent white. */
+.btn-on-primary {
+  background: var(--brand-secondary);
+  color: var(--brand-primary);
+}
+
+.btn-on-primary:hover { background: var(--bg); }
+
+.btn-outline-on-primary {
+  background: transparent;
+  color: var(--fg-on-primary);
+  border: 1px solid rgba(255,255,255,0.5);
+}
+
+.btn-outline-on-primary:hover { border-color: var(--fg-on-primary); background: rgba(255,255,255,0.08); }
+
+.btn-on-primary:focus-visible,
+.btn-outline-on-primary:focus-visible { outline: 2px solid var(--fg-on-primary); outline-offset: 2px; }
+
+/* A page's or a section's actions on one row, the main one first. */
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
 /* --- Badges / Chips --- */
 .badge {
   display: inline-flex;
@@ -555,7 +642,7 @@ pre {
   margin-bottom: var(--space-2);
 }
 
-/* --- Inputs --- */
+/* --- Inputs: search and toolbar (36px); form-field controls are under Form row --- */
 input[type="text"],
 input[type="search"] {
   font-family: var(--font-sans);
@@ -605,7 +692,7 @@ input::placeholder {
 .doc-card h4 a:hover { color: var(--brand-primary); }
 
 .doc-card .doc-id {
-  font-family: var(--font-mono);
+  font-feature-settings: var(--font-data-features);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
 }
@@ -631,7 +718,7 @@ input::placeholder {
 /* --- Evidence card --- */
 .evidence-card h4 { margin-bottom: var(--space-1); }
 .evidence-card .evidence-slug {
-  font-family: var(--font-mono);
+  font-feature-settings: var(--font-data-features);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   margin-bottom: var(--space-2);
@@ -756,7 +843,7 @@ input::placeholder {
 }
 
 .detail-header .doc-id-display {
-  font-family: var(--font-mono);
+  font-feature-settings: var(--font-data-features);
   font-size: var(--fs-sm);
   color: var(--fg-muted);
   margin-bottom: var(--space-3);
@@ -807,7 +894,7 @@ input::placeholder {
 }
 
 .ref-item .ref-source {
-  font-family: var(--font-mono);
+  font-feature-settings: var(--font-data-features);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   margin-bottom: 2px;
@@ -877,7 +964,9 @@ input::placeholder {
 
 .edit-link:hover { color: var(--brand-primary); border-color: var(--border-strong); }
 
-/* --- Tabs --- */
+/* --- Tabs (DESIGN.md §11 Tabs) ---
+   Alternate views of one object. The selected tab follows aria-selected (or the
+   legacy .active class); keyboard focus shows the ring inside the tab. */
 .tabs {
   display: flex;
   gap: 0;
@@ -898,9 +987,55 @@ input::placeholder {
 }
 
 .tab-btn:hover { color: var(--fg); }
-.tab-btn.active {
+.tab-btn.active,
+.tab-btn[aria-selected="true"] {
   color: var(--brand-primary);
   border-bottom-color: var(--brand-primary);
+}
+.tab-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+/* --- Scrollbars (DESIGN.md §11 Scrollbars) ---
+   Credimi's scrollbar, as on credimi.io: a 10px indigo pill on a transparent
+   track, inset 2px, lighter under the pointer. Blink and WebKit draw it from
+   the pseudo-elements; Firefox, which has none, from scrollbar-color. Blink
+   ignores the pseudo-elements once scrollbar-color is set, hence the guard. */
+:root {
+  --scrollbar-size: 10px;
+  --scrollbar-thumb: var(--brand-primary);
+  --scrollbar-thumb-hover: color-mix(in oklch, var(--brand-primary) 85%, white);
+  --scrollbar-track: transparent;
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+  background: transparent;
+}
+
+::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
+
+::-webkit-scrollbar-corner { background: transparent; }
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+/* On indigo surfaces the thumb turns translucent white. */
+.scrollbar-on-dark {
+  --scrollbar-thumb: rgba(255,255,255,0.35);
+  --scrollbar-thumb-hover: rgba(255,255,255,0.55);
 }
 
 /* --- Utilities --- */
@@ -917,6 +1052,7 @@ input::placeholder {
 .text-sm { font-size: var(--fs-sm); }
 .text-xs { font-size: var(--fs-xs); }
 .font-mono { font-family: var(--font-mono); }
+.data { font-feature-settings: var(--font-data-features); }
 
 /* --- Page layout: hero band and sections ---
    A page opens with the brand-blue hero band, then a run of sections; each section opens
@@ -987,10 +1123,110 @@ input::placeholder {
   font-size: clamp(var(--fs-4xl), 6vw, 64px);
   line-height: 1.05;
   letter-spacing: -0.035em;
+  text-wrap: balance;
 }
-.hero-band .section-intro-description p { color: rgba(255,255,255,0.85); }
-.hero-band a,
+.hero-band .section-intro-description { max-width: 58ch; }
+.hero-band .section-intro-description p {
+  font-size: var(--fs-xl);
+  line-height: 1.6;
+  color: rgba(255,255,255,0.85);
+  text-wrap: pretty;
+}
+.hero-band a:not(.btn),
 .hero-band code { color: inherit; }
+
+/* The band's content sits above the fold motif. */
+.hero-band > * { position: relative; z-index: 1; }
+
+/* What the page does, at a glance: the intro, actions and meta line on the left, the
+   flow cards on the right, the fact strip under both (DESIGN.md §8 Hero band). */
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  align-items: center;
+  gap: var(--space-16);
+}
+.hero-band .action-row { margin-top: var(--space-8); }
+.hero-meta {
+  margin-top: var(--space-8);
+  font-size: var(--fs-sm);
+  color: rgba(255,255,255,0.7);
+}
+
+/* Flow cards: the page's input, its check and its output, one white card each,
+   joined by a static connector. A role modifier tints the icon tile and the detail. */
+.hero-flow {
+  display: grid;
+  gap: var(--space-4);
+  list-style: none;
+}
+.hero-flow > li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--fg);
+}
+/* The connector runs under the centre of the 48px icon tile. */
+.hero-flow > li + li::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: calc(var(--space-5) + 23px);
+  width: 2px;
+  height: var(--space-4);
+  background: rgba(255,255,255,0.3);
+}
+.hero-flow-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--brand-secondary);
+  color: var(--brand-primary);
+}
+.hero-flow-icon svg { width: 24px; height: 24px; }
+.hero-flow-title { font: 700 var(--fs-lg)/1.2 var(--font-sans); }
+.hero-flow-detail {
+  margin-top: var(--space-1);
+  font-size: var(--fs-sm);
+  font-feature-settings: var(--font-data-features);
+  color: var(--brand-primary);
+}
+.hero-flow-wallet .hero-flow-icon     { background: var(--wallet-bg); color: var(--wallet); }
+.hero-flow-wallet .hero-flow-detail   { color: var(--wallet); }
+.hero-flow-issuer .hero-flow-icon     { background: var(--warning-bg); color: var(--warning-fg); }
+.hero-flow-issuer .hero-flow-detail   { color: var(--warning-fg); }
+/* --success is 4.4:1 on white, short of AA for 13px text; its border shade is not. */
+.hero-flow-verifier .hero-flow-icon   { background: var(--success-bg); color: var(--success); }
+.hero-flow-verifier .hero-flow-detail { color: var(--success-border); }
+.hero-flow-credential .hero-flow-icon   { background: var(--credential-bg); color: var(--credential); }
+.hero-flow-credential .hero-flow-detail { color: var(--credential); }
+
+/* Fact strip: two to four labelled facts in columns, divided by white hairlines. */
+.hero-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: var(--space-16);
+  border-top: 1px solid rgba(255,255,255,0.15);
+}
+.hero-facts > div { padding: var(--space-5) var(--space-6); }
+.hero-facts > div:first-child { padding-left: 0; }
+.hero-facts > div + div { border-left: 1px solid rgba(255,255,255,0.15); }
+.hero-facts dt {
+  font-size: var(--fs-sm);
+  color: rgba(255,255,255,0.7);
+}
+.hero-facts dd {
+  margin-top: var(--space-1);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
 
 .subsection-heading {
   font: 700 var(--fs-xl)/var(--lh-xl) var(--font-sans);
@@ -1018,7 +1254,6 @@ input::placeholder {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
-.link-cards[hidden] { display: none; }
 .link-card {
   position: relative;
   display: grid;
@@ -1037,7 +1272,8 @@ input::placeholder {
 }
 .link-card-url {
   overflow-wrap: anywhere;
-  font: 400 var(--fs-xs)/1.5 var(--font-mono);
+  font: 400 var(--fs-xs)/1.5 var(--font-sans);
+  font-feature-settings: var(--font-data-features);
   color: var(--fg-muted);
 }
 a.link-card {
@@ -1064,7 +1300,8 @@ a.link-card::after {
 
 /* --- Disclosure ---
    A collapsible panel (such as a form's advanced settings), closed by default. Its
-   summary ends in a chevron that points down when closed and up when open. */
+   summary ends in a chevron that points down when closed and up when open; its
+   content sits in .disclosure-body. */
 .disclosure {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -1089,12 +1326,146 @@ a.link-card::after {
   width: 20px;
   height: 20px;
   padding-top: var(--space-2);
-  font: 500 18px/20px var(--font-mono);
+  font: 500 18px/20px var(--font-sans);
   text-align: center;
   color: var(--fg);
 }
 .disclosure[open] > summary { border-bottom: 1px solid var(--border); }
 .disclosure[open] > summary::after { content: '\02C4'; }
+.disclosure-body { padding: var(--space-4); }
+
+/* --- Page contents ---
+   "On this page:" and one pill per section, sticky under the topbar on a long page.
+   Anchored targets scroll clear of both bars. */
+.page-toc {
+  position: sticky;
+  top: var(--topbar-height);
+  z-index: 90;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.page-toc .container {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  overflow-x: auto;
+}
+.page-toc-label {
+  flex-shrink: 0;
+  margin-right: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-subtle);
+}
+.page-toc a {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  color: var(--fg);
+  text-decoration: none;
+  transition: border-color 150ms ease-out, color 150ms ease-out;
+}
+.page-toc a:hover { border-color: var(--brand-primary); color: var(--brand-primary); }
+.page-toc a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+html:has(.page-toc) { scroll-padding-top: calc(var(--topbar-height) + var(--space-16)); }
+
+/* --- Heading anchor ---
+   A "#" link after a section title, shown while the heading is hovered, focused or
+   targeted, so a reader can copy a link to the section. */
+.heading-anchor {
+  margin-left: 0.35em;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+:is(h1, h2, h3, h4):hover > .heading-anchor,
+:target > .heading-anchor,
+:target .section-intro-title > .heading-anchor,
+.heading-anchor:focus-visible { opacity: 1; }
+@media (hover: none) { .heading-anchor { opacity: 0.6; } }
+
+/* --- Prose ---
+   Long-form text, such as a guide or an About page: 18px at 68 characters to the line. */
+.prose > * + * { margin-top: var(--space-5); }
+.prose :is(p, ul, ol) {
+  max-width: 68ch;
+  font-size: var(--fs-lg);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.prose ul { padding-left: var(--space-6); list-style: disc; }
+.prose ol { padding-left: var(--space-6); list-style: decimal; }
+.prose li + li { margin-top: var(--space-2); }
+.prose li::marker { color: var(--brand-primary); }
+.prose strong { font-weight: 600; }
+.prose h3 { max-width: 68ch; margin-top: var(--space-10); }
+.prose a:not([class]) { font-weight: 500; text-underline-offset: 4px; }
+
+/* --- Figure ---
+   A diagram or screenshot in a white frame, its caption under a hairline. */
+.figure {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+.figure img,
+.figure > svg { display: block; width: 100%; height: auto; }
+.figure figcaption {
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--fg-subtle);
+}
+
+/* --- FAQ ---
+   Questions and answers in a long page: one open-able row per question, divided by
+   hairlines, with + when closed and − when open. */
+.faq { max-width: 68ch; }
+.faq-item { border-bottom: 1px solid var(--border-soft); }
+.faq-item > summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-5) 0;
+  font: 600 var(--fs-xl)/1.35 var(--font-sans);
+  color: var(--fg);
+  cursor: pointer;
+  list-style: none;
+}
+.faq-item > summary::-webkit-details-marker { display: none; }
+.faq-item > summary::after {
+  content: '+';
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--brand-primary);
+}
+.faq-item[open] > summary::after { content: '\2212'; }
+.faq-item > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.faq-item > :not(summary) {
+  margin-bottom: var(--space-5);
+  font-size: var(--fs-md);
+  line-height: 1.65;
+}
+
+/* --- Closing call to action ---
+   A long page's last section: a section intro on the left, the hero's actions on the
+   right, so a reader who got to the end does not scroll back up. */
+.cta-band {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  align-items: center;
+  gap: var(--space-10);
+}
+.cta-band .action-row { justify-content: flex-end; }
 
 /* --- Form row ---
    A form's controls on one row, bottom-aligned because each field carries its label
@@ -1122,6 +1493,40 @@ a.link-card::after {
   font: 600 var(--fs-base) var(--font-sans);
 }
 .form-field select:focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.form-row > .form-field-sm { flex: 0 0 140px; }
+.form-row > .form-field-md { flex: 0 0 200px; }
+/* Every control in a form field matches the select: 44px, --radius, --border-strong
+   and a 600 value; a textarea starts at 96px and resizes vertically only. */
+.form-field input:not([type="radio"]):not([type="checkbox"]),
+.form-field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font: 600 var(--fs-base) var(--font-sans);
+  box-shadow: none;
+}
+.form-field textarea {
+  min-height: 96px;
+  padding: var(--space-3) 14px;
+  font-weight: 400;
+  line-height: var(--lh-base);
+  resize: vertical;
+}
+.form-field input:not([type="radio"]):not([type="checkbox"]):focus,
+.form-field textarea:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+/* A file picker as a button: the label carries the button classes and wraps the
+   native input, which stays focusable and out of sight; the label shows the ring. */
+.btn-file { position: relative; }
+.btn-file:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* --- Segmented control ---
    One choice out of a few, such as a flow: a rounded rectangle whose checked segment
@@ -1210,9 +1615,10 @@ a.link-card::after {
   color: var(--fg-muted);
 }
 
-/* Shared by the segmented control and the switch: the native input keeps focus and form
-   submission while staying out of sight. */
+/* Shared by the segmented control, the switch and the file button: the native input
+   keeps focus and form submission while staying out of sight. */
 .segmented input,
+.btn-file input,
 .switch input {
   position: absolute;
   width: 1px;
@@ -1259,8 +1665,61 @@ a.link-card::after {
   .segmented span,
   .switch-track,
   .switch-track::after,
-  a.link-card { transition: none; }
+  a.link-card,
+  .page-toc a,
+  .heading-anchor { transition: none; }
 }
+
+/* --- Alerts (DESIGN.md §11 Alerts) ---
+   A bordered note in its variant's color: an 18px Lucide icon, a 500/16 title and a
+   400/14 body, with an optional action (a ghost Dismiss) at the end of the row. Inline
+   alerts sit on 60% white; a floating alert is action feedback, solid white over the
+   page in the bottom-right corner until dismissed. */
+.alert {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: 17px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.6);
+}
+.alert-success { color: var(--success-border); }
+.alert-warning { color: var(--warning-fg); }
+.alert-destructive { color: var(--destructive); }
+.alert-info { color: var(--brand-primary); }
+.alert-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.alert-title { font: 500 var(--fs-md)/1.25 var(--font-sans); }
+.alert-body {
+  margin-top: var(--space-1);
+  font: 400 var(--fs-base)/var(--lh-base) var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.alert .btn-ghost { color: var(--fg); }
+.alert-floating {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 200;
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+  animation: alert-in 220ms ease-out;
+}
+.alert-floating .alert-body { max-height: 40vh; overflow: auto; }
+@keyframes alert-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .alert-floating { animation: none; } }
 
 /* --- Responsive --- */
 @media (max-width: 768px) {
@@ -1271,6 +1730,7 @@ a.link-card::after {
   }
   .container { padding: 0 var(--space-4); }
   .card-grid-2, .card-grid-3 { grid-template-columns: 1fr; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero { padding: var(--space-10) 0; }
   .hero h1 { font-size: var(--fs-3xl); }
   .footer-content { flex-direction: column; gap: var(--space-8); }
@@ -1284,7 +1744,15 @@ a.link-card::after {
   .page-section { padding: var(--space-16) 0; }
   .hero-band { padding: var(--space-16) 0 var(--space-12); }
   .link-cards { grid-template-columns: 1fr; }
-  .form-row > * { flex: 1 1 100%; }
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-10); }
+  .hero-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: var(--space-12); }
+  .hero-facts > div:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .cta-band { grid-template-columns: minmax(0, 1fr); }
+  .cta-band .action-row { justify-content: flex-start; }
+  .form-row > *,
+  .form-row > .form-field-sm,
+  .form-row > .form-field-md { flex: 1 1 100%; }
+  .alert-floating { right: var(--space-4); bottom: var(--space-4); }
   .panel-head { flex-direction: column; align-items: stretch; }
 }
 
@@ -1620,9 +2088,12 @@ body.role-active .tree-leaf.role-highlight a {
   pointer-events: none;
 }
 
-/* Test coverage page */
+/* Data tables (DESIGN.md §11 Tables): the Scoreboard pattern — a white surface
+   on the lavender wash, a lavender header band, hairline rows. */
 .test-table-wrap {
   overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--bg);
 }
 
 .test-table {
@@ -1633,30 +2104,32 @@ body.role-active .tree-leaf.role-highlight a {
 
 .test-table th {
   text-align: left;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 2px solid var(--border);
+  height: 40px;
+  padding: 0 var(--space-3);
   font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--fg-muted);
+  font-weight: 500;
+  color: var(--brand-primary);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.14em;
   white-space: nowrap;
-  background: var(--bg);
+  background: var(--brand-secondary-strong);
   position: sticky;
   top: 0;
   z-index: 1;
 }
 
 .test-table td {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3);
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
 
+.test-table tbody tr:last-child td { border-bottom: 0; }
+
 .test-table tr:hover td { background: var(--bg-muted); }
 
 .test-table .test-id {
-  font-family: var(--font-mono);
+  font-feature-settings: var(--font-data-features);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
   white-space: nowrap;
@@ -1792,19 +2265,35 @@ body.role-active .tree-leaf.role-highlight a {
   vertical-align: middle;
 }
 
-/* Topbar nav: allow wrapping on very small screens */
+/* Topbar on very small screens: the brand on one row, the nav on a second row that
+   scrolls sideways. The bar keeps a fixed height, published as --topbar-height, so
+   everything pinned under it (contents bar, side panels) still lines up. */
 @media (max-width: 480px) {
+  :root { --topbar-height: 88px; }
   .topbar-inner {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
     gap: var(--space-2);
-    padding: var(--space-2) var(--space-4);
+    padding: 0 var(--space-4);
+  }
+  .topbar-brand { min-width: 0; }
+  .topbar-project-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .topbar-nav {
     gap: var(--space-2);
+    overflow-x: auto;
   }
+  .topbar-nav > * { flex-shrink: 0; }
   .topbar-nav a {
     font-size: 13px;
+    white-space: nowrap;
   }
+  .hero-facts { grid-template-columns: minmax(0, 1fr); }
+  .hero-facts > div:nth-child(n) { padding: var(--space-3) 0; border-left: 0; }
 }
 
 /* ============================================
