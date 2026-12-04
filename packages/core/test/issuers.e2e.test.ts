@@ -134,6 +134,15 @@ async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: Negativ
   if (scenario.message) expect((error as Error).message).toMatch(scenario.message)
   if (scenario.response !== undefined) expect((error as IssuanceError).response).toMatchObject(scenario.response)
   expect(await wallet.credentials.list()).toEqual([])
+  const [exchange, ...others] = await wallet.exchanges.list()
+  expect(others).toEqual([])
+  expect(exchange).toMatchObject({
+    status: 'failed',
+    credentialIds: [],
+    error: { name: scenario.error.name, message: (error as Error).message },
+  })
+  // A by-value offer that does not parse fails before the wallet sends anything.
+  if (scenario.failsAt === 'receive') expect(exchange?.steps.flatMap((step) => step.messages)).not.toEqual([])
 
   if (scenario.options.issuance_response_scenario) {
     const events = await getSessionEvents(session.session_id)
@@ -177,6 +186,18 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options
   expect(rest).toEqual([])
   expect(credential).toMatchObject({ format, type })
   expect(await wallet.credentials.list()).toEqual([credential])
+  const [exchange, ...others] = await wallet.exchanges.list()
+  expect(others).toEqual([])
+  expect(exchange).toMatchObject({
+    kind: 'issuance',
+    status: 'succeeded',
+    counterparty: issuerCase.credentialIssuer,
+    offer: session.deeplink,
+    credentialIds: [credential?.id],
+  })
+  for (const name of ['offer', 'authorization', 'issuance'] as const) {
+    expect(exchange?.steps.find((step) => step.name === name)?.messages, name).not.toEqual([])
+  }
 
   expect((await getSession(session.session_id)).status).toBe('credential_issued')
   const issuerStates = (await getSessionEvents(session.session_id))
