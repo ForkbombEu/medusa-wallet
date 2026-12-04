@@ -5,7 +5,7 @@ import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type IssuanceError, openWallet, type Wallet } from '../src/index.js'
+import { type Credential, type IssuanceError, openWallet, type ResolvedOffer, type Wallet } from '../src/index.js'
 import {
   captureWalletUrl,
   createIssuanceSession,
@@ -15,7 +15,7 @@ import {
   type IssuerCase,
   type SessionOptions,
 } from './support/capture-wallet.js'
-import { expectedType } from './support/issuer-matrix.js'
+import { expectedType, type Flow } from './support/issuer-matrix.js'
 import { type NegativeScenario, negativeScenarios } from './support/negative-scenarios.js'
 import { representativeCases, type SessionVariant, variantsFor } from './support/session-variants.js'
 
@@ -112,17 +112,19 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
 })
 
 async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: NegativeScenario): Promise<void> {
+  const flow = scenario.flow ?? 'pre_authorized_code'
   const session = await createIssuanceSession({
     issuer_configuration_id: issuerCase.issuerId,
     credential_configuration_id: issuerCase.configurationId,
-    flow: issuerCase.flow,
+    flow,
     ...scenario.options,
   })
 
   const attempt = async () => {
     const offer = await wallet.issuance.resolveOffer(session.deeplink)
     if (scenario.failsAt === 'resolveOffer') return
-    await wallet.issuance.receivePreAuthorized(offer)
+    if (flow === 'pre_authorized_code') await wallet.issuance.receivePreAuthorized(offer)
+    else await wallet.issuance.receiveWithAuthorization(offer)
   }
   const error = await attempt().then(
     () => undefined,
@@ -145,6 +147,17 @@ async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: 
   if (claims) expect(credential?.claims).toMatchObject(claims)
 }
 
+// The pre-authorized flow, or the authorization code flow headless: capture-wallet's authorization server
+// approves without a login.
+async function receive(wallet: Wallet, offer: ResolvedOffer, flow: Flow): Promise<Credential[]> {
+  if (flow === 'pre_authorized_code') {
+    expect(offer.grants.preAuthorizedCode).toBeDefined()
+    return wallet.issuance.receivePreAuthorized(offer)
+  }
+  expect(offer.grants.authorizationCode).toBeDefined()
+  return wallet.issuance.receiveWithAuthorization(offer)
+}
+
 async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options: SessionOptions = {}) {
   const { format } = issuerCase.configuration
   const type = expectedType(issuerCase.configuration)
@@ -159,9 +172,7 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
   expect(offer.credentialConfigurations).toEqual([{ id: issuerCase.configurationId, format, type }])
-  expect(offer.grants.preAuthorizedCode).toBeDefined()
-
-  const [credential, ...rest] = await wallet.issuance.receivePreAuthorized(offer)
+  const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow)
 
   expect(rest).toEqual([])
   expect(credential).toMatchObject({ format, type })

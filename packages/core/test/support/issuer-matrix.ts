@@ -23,9 +23,8 @@ export interface AuthorizationServerMetadata {
 const PRE_AUTHORIZED_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
 const STORABLE_FORMATS = ['dc+sd-jwt', 'mso_mdoc']
 
-/** Returns why medusa cannot run this combination yet, or undefined when it can. */
-export function unsupportedReason(configuration: CredentialConfigurationMetadata, flow: Flow): string | undefined {
-  if (flow === 'authorization_code') return 'authorization_code flow not implemented'
+/** Returns why medusa cannot run this configuration yet, over either flow, or undefined when it can. */
+export function unsupportedReason(configuration: CredentialConfigurationMetadata): string | undefined {
   if (!STORABLE_FORMATS.includes(configuration.format)) return `format ${configuration.format} not supported`
   const jwtProof = configuration.proof_types_supported?.jwt
   if (!jwtProof) return 'no jwt proof type offered'
