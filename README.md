@@ -9,17 +9,20 @@ Main functionalities:
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
 - an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core). It is stored in clear inside the wallet, tokens and credentials included;
+- a web wallet, a client-only Svelte app: paste an offer, inspect it, receive it and browse the credentials in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
 - automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
 
 ## Technical specs
 
-- **TypeScript** on Node.js, as a pnpm workspace of four packages:
+- **TypeScript** on Node.js, as a pnpm workspace of five packages:
   - `@medusa-wallet/core`: the wallet domain library. It wraps Credo-TS and exposes medusa's own types. It is platform-neutral: storage and keys come from a platform package.
   - `@medusa-wallet/node`: the Node.js platform, an encrypted SQLite store through Askar.
   - `@medusa-wallet/browser`: the browser platform, IndexedDB storage and non-extractable WebCrypto keys, with an optional CORS proxy.
   - `@medusa-wallet/cli`: the `medusa-wallet` command, a thin frontend over core.
+  - `@medusa-wallet/web`: the web wallet, a static Svelte 5 + Vite app over core and the browser platform, with no backend.
 - **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management. **Askar** provides encrypted storage and the KMS on Node.js; IndexedDB and WebCrypto do in browsers.
+- **Svelte 5** and **Vite** for the web wallet, **Testing Library** + jsdom for its component tests, **svelte-check** and stylelint for its lint;
 - **commander** for the CLI, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
 
 See [SPECS.md](SPECS.md) for the full specification, [STANDARDS.md](STANDARDS.md) for the standards targeted, and [docs/](docs/) for architecture and testing guides.
@@ -33,7 +36,8 @@ mise install
 task install
 task run -- --help        # run the CLI from source
 task lint && task test    # validate
-task build                # emit packages/*/dist
+task build                # emit packages/*/dist and the static web app
+task web                  # web wallet dev server on http://localhost:5173
 ```
 
 E2E tests run against capture-wallet; the per-issuer suite tests every issuer × configuration × flow it publishes:
@@ -43,6 +47,26 @@ CAPTURE_WALLET_URL=https://capture-wallet.credimi.io task test:e2e
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, unit tests and e2e on every pull request and on every push to `main`.
+
+## Quick GUI guide
+
+The web wallet (`task web`) has four screens, reached from the top bar. Details and the proxy caveat: [docs/web.md](docs/web.md).
+
+### Receive
+
+Paste an offer deeplink and press **Inspect**: the page shows the issuer, the offered credential configurations and the grants. Press **Receive** to run the pre-authorized code flow; if the issuer needs a transaction code the page asks for it. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response.
+
+### Credentials
+
+A table of held credentials with format, type, issuer, issued and expiry dates. Select one to open it.
+
+### Credential
+
+Claims as a table, the credential as raw JSON, and **Delete** (asks for confirmation in place).
+
+### Settings
+
+The CORS proxy URL (default `https://ghisa.forkbomb.eu/`) and **Allow insecure http** for a local capture-wallet. The proxy sees tokens and credentials: use test data only.
 
 ## CLI examples
 
