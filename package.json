@@ -10,14 +10,17 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "tsc --build",
+    "build": "tsc --build && pnpm --filter @medusa-wallet/web build",
     "typecheck": "tsc -p tsconfig.check.json",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run --project unit --project web",
     "test:watch": "vitest",
     "test:e2e": "vitest run --project e2e",
-    "medusa": "tsx --conditions=medusa-source packages/cli/src/bin.ts"
+    "medusa": "tsx --conditions=medusa-source packages/cli/src/bin.ts",
+    "web": "pnpm --filter @medusa-wallet/web dev",
+    "check:web": "pnpm --filter @medusa-wallet/web check",
+    "lint:css": "stylelint brand/style.css \"packages/web/src/**/*.css\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

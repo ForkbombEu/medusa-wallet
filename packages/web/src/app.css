@@ -1,0 +1,206 @@
+/* Application layer, loaded after brand/style.css (DESIGN.md section 1). Tokens only: no hex, family or px that has one. */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-4);
+  top: var(--space-2);
+  z-index: 300;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--brand-primary);
+  color: var(--fg-on-primary);
+  transform: translateY(-200%);
+}
+
+/* --- Credimi Extras banner (DESIGN.md section 13): two strips of one sentence --- */
+.extras-strip {
+  background: var(--brand-secondary);
+  color: var(--brand-primary);
+  text-align: center;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.extras-strip img {
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: var(--space-2);
+}
+.extras-strip a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.extras-strip-footer {
+  color: var(--fg-on-primary);
+}
+.extras-strip-footer p {
+  opacity: 0.85;
+}
+.extras-strip-footer a {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: var(--space-1);
+}
+.extras-strip-footer img {
+  height: 16px;
+  width: auto;
+  vertical-align: middle;
+}
+.footer-sub-bar a {
+  color: inherit;
+}
+
+/* --- Layout --- */
+.stack {
+  display: grid;
+  gap: var(--space-6);
+}
+.muted {
+  color: var(--fg-subtle);
+  font-size: var(--fs-base);
+}
+.cell-wrap {
+  overflow-wrap: anywhere;
+}
+.page-section .stack > * {
+  min-width: 0;
+}
+
+.topbar-nav a[aria-current="page"] {
+  color: var(--brand-primary);
+  background: var(--brand-secondary);
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    height: 88px;
+  }
+  .topbar-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--space-1);
+  }
+  .topbar-nav {
+    gap: var(--space-2);
+    overflow-x: auto;
+  }
+}
+
+/* --- Facts: key and value pairs --- */
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+.kv dt {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.kv dd {
+  margin-top: var(--space-1);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* --- Forms and feedback --- */
+.alert-body a {
+  font-weight: 500;
+}
+.error-message {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.alert-body .subsection-heading {
+  margin: var(--space-3) 0 var(--space-2);
+}
+.received {
+  list-style: none;
+  margin-bottom: var(--space-2);
+}
+.form-field-md input {
+  max-width: 200px;
+}
+.tx-prompt {
+  max-width: 720px;
+}
+.featured-option-hint {
+  color: var(--fg-subtle);
+  font-size: var(--fs-base);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.test-table a {
+  font-weight: 600;
+}
+
+/* --- Code output --- */
+.code-frame {
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.code-frame pre {
+  margin: 0;
+  white-space: pre;
+}
+
+/* --- Empty state: copy only, because the specified illustrations are unusable (hitl-0004) --- */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-12) var(--space-4);
+  text-align: center;
+}
+
+/* --- Focus: last, so it wins over the plain rules above --- */
+.skip-link:focus {
+  transform: none;
+}
+main:focus {
+  outline: none;
+}
+.extras-strip a:focus-visible,
+.extras-strip-footer a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.extras-strip-footer a:focus-visible {
+  outline-color: var(--fg-on-primary);
+}
+.topbar-nav a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.topbar-brand:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+.btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.btn-on-primary:focus-visible,
+.btn-outline-on-primary:focus-visible {
+  outline-color: var(--fg-on-primary);
+}

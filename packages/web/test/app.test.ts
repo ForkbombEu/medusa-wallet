@@ -1,0 +1,160 @@
+import { render, screen, within } from '@testing-library/svelte'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/App.svelte'
+import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
+import type { WalletSource } from '../src/lib/wallet.js'
+import { credential, stubWallet } from './support.js'
+
+function fakeSource() {
+  const wallet = stubWallet()
+  const seen: Settings[] = []
+  const close = vi.fn().mockResolvedValue(undefined)
+  const source = (getSettings: () => Settings): WalletSource => ({
+    get: () => {
+      seen.push({ ...getSettings() })
+      return wallet.getWallet()
+    },
+    close,
+  })
+  return { ...wallet, source, seen, close }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  location.hash = ''
+})
+afterEach(() => localStorage.clear())
+
+describe('App', () => {
+  it('wraps every page in the Credimi chrome', () => {
+    render(App, { source: fakeSource().source })
+    expect(screen.getAllByRole('img', { name: 'Credimi' })).toHaveLength(2)
+    expect(screen.getByText('Medusa wallet')).toBeTruthy()
+    const strips = screen.getAllByText(/This app is part of/)
+    expect(strips).toHaveLength(2)
+    for (const link of screen.getAllByRole('link', { name: 'Credimi' })) {
+      expect(link.getAttribute('href')).toBe('https://credimi.io')
+      expect(link.getAttribute('target')).toBe('_blank')
+      expect(link.getAttribute('rel')).toBe('noopener')
+    }
+    expect(screen.getByRole('link', { name: 'ForkBomb BV' }).getAttribute('href')).toBe('https://forkbomb.solutions/')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Receive a credential')
+    expect(screen.getByRole('link', { name: 'Skip to content' })).toBeTruthy()
+  })
+
+  it('navigates between screens by hash and marks the current one', async () => {
+    const { stub, source } = fakeSource()
+    stub.list.mockResolvedValue([credential()])
+    stub.get.mockResolvedValue(credential())
+    render(App, { source })
+    const nav = within(screen.getByRole('navigation', { name: 'Main' }))
+    expect(nav.getByRole('link', { name: 'Receive' }).getAttribute('aria-current')).toBe('page')
+
+    const user = userEvent.setup()
+    await user.click(nav.getByRole('link', { name: 'Credentials' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Credentials' })).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Credentials' }).getAttribute('aria-current')).toBe('page')
+
+    await user.click(await screen.findByRole('link', { name: 'urn:eudi:pid:1' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'urn:eudi:pid:1' })).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Credentials' }).getAttribute('aria-current')).toBe('page')
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete credential' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Credentials' })).toBeTruthy()
+    expect(location.hash).toBe('#/credentials')
+  })
+})
+
+describe('Settings', () => {
+  it('starts from the default proxy and warns that the proxy sees tokens and credentials', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const proxy = (await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement
+    expect(proxy.value).toBe(DEFAULT_PROXY_URL)
+    expect(screen.getByText('The proxy sees everything')).toBeTruthy()
+    expect(screen.getByText(/access tokens and the credentials you receive/)).toBeTruthy()
+    expect((screen.getByRole('switch', { name: 'Allow insecure http' }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('persists settings to localStorage, closes the wallet and uses them on next use', async () => {
+    location.hash = '#/settings'
+    const { source, close, seen, stub } = fakeSource()
+    stub.list.mockResolvedValue([])
+    const view = render(App, { source })
+    const user = userEvent.setup()
+
+    const proxy = await screen.findByLabelText('CORS proxy URL')
+    await user.clear(proxy)
+    await user.type(proxy, ' http://localhost:8787/ ')
+    await user.click(screen.getByRole('switch', { name: 'Allow insecure http' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual({
+      proxyUrl: 'http://localhost:8787/',
+      allowInsecureHttp: true,
+    })
+    expect(close).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('link', { name: 'Credentials' }))
+    await screen.findByText('No credentials yet')
+    expect(seen.at(-1)).toEqual({ proxyUrl: 'http://localhost:8787/', allowInsecureHttp: true })
+
+    // A fresh page load reads the stored settings back.
+    view.unmount()
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    expect(((await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement).value).toBe('http://localhost:8787/')
+    expect((screen.getByRole('switch', { name: 'Allow insecure http' }) as HTMLInputElement).checked).toBe(true)
+    expect(loadSettings().allowInsecureHttp).toBe(true)
+  })
+
+  it('refuses an invalid proxy URL', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    const proxy = await screen.findByLabelText('CORS proxy URL')
+    await user.clear(proxy)
+    await user.type(proxy, 'not a url')
+
+    expect(screen.getByText(/Enter a full URL/)).toBeTruthy()
+    expect(proxy.getAttribute('aria-invalid')).toBe('true')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(localStorage.getItem(SETTINGS_KEY)).toBeNull()
+  })
+
+  it('accepts an empty proxy URL, which sends requests directly', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    await user.clear(await screen.findByLabelText('CORS proxy URL'))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().proxyUrl).toBe('')
+  })
+
+  it('restores the defaults without saving them', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    const proxy = (await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement
+    await user.clear(proxy)
+    await user.type(proxy, 'https://other.example/')
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(proxy.value).toBe(DEFAULT_PROXY_URL)
+  })
+
+  it('says so when the browser refuses to store the settings', async () => {
+    location.hash = '#/settings'
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings not stored')).toBeTruthy()
+    setItem.mockRestore()
+  })
+})
