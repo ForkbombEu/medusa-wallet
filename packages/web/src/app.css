@@ -371,9 +371,6 @@ main:focus {
   display: grid;
   gap: var(--space-3);
   align-content: start;
-  max-height: 70vh;
-  overflow: auto;
-  padding-right: var(--space-1);
 }
 .enc-binary {
   max-height: 70vh;
@@ -532,6 +529,15 @@ span.enc-seg {
 }
 .enc-heading .subsection-heading {
   margin-right: auto;
+}
+.btn-copy-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .enc-copied {
   min-width: var(--space-16);
