@@ -52,3 +52,15 @@ The page prints a styled signature in the browser console on startup (`directive
 - `pnpm test` runs the web unit tests in jsdom with Testing Library.
 - Biome formats the script blocks and lints the `.svelte` files, but its Svelte support is partial: it does not understand runes, so `noUnusedVariables`, `noUnusedImports`, `useConst` and `useImportType` are off for `*.svelte`, and `svelte-check` is the authority on them.
 - `svelte-check` 4.7.9 cannot load TypeScript 7, so `packages/web` pins `typescript@6.0.3` for it alone; the rest of the repo uses 7.
+
+## End-to-end smoke test
+
+`packages/web/test/web.e2e.test.ts` builds and previews the app, creates a pre-authorized capture-wallet session from Node, then drives Chromium: it checks the branded shell, pastes the deeplink, resolves it and asserts the issuer, configuration and grants, then attempts the receive through ghisa.
+
+```sh
+CAPTURE_WALLET_URL=https://capture-wallet.credimi.io \
+WEB_E2E_CHROME=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome \
+  pnpm exec vitest run --project e2e packages/web
+```
+
+It is skipped when `CAPTURE_WALLET_URL` is unset or no Chromium is found (`WEB_E2E_CHROME`, else the revision `playwright-core` expects). The receive step is skipped, with its reason, while ghisa does not yet allow the `DPoP` header in its preflight (ForkbombEu/ghisa PR #4); once it is deployed the step runs and checks that the credential appears in the list. Receive was also verified end to end against a local permissive CORS proxy set in Settings.
