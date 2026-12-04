@@ -1,23 +1,50 @@
+import type { ExchangeKind } from '@medusa-wallet/core'
+
+export type HomeTab = 'issuances' | 'verifications'
+
 export type Route =
+  | { name: 'home'; tab: HomeTab }
   | { name: 'receive' }
-  | { name: 'credentials' }
   | { name: 'credential'; id: string }
+  | { name: 'issuance'; id: string }
+  | { name: 'log'; kind: ExchangeKind; id: string }
   | { name: 'settings' }
 
-/** Hash routes keep the app deployable on any static host: `#/receive`, `#/credentials`, `#/credentials/<id>`, `#/settings`. */
+/**
+ * Hash routes keep the app deployable on any static host. Home is `#/` with its tabs at `#/issuances` and
+ * `#/verifications`; `#/credentials/<id>`, `#/issuances/<id>` and `#/<kind>s/<id>/log` drill down; `#/credentials`
+ * is the old address of the list, now the issuances tab.
+ */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
-  if (parts[0] === 'credentials') {
-    const id = parts[1]
-    return id ? { name: 'credential', id: decodeURIComponent(id) } : { name: 'credentials' }
+  const id = parts[1] === undefined ? undefined : decodeURIComponent(parts[1])
+  switch (parts[0]) {
+    case 'receive':
+      return { name: 'receive' }
+    case 'settings':
+      return { name: 'settings' }
+    case 'credentials':
+      return id ? { name: 'credential', id } : { name: 'home', tab: 'issuances' }
+    case 'issuances':
+      if (id && parts[2] === 'log') return { name: 'log', kind: 'issuance', id }
+      return id ? { name: 'issuance', id } : { name: 'home', tab: 'issuances' }
+    case 'verifications':
+      if (id && parts[2] === 'log') return { name: 'log', kind: 'verification', id }
+      return { name: 'home', tab: 'verifications' }
+    default:
+      return { name: 'home', tab: 'issuances' }
   }
-  if (parts[0] === 'settings') return { name: 'settings' }
-  return { name: 'receive' }
 }
 
+const KIND_PATHS: Record<ExchangeKind, string> = { issuance: 'issuances', verification: 'verifications' }
+
 export const links = {
+  home: '#/',
+  issuances: '#/issuances',
+  verifications: '#/verifications',
   receive: '#/receive',
-  credentials: '#/credentials',
   credential: (id: string) => `#/credentials/${encodeURIComponent(id)}`,
+  issuance: (id: string) => `#/issuances/${encodeURIComponent(id)}`,
+  log: (kind: ExchangeKind, id: string) => `#/${KIND_PATHS[kind]}/${encodeURIComponent(id)}/log`,
   settings: '#/settings',
 }

@@ -3,71 +3,13 @@ import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
-import Credentials from '../src/components/Credentials.svelte'
-import { credential, stubWallet } from './support.js'
-
-describe('Credentials', () => {
-  it('lists format, type, issuer, issued and expiry', async () => {
-    const { stub, getWallet } = stubWallet()
-    stub.list.mockResolvedValue([
-      credential(),
-      credential({
-        id: 'cred-2',
-        format: 'mso_mdoc',
-        type: 'org.iso.18013.5.1.mDL',
-        issuer: undefined,
-        expiresAt: undefined,
-        issuedAt: undefined,
-      }),
-    ])
-    render(Credentials, { getWallet })
-
-    const table = await screen.findByRole('table', { name: 'Held credentials' })
-    const [, first, second] = within(table).getAllByRole('row')
-    expect(first).toBeTruthy()
-    const cells = within(first as HTMLElement).getAllByRole('cell')
-    expect(cells.map((cell) => cell.textContent)).toEqual([
-      'urn:eudi:pid:1',
-      'SD-JWT VC',
-      'https://issuer.example',
-      '20/05/2026',
-      '20/05/2027',
-    ])
-    expect(
-      within(first as HTMLElement)
-        .getByRole('link')
-        .getAttribute('href'),
-    ).toBe('#/credentials/cred-1')
-    // A credential with no issued date shows when the wallet stored it.
-    expect(
-      within(second as HTMLElement)
-        .getAllByRole('cell')
-        .map((cell) => cell.textContent),
-    ).toEqual(['org.iso.18013.5.1.mDL', 'mDoc', '—', '21/05/2026', '—'])
-    expect(screen.getByLabelText('2 credentials')).toBeTruthy()
-  })
-
-  it('shows an empty state with a way to receive one', async () => {
-    const { getWallet } = stubWallet()
-    render(Credentials, { getWallet })
-    expect(await screen.findByText('No credentials yet')).toBeTruthy()
-    const links = screen.getAllByRole('link', { name: 'Receive a credential' })
-    expect(links.every((link) => link.getAttribute('href') === '#/receive')).toBe(true)
-    expect(screen.queryByRole('table')).toBeNull()
-  })
-
-  it('shows the error when the wallet cannot be opened', async () => {
-    render(Credentials, { getWallet: () => Promise.reject(new WalletOpenError('Could not open the wallet store')) })
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByText('WalletOpenError')).toBeTruthy()
-    expect(within(alert).getByText('Could not open the wallet store')).toBeTruthy()
-  })
-})
+import { credential, exchange, stubWallet } from './support.js'
 
 describe('CredentialDetail', () => {
-  function setup(found = credential()) {
+  function setup(found = credential(), logged = [exchange()]) {
     const wallet = stubWallet()
     wallet.stub.get.mockResolvedValue(found)
+    wallet.stub.exchanges.list.mockResolvedValue(logged)
     const deleted: string[] = []
     render(CredentialDetail, { id: found.id, getWallet: wallet.getWallet, ondeleted: () => deleted.push(found.id) })
     return { ...wallet, deleted }
@@ -96,6 +38,20 @@ describe('CredentialDetail', () => {
     expect(within(claims).getByText('[1]').getAttribute('title')).toBe('nationalities[1]')
   })
 
+  it('links to the log of the issuance that stored it, and has no way back to a list', async () => {
+    const { stub } = setup(credential(), [exchange({ id: 'other', credentialIds: ['cred-9'] }), exchange()])
+    const log = await screen.findByRole('link', { name: 'See the exchange log' })
+    expect(log.getAttribute('href')).toBe('#/issuances/ex-1/log')
+    expect(stub.exchanges.list).toHaveBeenCalledWith({ kind: 'issuance' })
+    expect(screen.queryByRole('link', { name: /Back to/ })).toBeNull()
+  })
+
+  it('has no log link for a credential stored before the wallet kept logs', async () => {
+    setup(credential(), [])
+    expect(await screen.findByRole('table', { name: 'Claims' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'See the exchange log' })).toBeNull()
+  })
+
   it('shows claims and the encoded view together, with no tabs', async () => {
     setup()
     expect(await screen.findByRole('table', { name: 'Claims' })).toBeTruthy()
@@ -117,13 +73,15 @@ describe('CredentialDetail', () => {
     expect(deleted).toEqual([])
   })
 
-  it('deletes once confirmed and tells the app', async () => {
+  it('deletes once confirmed, with the log of its issuance, and tells the app', async () => {
     const { stub, deleted } = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(screen.getByText(/forgets it and the log of the issuance that stored it/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
 
     expect(stub.delete).toHaveBeenCalledWith('cred-1')
+    expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
     await screen.findByText('Details')
     expect(deleted).toEqual(['cred-1'])
   })

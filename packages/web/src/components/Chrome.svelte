@@ -6,10 +6,11 @@ import { links, type Route } from '../lib/route.js'
 
 let { route, children }: { route: Route; children: Snippet } = $props()
 
-const current = $derived(route.name === 'credential' ? 'credentials' : route.name)
+// Home holds the issuances and verifications tabs, so the pages they lead to keep it current.
+const current = $derived(route.name === 'receive' || route.name === 'settings' ? route.name : 'home')
 const nav = [
+  { name: 'home', label: 'Home', href: links.home },
   { name: 'receive', label: 'Receive', href: links.receive },
-  { name: 'credentials', label: 'Credentials', href: links.credentials },
   { name: 'settings', label: 'Settings', href: links.settings },
 ] as const
 </script>
@@ -26,7 +27,7 @@ const nav = [
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="topbar-brand" href={links.receive}>
+    <a class="topbar-brand" href={links.home}>
       <img class="topbar-logo" src={markUrl} alt="Credimi" />
       <span class="topbar-project-title">Medusa wallet</span>
     </a>
@@ -49,8 +50,8 @@ const nav = [
     <div class="footer-content">
       <div class="footer-brand">
         <p>
-          Medusa wallet is a test wallet for EUDI credential issuers. It keeps its data in this browser, in clear: use
-          test data only.
+          Medusa wallet is a test wallet for EUDI credential issuers. It keeps its data and every exchange it logs in
+          this browser, in clear: use test data only.
         </p>
       </div>
     </div>

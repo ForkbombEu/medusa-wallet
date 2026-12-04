@@ -1,0 +1,267 @@
+import { WalletOpenError } from '@medusa-wallet/core'
+import { render, screen, within } from '@testing-library/svelte'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import ExchangeLog from '../src/components/ExchangeLog.svelte'
+import IssuanceDetail from '../src/components/IssuanceDetail.svelte'
+import { exchange, message, stubWallet } from './support.js'
+
+const at = (ms: number) => new Date(Date.UTC(2026, 4, 20, 12, 32, 0, ms)).toISOString()
+
+/** A failed pre-authorized issuance: the offer resolved, the token request was form-encoded and refused. */
+function failed() {
+  return exchange({
+    id: 'ex-9',
+    status: 'failed',
+    credentialIds: [],
+    error: {
+      name: 'IssuanceError',
+      message: 'Token request failed: invalid_grant',
+      detail: { error: 'invalid_grant' },
+    },
+    steps: [
+      exchange().steps[0] as ReturnType<typeof exchange>['steps'][number],
+      {
+        name: 'authorization',
+        startedAt: at(500),
+        finishedAt: at(900),
+        error: { name: 'IssuanceError', message: 'Token request failed: invalid_grant' },
+        messages: [
+          message({
+            request: {
+              method: 'POST',
+              url: 'https://issuer.example/token',
+              headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: 'eyJhbGciOiJFUzI1NiJ9.e30.c2ln' },
+              body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Apre-authorized_code&pre-authorized_code=abc',
+              at: at(500),
+            },
+            response: {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'content-type': 'application/json' },
+              body: '{"error":"invalid_grant"}',
+              at: at(740),
+            },
+          }),
+          message({
+            request: { method: 'GET', url: 'https://issuer.example/status', headers: {}, at: at(800) },
+            response: undefined,
+            error: { message: 'Failed to fetch', at: at(850) },
+          }),
+        ],
+      },
+      { name: 'storage', startedAt: at(900), finishedAt: at(900), messages: [] },
+    ],
+  })
+}
+
+function setup(found = failed()) {
+  const wallet = stubWallet()
+  wallet.stub.exchanges.get.mockResolvedValue(found)
+  render(ExchangeLog, { id: found.id, getWallet: wallet.getWallet })
+  return wallet
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('ExchangeLog', () => {
+  it('shows one section per step in order, with its timing and how many messages it holds', async () => {
+    const { stub } = setup()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Offer and metadata' })).toBeTruthy()
+    expect(stub.exchanges.get).toHaveBeenCalledWith('ex-9')
+    expect(screen.getByRole('heading', { level: 1, name: 'Exchange log' })).toBeTruthy()
+    expect(screen.getByText(/Everything the wallet sent to https:\/\/issuer.example/)).toBeTruthy()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent?.trim())).toEqual([
+      'Offer and metadata',
+      'Authorization',
+      'Storage',
+    ])
+    expect(screen.getAllByLabelText(/messages?$/).map((chip) => chip.getAttribute('aria-label'))).toEqual([
+      '2 messages',
+      '2 messages',
+      '0 messages',
+    ])
+    const offer = screen.getByRole('region', { name: 'Offer and metadata' })
+    expect(
+      within(offer)
+        .getByText(/Started at/)
+        .textContent?.replace(/\s+/g, ' '),
+    ).toMatch(/^Started at \d\d:32:00, took 400 ms\.$/)
+    expect(screen.getByText('No request in this step: the wallet worked on its own.')).toBeTruthy()
+  })
+
+  it('summarises each message: method, URL, status and duration', async () => {
+    setup()
+    await screen.findByRole('heading', { level: 2, name: 'Authorization' })
+    const summaries = Array.from(document.querySelectorAll('summary'), (summary) =>
+      summary.textContent?.replace(/\s+/g, ' ').trim(),
+    )
+    expect(summaries).toEqual([
+      'GET https://issuer.example/offers/1 200 OK 120 ms',
+      'GET https://issuer.example/.well-known/openid-credential-issuer 200 100 ms',
+      'POST https://issuer.example/token 400 Bad Request 240 ms',
+      'GET https://issuer.example/status No answer 50 ms',
+    ])
+    expect(screen.getByText('400 Bad Request').classList.contains('log-status-client')).toBe(true)
+    expect(screen.getByText('No answer').classList.contains('log-status-error')).toBe(true)
+  })
+
+  it('shows the error where the exchange failed, with what the issuer answered', async () => {
+    setup()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('IssuanceError')).toBeTruthy()
+    expect(within(alert).getByText('Token request failed: invalid_grant')).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Issuer response' }).textContent).toContain('invalid_grant')
+    const section = screen.getByRole('region', { name: /Authorization/ })
+    expect(within(section).getByRole('alert')).toBe(alert)
+  })
+
+  it('opens a message on demand: headers as a table, a form body decoded, a JSON body pretty-printed', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/token'))
+
+    const requestHeaders = screen.getByRole('table', { name: 'Request headers' })
+    expect(within(requestHeaders).getByRole('rowheader', { name: 'dpop' })).toBeTruthy()
+    expect(within(requestHeaders).getByText('eyJhbGciOiJFUzI1NiJ9.e30.c2ln')).toBeTruthy()
+    const form = screen.getByRole('table', { name: 'Request body, form fields' })
+    expect(within(form).getByText('urn:ietf:params:oauth:grant-type:pre-authorized_code')).toBeTruthy()
+    expect(within(form).getByText('pre-authorized_code')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Request body, as sent' }).textContent).toContain('grant_type=urn%3A')
+    expect(screen.getByRole('group', { name: 'Response body' }).textContent).toContain('"error": "invalid_grant"')
+  })
+
+  it('shows why a request got no answer', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/status'))
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts.some((alert) => alert.textContent?.includes('Failed to fetch'))).toBe(true)
+    expect(screen.getByText('No body')).toBeTruthy()
+    expect(screen.getByText('No headers')).toBeTruthy()
+  })
+
+  it('labels tokens and base64 bodies as such', async () => {
+    setup(
+      exchange({
+        steps: [
+          {
+            name: 'issuance',
+            startedAt: at(0),
+            messages: [
+              message({
+                request: { method: 'POST', url: 'https://issuer.example/credential', headers: {}, at: at(0) },
+                response: {
+                  status: 200,
+                  headers: { 'content-type': 'application/statuslist+jwt' },
+                  body: 'eyJhbGciOiJFUzI1NiJ9.eyJzdGF0dXMiOjB9.c2ln',
+                  at: at(10),
+                },
+              }),
+              message({
+                request: { method: 'GET', url: 'https://issuer.example/cbor', headers: {}, at: at(20) },
+                response: {
+                  status: 200,
+                  headers: { 'content-type': 'application/cbor' },
+                  body: 'oWFhAQ==',
+                  encoding: 'base64',
+                  at: at(30),
+                },
+              }),
+            ],
+          },
+        ],
+      }),
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/credential'))
+    await user.click(screen.getByText('https://issuer.example/cbor'))
+    expect(screen.getByText('JWT, as sent')).toBeTruthy()
+    expect(screen.getByText('Base64 of application/cbor')).toBeTruthy()
+    expect(screen.getAllByRole('group', { name: 'Response body' }).map((group) => group.textContent)).toEqual([
+      'eyJhbGciOiJFUzI1NiJ9.eyJzdGF0dXMiOjB9.c2ln',
+      'oWFhAQ==',
+    ])
+  })
+
+  it('downloads the exchange as JSON', async () => {
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:log')
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Download JSON' }))
+
+    expect(click).toHaveBeenCalledTimes(1)
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('medusa-exchange-ex-9.json')
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob
+    expect(JSON.parse(await blob.text())).toMatchObject({ id: 'ex-9', status: 'failed' })
+  })
+
+  it('says so when the exchange is gone', async () => {
+    const wallet = stubWallet()
+    render(ExchangeLog, { id: 'gone', getWallet: wallet.getWallet })
+    expect(await screen.findByText('No such exchange')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Download JSON' })).toBeNull()
+  })
+
+  it('shows the error when the wallet cannot be opened', async () => {
+    render(ExchangeLog, {
+      id: 'x',
+      getWallet: () => Promise.reject(new WalletOpenError('Could not open the wallet store')),
+    })
+    expect(await screen.findByText('Could not open the wallet store')).toBeTruthy()
+  })
+})
+
+describe('IssuanceDetail', () => {
+  function detail(found = failed()) {
+    const wallet = stubWallet()
+    wallet.stub.exchanges.get.mockResolvedValue(found)
+    const deleted: string[] = []
+    render(IssuanceDetail, { id: found.id, getWallet: wallet.getWallet, ondeleted: () => deleted.push(found.id) })
+    return { ...wallet, deleted }
+  }
+
+  it('shows a failed issuance: status, issuer, what was offered, times and the error', async () => {
+    detail()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Failed issuance' })).toBeTruthy()
+    expect(screen.getByText('Failed').classList.contains('status-failed')).toBe(true)
+    expect(screen.getByText('https://issuer.example')).toBeTruthy()
+    expect(screen.getByText('urn:eudi:pid:1 · SD-JWT VC')).toBeTruthy()
+    expect(screen.getByText('No credential')).toBeTruthy()
+    expect(screen.getByText(/^openid-credential-offer:\/\/\?credential_offer_uri=/)).toBeTruthy()
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText('Token request failed: invalid_grant')).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Issuer response' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'See the exchange log' }).getAttribute('href')).toBe('#/issuances/ex-9/log')
+  })
+
+  it('labels detail that is not an issuer response as such', async () => {
+    detail(
+      exchange({
+        status: 'failed',
+        error: { name: 'TxCodeRequiredError', message: 'The offer requires a tx_code', detail: { length: 4 } },
+      }),
+    )
+    expect(await screen.findByRole('group', { name: 'Detail' })).toBeTruthy()
+  })
+
+  it('deletes the issuance once confirmed', async () => {
+    const { stub, deleted } = detail()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(screen.getByText('The wallet forgets the log of this issuance for good.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Delete issuance' }))
+    expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-9')
+    expect(stub.delete).not.toHaveBeenCalled()
+    await expect.poll(() => deleted).toEqual(['ex-9'])
+  })
+
+  it('says so when the issuance is gone', async () => {
+    const wallet = stubWallet()
+    render(IssuanceDetail, { id: 'gone', getWallet: wallet.getWallet, ondeleted: () => {} })
+    expect(await screen.findByText('No such issuance')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+})

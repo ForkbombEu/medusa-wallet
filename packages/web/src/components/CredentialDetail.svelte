@@ -1,5 +1,6 @@
 <script lang="ts">
-import type { Credential } from '@medusa-wallet/core'
+import type { Credential, Exchange } from '@medusa-wallet/core'
+import { deleteCredential, exchangesOf } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
@@ -11,6 +12,8 @@ import PageHero from './PageHero.svelte'
 let { id, getWallet, ondeleted }: { id: string; getWallet: GetWallet; ondeleted: () => void } = $props()
 
 let credential = $state.raw<Credential | undefined>()
+/** The issuances that stored it, newest first: none for a credential stored before the wallet kept logs. */
+let exchanges = $state.raw<Exchange[]>([])
 let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
@@ -18,11 +21,14 @@ let deleting = $state(false)
 $effect(() => {
   let current = true
   credential = undefined
+  exchanges = []
   error = undefined
   getWallet()
-    .then((wallet) => wallet.credentials.get(id))
-    .then((found) => {
-      if (current) credential = found
+    .then((wallet) => Promise.all([wallet.credentials.get(id), exchangesOf(wallet, id)]))
+    .then(([found, logged]) => {
+      if (!current) return
+      credential = found
+      exchanges = logged
     })
     .catch((cause: unknown) => {
       if (current) error = cause
@@ -37,7 +43,7 @@ const rows = $derived(credential ? claimRows(credential) : [])
 async function remove() {
   deleting = true
   try {
-    await (await getWallet()).credentials.delete(id)
+    await deleteCredential(await getWallet(), id)
     ondeleted()
   } catch (cause) {
     error = cause
@@ -48,11 +54,17 @@ async function remove() {
 }
 </script>
 
-<PageHero title={credential?.type ?? 'Credential'} description="One credential: its claims, and the credential as issued.">
-  {#snippet actions()}
-    <a class="btn btn-lg btn-outline-on-primary" href={links.credentials}>Back to credentials</a>
-  {/snippet}
-</PageHero>
+{#snippet logAction()}
+  {#if exchanges[0]}
+    <a class="btn btn-lg btn-on-primary" href={links.log(exchanges[0].kind, exchanges[0].id)}>See the exchange log</a>
+  {/if}
+{/snippet}
+
+<PageHero
+  title={credential?.type ?? 'Credential'}
+  description="One credential: its claims, and the credential as issued."
+  actions={exchanges.length > 0 ? logAction : undefined}
+/>
 
 <section class="page-section" aria-labelledby="detail-title">
   <div class="container stack">
@@ -82,7 +94,11 @@ async function remove() {
       <div class="stack">
         {#if confirming}
           <Alert variant="warning" title="Delete this credential?">
-            The wallet forgets it for good. The issuer is not told.
+            {#if exchanges.length > 0}
+              The wallet forgets it and the log of the issuance that stored it, for good. The issuer is not told.
+            {:else}
+              The wallet forgets it for good. The issuer is not told.
+            {/if}
           </Alert>
           <div class="action-row">
             <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={remove}>

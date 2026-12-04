@@ -187,6 +187,195 @@
   text-align: center;
 }
 
+/* --- Exchange status chips: the status chip shape in the semantic colours of a pass, an error and a flaky run --- */
+.status-succeeded {
+  background: var(--success-bg);
+  color: var(--success-border);
+}
+.status-succeeded::before {
+  background: var(--success);
+}
+.status-failed {
+  background: var(--destructive-bg);
+  color: var(--destructive);
+}
+.status-failed::before {
+  background: var(--destructive);
+}
+.status-pending {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+.status-pending::before {
+  background: var(--warning);
+}
+.status-received {
+  background: var(--bg-muted);
+  color: var(--fg-subtle);
+  border: 1px solid var(--border);
+}
+.status-received::before {
+  background: var(--fg-muted);
+}
+.status-chip {
+  white-space: nowrap;
+}
+
+/* --- Issuances table: short columns fit their content, type and issuer share the rest --- */
+.test-table td.cell-fit {
+  width: 1%;
+  white-space: nowrap;
+}
+/* On a narrow screen the table scrolls sideways in its wrap rather than crushing type and issuer. */
+.issuances-table {
+  min-width: 860px;
+}
+.table-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+.row-item {
+  display: block;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+.no-log {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.confirm-row td {
+  background: var(--bg-muted);
+}
+.tab-btn .count-chip {
+  height: var(--space-5);
+  min-width: var(--space-5);
+}
+.stack-tight {
+  display: grid;
+  gap: var(--space-2);
+}
+.offer-uri {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-size: var(--fs-sm);
+}
+
+/* --- Exchange log: one disclosure per request, its summary the request line and the answer --- */
+.log-messages {
+  display: grid;
+  gap: var(--space-3);
+}
+.log-message > summary {
+  font-weight: 500;
+}
+.log-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  flex: 1;
+  min-width: 0;
+}
+.log-method {
+  font-weight: 700;
+  color: var(--brand-primary);
+}
+.log-url {
+  flex: 1 1 20rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.log-status {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.log-status-ok {
+  color: var(--success-border);
+}
+.log-status-redirect {
+  color: var(--brand-primary);
+}
+.log-status-client {
+  color: var(--credential);
+}
+.log-status-server,
+.log-status-error {
+  color: var(--destructive);
+}
+.log-duration {
+  font-size: var(--fs-sm);
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+.log-detail {
+  display: grid;
+  gap: var(--space-8);
+  background: var(--bg);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.log-part {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.log-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font: 700 var(--fs-lg) / var(--lh-lg) var(--font-sans);
+}
+.log-at {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-subtle);
+}
+.log-label {
+  margin-top: var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.log-note {
+  font-size: var(--fs-sm);
+  color: var(--fg-subtle);
+}
+.log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  background: var(--bg);
+}
+.log-table th,
+.log-table td {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.log-table th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--fg-subtle);
+}
+.log-table td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* Long tokens and JSON values wrap: the page scrolls, the code block only past its 350px cap. */
+.log-message .code-frame pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* --- Focus: last, so it wins over the plain rules above --- */
 .skip-link:focus {
   transform: none;
@@ -204,6 +393,10 @@ main:focus {
   outline-color: var(--fg-on-primary);
 }
 .topbar-nav a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.log-message > summary:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }

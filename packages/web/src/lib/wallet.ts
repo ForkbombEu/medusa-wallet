@@ -3,7 +3,7 @@ import { openWallet, type Wallet } from '@medusa-wallet/core'
 import type { Settings } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
-export type WalletLike = Pick<Wallet, 'credentials' | 'issuance'>
+export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'exchanges'>
 /** Gives the screens the wallet, opening it on first use. */
 export type GetWallet = () => Promise<WalletLike>
 
