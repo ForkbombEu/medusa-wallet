@@ -1,0 +1,138 @@
+import { Kms } from '@credo-ts/core'
+import type { OpenId4VciDpopRequestOptions, OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
+import { IssuanceError } from '../errors.js'
+
+/** medusa is a public OAuth client: no registration, no client authentication (`none`). */
+export const DEFAULT_CLIENT_ID = 'medusa-wallet'
+/**
+ * Where the authorization server sends the user back. The reserved `.invalid` TLD never resolves, so the
+ * code in the redirect reaches no server: medusa reads it from the redirect itself, and after a manual
+ * login the browser shows an error page whose address is the URL to hand to `completeAuthorization`.
+ */
+export const DEFAULT_REDIRECT_URI = 'https://medusa-wallet.invalid/callback'
+
+const MAX_REDIRECTS = 10
+
+export interface AuthorizationOptions {
+  /** OAuth `client_id`; defaults to `medusa-wallet`. */
+  clientId?: string
+  /**
+   * OAuth `redirect_uri`; defaults to `https://medusa-wallet.invalid/callback`, a fallback for frontends that
+   * cannot receive the redirect (the CLI, headless runs). A frontend that can, such as a web app, passes its
+   * own, e.g. `${location.origin}/callback`.
+   */
+  redirectUri?: string
+  /** Subset of the offered configurations to request; defaults to all of them. */
+  credentialConfigurationIds?: string[]
+}
+
+/**
+ * State kept between `startAuthorization` and `completeAuthorization`. Plain JSON, so a frontend can
+ * persist it between the two steps. It holds the PKCE code verifier: store it as privately as the wallet.
+ * The DPoP key stays in the wallet's KMS, so only the wallet that started a session can complete it.
+ */
+export interface AuthorizationSession {
+  credentialIssuer: string
+  clientId: string
+  redirectUri: string
+  credentialConfigurationIds: string[] | undefined
+  /** PKCE (RFC 7636) code verifier, sent with the token request. */
+  codeVerifier: string | undefined
+  /** DPoP (RFC 9449) public key and algorithm; the token request must be signed with the same key. */
+  dpop: { alg: string; jwk: Record<string, unknown> } | undefined
+  /** The resolved offer and issuer metadata, so completing needs no second resolution. Opaque to frontends. */
+  resolvedOffer: Record<string, unknown>
+}
+
+export interface StartedAuthorization {
+  /** Open this URL to log in; the authorization server then redirects to the session's `redirectUri`. */
+  authorizationUrl: string
+  session: AuthorizationSession
+}
+
+export function toAuthorizationSession(
+  resolvedOffer: OpenId4VciResolvedCredentialOffer,
+  options: Required<Pick<AuthorizationOptions, 'clientId' | 'redirectUri'>> & AuthorizationOptions,
+  codeVerifier: string | undefined,
+  dpop: OpenId4VciDpopRequestOptions | undefined,
+): AuthorizationSession {
+  return {
+    credentialIssuer: resolvedOffer.credentialOfferPayload.credential_issuer,
+    clientId: options.clientId,
+    redirectUri: options.redirectUri,
+    credentialConfigurationIds: options.credentialConfigurationIds,
+    codeVerifier,
+    dpop: dpop && { alg: dpop.alg, jwk: { ...dpop.jwk.toJson({ includeKid: true }) } },
+    // A JSON round trip drops anything a frontend could not persist anyway.
+    resolvedOffer: JSON.parse(JSON.stringify(resolvedOffer)) as Record<string, unknown>,
+  }
+}
+
+/** The Credo inputs a session carries. Throws TypeError when `session` was not made by `startAuthorization`. */
+export function fromAuthorizationSession(session: AuthorizationSession): {
+  resolvedCredentialOffer: OpenId4VciResolvedCredentialOffer
+  dpop: OpenId4VciDpopRequestOptions | undefined
+} {
+  const resolvedOffer = session.resolvedOffer as Partial<OpenId4VciResolvedCredentialOffer> | undefined
+  if (
+    !resolvedOffer?.credentialOfferPayload ||
+    !resolvedOffer.metadata ||
+    !resolvedOffer.offeredCredentialConfigurations
+  ) {
+    throw new TypeError('AuthorizationSession must come from issuance.startAuthorization()')
+  }
+  return {
+    resolvedCredentialOffer: resolvedOffer as OpenId4VciResolvedCredentialOffer,
+    dpop: session.dpop && {
+      alg: session.dpop.alg as Kms.KnownJwaSignatureAlgorithm,
+      jwk: Kms.PublicJwk.fromUnknown(session.dpop.jwk),
+    },
+  }
+}
+
+// Scheme, host and path: the authorization response adds its parameters to the query.
+const endpoint = (url: URL) => `${url.protocol}//${url.host}${url.pathname}`
+
+/** Whether `url` is the authorization response, i.e. it points at the wallet's `redirectUri`. */
+export function isRedirectToWallet(url: string, redirectUri: string): boolean {
+  return URL.canParse(url) && endpoint(new URL(url)) === endpoint(new URL(redirectUri))
+}
+
+async function responseBody(response: Response): Promise<unknown> {
+  const text = await response.text()
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text === '' ? undefined : text
+  }
+}
+
+/**
+ * Follows the authorization server's redirects from `authorizationUrl` until one points at `redirectUri`,
+ * and returns that URL without requesting it. Works only when the server approves without a login, as
+ * capture-wallet's does; otherwise it throws IssuanceError with what the server answered.
+ */
+export async function followAuthorizationRedirects(
+  authorizationUrl: string,
+  redirectUri: string,
+  { fetch, allowInsecureHttp }: { fetch: typeof globalThis.fetch; allowInsecureHttp: boolean },
+): Promise<string> {
+  let url = authorizationUrl
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!allowInsecureHttp && new URL(url).protocol !== 'https:') {
+      throw new IssuanceError(`Refusing to follow the authorization redirect to ${url}: not https`, undefined)
+    }
+    const response = await fetch(url, { redirect: 'manual' })
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status >= 400 || location === null) {
+      throw new IssuanceError(
+        `The authorization server did not redirect back to the wallet (HTTP ${response.status} from ${url}); complete the login manually`,
+        await responseBody(response),
+      )
+    }
+    await response.body?.cancel()
+    url = new URL(location, url).toString()
+    if (isRedirectToWallet(url, redirectUri)) return url
+  }
+  throw new IssuanceError(`The authorization server redirected more than ${MAX_REDIRECTS} times`, undefined)
+}
