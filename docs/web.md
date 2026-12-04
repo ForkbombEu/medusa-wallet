@@ -18,10 +18,23 @@ pnpm --filter @medusa-wallet/web preview   # serve the build on http://localhost
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Receive     | Paste an offer deeplink (`openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://` or https). **Inspect** resolves it and shows the issuer, the offered configurations and the grants. **Receive** runs the pre-authorized code flow. When the issuer requires a transaction code the page asks for it, honouring its length and input mode. |
 | Credentials | Lists held credentials: type, format, issuer, issued and expiry dates.                                                                                                                                                                                                                                                                            |
-| Credential  | Claims as a readable table, the credential as raw JSON, and **Delete** with an inline confirmation.                                                                                                                                                                                                                                               |
+| Credential  | Claims as a compact table (nested keys grouped, images shown as images, long values folded behind Show all), the **Encoded** anatomy view (below), and **Delete** with an inline confirmation.                                                                                                                                                    |
 | Settings    | CORS proxy URL and the insecure-http switch.                                                                                                                                                                                                                                                                                                      |
 
 Errors show the error name and message, with line breaks kept. An `IssuanceError` also shows what the issuer sent back, as JSON. Authorization-code offers can be inspected but not received, and there is no QR scanning.
+
+## Encoded view
+
+The **Encoded** tab takes the credential apart, after sdjwt.co's decoder, with everything decoded in the page. Four columns on desktop (stacked on narrow screens):
+
+1. the encoded credential, colour-coded and scrolling inside: for SD-JWT the compact string, for mdoc a hex dump of the IssuerSigned CBOR;
+2. the issuer-signed part: header, payload (with `_sd` and `_sd_alg`), signature and the key it verifies with (the `x5c` leaf's subject, issuer and validity, or a JWK). For mdoc: the COSE headers, the mobile security object and the signature with its certificate;
+3. key binding: the payload's `cnf` key and, when the compact form ends with one, the key binding JWT; otherwise a note that it is created only when presenting. For mdoc: the `deviceKeyInfo` key as JWK fields;
+4. disclosures: each one's salt, claim, value and digest, computed with `_sd_alg` through WebCrypto and marked as matched to a digest in the signed part. For mdoc: each IssuerSignedItem with its digest checked against `valueDigests`.
+
+Colours come from brand tokens: header indigo (`--brand-primary`), payload `--wallet`, signature `--credential`, disclosures `--success-border` (alternate ones dotted-underlined), key binding JWT `--warning-fg`, separators and CBOR framing `--fg-muted`; a legend names them. Every coloured part is a button: hover and focus preview its section, a click selects it (heavier weight, outline and underline, so colour is not the only cue) and scrolls the matching section into view; clicking a section selects its part in the encoded column. The brand has no dark theme, so there is no dark palette.
+
+Decoding lives in pure modules under `src/lib`: `cbor.ts` (a CBOR walker that keeps byte offsets, including indefinite lengths and tag 24, no dependency), `x509.ts` (just enough DER to name a certificate), `sdjwt.ts` and `mdoc.ts`. They read nothing from Credo. Nothing is verified: signatures are not checked, only digests are matched.
 
 ## Settings and the proxy
 
@@ -36,7 +49,7 @@ The proxy must let the `DPoP` header through its CORS preflight, or the token re
 
 ## Branding
 
-The app loads `brand/style.css` first and `packages/web/src/app.css` after it, straight from `brand/` (no runtime copy: Vite fingerprints the fonts and logos next to the stylesheet). The favicon is emitted at `/favicon.svg` from `brand/logos/credimi_logo.svg`. The Credimi Extras banner and the small layout rules live in `app.css`. Both illustrations `DESIGN.md` names for empty states are unusable (`directives/HITL.md`, hitl-0004), so the empty state is copy and a call to action. JSON is shown in the brand's `shiki catppuccin-frappe code-display-scroller` block (scrolling inside, capped at 350px), highlighted by Shiki's fine-grained core API with only the `json` grammar, the `catppuccin-frappe` theme and the JavaScript regex engine (no WASM). Those load lazily, the first time Raw JSON (or an issuer response) is shown: about 67 kB gzip in four extra chunks, against +0.7 kB gzip in the main bundle. Until they arrive, the same block shows the plain text.
+The app loads `brand/style.css` first and `packages/web/src/app.css` after it, straight from `brand/` (no runtime copy: Vite fingerprints the fonts and logos next to the stylesheet). The favicon is emitted at `/favicon.svg` from `brand/logos/credimi_logo.svg`. The Credimi Extras banner and the small layout rules live in `app.css`. Both illustrations `DESIGN.md` names for empty states are unusable (`directives/HITL.md`, hitl-0004), so the empty state is copy and a call to action. JSON inside the Encoded view is shown in the brand's `shiki catppuccin-frappe code-display-scroller` block (scrolling inside, capped at 350px), highlighted by Shiki's fine-grained core API with only the `json` grammar, the `catppuccin-frappe` theme and the JavaScript regex engine (no WASM). Those load lazily, the first time a JSON block (Encoded view, issuer response) is shown: about 67 kB gzip in four extra chunks, against +0.7 kB gzip in the main bundle. Until they arrive, the same block shows the plain text.
 
 The page prints a styled signature in the browser console on startup (`directives/BARIO.md`, Web Identity).
 

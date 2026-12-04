@@ -74,5 +74,12 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
 
     await page.getByRole('link', { name: 'See all credentials ↗' }).click()
     await expect.poll(() => page.getByRole('table', { name: 'Held credentials' }).textContent()).toContain('SD-JWT VC')
+
+    // The detail page takes the received SD-JWT apart: every disclosure digest must match the signed part.
+    await page.getByRole('table', { name: 'Held credentials' }).getByRole('link').first().click()
+    await page.getByRole('tab', { name: 'Encoded' }).click()
+    await page.getByRole('button', { name: /^Disclosure 1:/ }).waitFor()
+    expect(await page.getByText('Digest not found in the signed part').count()).toBe(0)
+    expect(await page.getByText('Digest matches the signed part').count()).toBeGreaterThan(0)
   }, 90_000)
 })
