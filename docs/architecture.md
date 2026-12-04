@@ -43,7 +43,7 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 
 `issuance.receiveWithAuthorization(offer)` does both steps headless. When the authorization server auto-approves, as capture-wallet's does, core follows the redirects itself (https only, unless `allowInsecureHttp`), stops at the first one pointing at the wallet's `redirect_uri` without requesting it, and reads the code from it. A server that answers anything but a redirect, such as a login page, fails with `IssuanceError` carrying its answer.
 
-The defaults are `client_id` `medusa-wallet` and `redirect_uri` `https://medusa-wallet.invalid/callback`; `.invalid` never resolves, so the code reaches no server.
+The defaults are `client_id` `medusa-wallet` and `redirect_uri` `https://medusa-wallet.invalid/callback`; `.invalid` never resolves, so the code reaches no server. The default is a fallback for frontends that cannot receive the redirect, such as the CLI: a frontend that can, such as a web app, passes its own (`${location.origin}/callback`).
 
 ## Trust
 
