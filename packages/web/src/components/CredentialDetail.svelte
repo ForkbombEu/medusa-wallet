@@ -5,6 +5,7 @@ import { flattenClaims, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
+import ClaimValue from './ClaimValue.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import JsonView from './JsonView.svelte'
 import PageHero from './PageHero.svelte'
@@ -117,7 +118,7 @@ function moveTab(event: KeyboardEvent) {
                 <thead><tr><th scope="col">Claim</th><th scope="col">Value</th></tr></thead>
                 <tbody>
                   {#each rows as row (row.path)}
-                    <tr><td class="data">{row.path}</td><td class="cell-wrap">{row.value}</td></tr>
+                    <tr><td class="data">{row.path}</td><td class="cell-wrap"><ClaimValue {row} /></td></tr>
                   {/each}
                 </tbody>
               </table>

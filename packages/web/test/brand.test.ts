@@ -40,6 +40,13 @@ describe('brand assets', () => {
     expect(css).toMatch(/\.alert-body \{[^}]*white-space: pre-wrap/)
   })
 
+  it('caps the code block height so raw JSON scrolls instead of stretching the page', () => {
+    const css = read('brand/style.css').toString()
+    expect(css).toMatch(
+      /pre\.shiki\.catppuccin-frappe\.code-display-scroller \{[^}]*max-height: 350px;[^}]*overflow: auto/,
+    )
+  })
+
   it('prints the console signature at startup', () => {
     expect(read('packages/web/src/main.ts').toString()).toContain('printSignature(console.log)')
   })

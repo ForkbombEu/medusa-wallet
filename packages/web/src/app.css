@@ -152,6 +152,22 @@
   font-weight: 600;
 }
 
+/* --- Claim values --- */
+.claim-image {
+  display: block;
+  max-width: calc(var(--space-16) * 3);
+  max-height: calc(var(--space-16) * 4);
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-muted);
+}
+.test-table td.cell-wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 0;
+}
+
 /* --- Code output --- */
 .code-frame {
   border-radius: var(--radius);
