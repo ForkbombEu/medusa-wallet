@@ -46,16 +46,17 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint, unit tests and e2e on eve
 
 Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` unless `MEDUSA_WALLET_DIR` or `--wallet-dir` says otherwise. Full reference: [docs/cli.md](docs/cli.md).
 
-| Function                             | Example                                                                     |
-| ------------------------------------ | --------------------------------------------------------------------------- |
-| Show help                            | `task run -- --help`                                                        |
-| Inspect an offer                     | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'` |
-| Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`        |
-| Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`          |
-| List credentials                     | `task run -- credentials list`                                              |
-| Show decoded claims                  | `task run -- credentials show <id>`                                         |
-| Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                |
-| Delete a credential                  | `task run -- credentials delete <id>`                                       |
+| Function                             | Example                                                                                   |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Show help                            | `task run -- --help`                                                                      |
+| Inspect an offer                     | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
+| Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
+| Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
+| Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
+| List credentials                     | `task run -- credentials list`                                                            |
+| Show decoded claims                  | `task run -- credentials show <id>`                                                       |
+| Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
+| Delete a credential                  | `task run -- credentials delete <id>`                                                     |
 
 Try it against capture-wallet:
 
