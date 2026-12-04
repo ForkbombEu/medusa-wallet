@@ -11,13 +11,15 @@ packages/cli  ──depends on──▶  packages/core  ──wraps──▶  Cr
       └──depends on──▶  packages/node
                          WalletPlatform: Askar SQLite storage + keys
 
-packages/browser
- WalletPlatform: IndexedDB storage + WebCrypto keys (a frontend for browsers depends on it)
+packages/web  ──depends on──▶  packages/core
+ Svelte + Vite, static      └──depends on──▶  packages/browser
+                                              WalletPlatform: IndexedDB storage + WebCrypto keys
 ```
 
 - **core** owns wallet state (keys, credentials), the protocol flows, and the domain types frontends see. It takes configuration as arguments, returns data, and throws typed errors. It reads no environment, prints nothing, and does no argument parsing.
 - **node** builds the Node.js `WalletPlatform`: `nodePlatform({ path, key })` gives an encrypted Askar SQLite store holding records and keys, plus `@credo-ts/node`'s runtime dependencies. It depends on Credo only, not on core.
 - **browser** builds the browser `WalletPlatform`: `browserPlatform({ name?, proxyUrl? })` gives an IndexedDB store holding records (in clear) and P-256 WebCrypto keys generated non-extractable, plus a `fetch` that routes cross-origin http(s) requests through a CORS proxy when `proxyUrl` is set. It depends on Credo only, not on core, and imports no `node:*` module (Biome enforces it).
+- **web** is the client-only frontend for browsers: Svelte 5 screens (receive, credentials, credential, settings) over `openWallet({ platform: browserPlatform({ proxyUrl }) })`. It imports only core and browser (Biome enforces it), reaches the wallet through a `GetWallet` function that tests stub, and has no backend: every issuer request goes from the page, through the configured CORS proxy. See `docs/web.md`.
 - **cli** turns argv and environment into core calls and renders the results: JSON on stdout, diagnostics on stderr, non-zero exit codes on failure.
 
 Credo types never cross core's public API (`packages/core/src/index.ts`). Frontends see medusa types such as `Credential`, `ResolvedOffer` and `Wallet`. That lets us upgrade Credo, or swap a flow to `@openid4vc/*` directly, without touching frontends.

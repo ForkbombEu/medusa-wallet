@@ -13,6 +13,8 @@ tasks:
     cmds:
       - pnpm lint
       - pnpm typecheck
+      - pnpm check:web
+      - pnpm lint:css
       - task lint:design
 
   lint:design:
@@ -30,6 +32,10 @@ tasks:
   build:
     cmds:
       - pnpm build
+
+  web:
+    cmds:
+      - pnpm web
 
   run:
     cmds:

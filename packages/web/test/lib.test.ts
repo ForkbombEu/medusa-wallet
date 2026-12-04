@@ -141,6 +141,12 @@ describe('format', () => {
     expect(formatLabel('jwt_vc_json')).toBe('jwt_vc_json')
   })
 
+  it('shortens very long values and says where the whole value is', () => {
+    const [row] = flattenClaims({ picture: `data:image/jpeg;base64,${'A'.repeat(500)}` })
+    expect(row?.value.length).toBeLessThan(300)
+    expect(row?.value).toMatch(/… \(523 characters, whole in Raw JSON\)$/)
+  })
+
   it('flattens nested claims into dotted paths', () => {
     expect(
       flattenClaims({

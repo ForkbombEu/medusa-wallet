@@ -18,11 +18,13 @@ pnpm workspace `medusa-wallet`:
 - `@medusa-wallet/node` (`packages/node`): Node.js platform (Askar SQLite storage and keys).
 - `@medusa-wallet/browser` (`packages/browser`): browser platform (IndexedDB storage, WebCrypto keys).
 - `@medusa-wallet/cli` (`packages/cli`): command-line frontend, binary `medusa-wallet`.
+- `@medusa-wallet/web` (`packages/web`, private): client-only web frontend, a static Svelte 5 + Vite build over core and the browser platform.
 
 ## Frameworks and dependencies
 
 - Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`. `packages/browser` depends on `@credo-ts/core` and `events` only; its tests use `fake-indexeddb`.
 - Upgrade Credo only when an e2e test shows the pinned version lacks a protocol feature; record the gap in `docs/architecture.md`. Interop is defined by the specs in `STANDARDS.md`, not by matching the counterparty's library version.
+- Web: Svelte 5 (`svelte@5.60.2`), Vite 8, `@sveltejs/vite-plugin-svelte`; `events` and `buffer` npm packages stand in for Node's. Tests: `@testing-library/svelte` + jsdom; one Playwright smoke test (`playwright-core`). Lint: `svelte-check` (with a pinned `typescript@6.0.3`, because svelte-check cannot load TypeScript 7) and stylelint's undefined-custom-property rule.
 - CLI: `commander`. Tests: `vitest`. Lint/format: Biome. Dev runner: `tsx`.
 
 ## Application architecture
@@ -30,21 +32,32 @@ pnpm workspace `medusa-wallet`:
 ```
 packages/cli ──depends on──▶ packages/core ──wraps──▶ Credo-TS
       └──────depends on──▶ packages/node (WalletPlatform: Askar SQLite)
+packages/web ──depends on──▶ packages/core
+      └──────depends on──▶ packages/browser (WalletPlatform: IndexedDB + WebCrypto)
 ```
 
 - core owns wallet state (keys, credentials), protocol flows and domain types (`Credential`, `Wallet`, ...). It takes configuration as arguments, returns data, and throws typed errors from `packages/core/src/errors.ts`. Credo types never cross its public API (`packages/core/src/index.ts`), except inside the `WalletPlatform` contract (`packages/core/src/platform.ts`) that platform packages build and frontends pass through to `openWallet`.
 - core is platform-neutral: storage, keys and runtime dependencies (fetch, events, file system) come from the `WalletPlatform`. A platform package builds it from Credo pieces and does not depend on core; TypeScript checks it against the contract where a frontend passes it to `openWallet`.
 - cli parses argv and environment, calls core, and renders results.
+- web renders core's results in the page. It reaches the wallet through a small `GetWallet` function so screens are tested without Credo.
 
 Details: `docs/architecture.md`.
 
 ## CLI, web, and API interfaces
 
-CLI only (`medusa-wallet`). No web UI and no API, so `DESIGN.md` branding steps for HTML pages (CREATE_PROJECT steps 5–8) do not apply. Output contract: JSON results on stdout, diagnostics on stderr, non-zero exit code on failure. The CLI prints an ASCII-art header on `--help`. Reference: `docs/cli.md`.
+CLI (`medusa-wallet`) and a client-only web UI. No API. The CLI's output contract: JSON results on stdout, diagnostics on stderr, non-zero exit code on failure; it prints an ASCII-art header on `--help`. Reference: `docs/cli.md`.
+
+The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `brand/style.css` (with `brand/fonts` beside it) first and `packages/web/src/app.css` after it, straight from `brand/` with no runtime copy; it serves `credimi_logo.svg` as `/favicon.svg`; it carries the Credimi Extras banner (top strip and footer strip) in `app.css`; and it prints a styled console signature on startup (`directives/BARIO.md`). Reference: `docs/web.md`.
+
+| Interface | Entry point                  | Run                                                |
+| --------- | ---------------------------- | -------------------------------------------------- |
+| CLI       | `medusa-wallet`              | `task run -- <args>`                               |
+| Web       | `packages/web` (static site) | `task web`; `task build` emits `packages/web/dist` |
 
 ## Configuration
 
 - Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
+- Web settings (`packages/web`): the CORS proxy URL (default `https://ghisa.forkbomb.eu/`, empty means direct) and allow-insecure-http, persisted in `localStorage` (`medusa-web:settings`). The proxy sees tokens and credentials: test data only.
 - Browser (`packages/browser`): records live in an IndexedDB database (`name` option, default `medusa`) **in clear**, and holder keys are WebCrypto P-256 keys generated non-extractable and persisted in the same database as structured-clone `CryptoKey` handles. This is a test wallet, so there is no wallet key. The optional `proxyUrl` sends every cross-origin http(s) request through a CORS proxy as `<proxyUrl>?url=<encoded target>`; it is all-or-nothing, with no fallback from a direct request to the proxy. Without it requests go direct.
 - The wallet store also holds the exchange log (`wallet.exchanges`): every request medusa sent and every answer it got during each flow, failed ones included, with tokens and credentials in clear inside the store. See `docs/architecture.md` (Exchange log).
 - `MEDUSA_WALLET_KEY`: wallet encryption key, read only from the environment.
@@ -55,15 +68,16 @@ CLI only (`medusa-wallet`). No web UI and no API, so `DESIGN.md` branding steps 
 
 ## Build, format, lint, and test commands
 
-| Task                 | Runs                                                          |
-| -------------------- | ------------------------------------------------------------- |
-| `task install`       | `pnpm install`                                                |
-| `task format`        | `biome check --write .`                                       |
-| `task lint`          | Biome check, `tsc -p tsconfig.check.json`, `task lint:design` |
-| `task test`          | vitest `unit` project                                         |
-| `task test:e2e`      | vitest `e2e` project against `CAPTURE_WALLET_URL`             |
-| `task build`         | `tsc --build` (emits `packages/*/dist`)                       |
-| `task run -- <args>` | the CLI from source                                           |
+| Task                 | Runs                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `task install`       | `pnpm install`                                                                                                      |
+| `task format`        | `biome check --write .`                                                                                             |
+| `task lint`          | Biome check, `tsc -p tsconfig.check.json`, `svelte-check` (web), stylelint custom-property lint, `task lint:design` |
+| `task test`          | vitest `unit` and `web` projects                                                                                    |
+| `task test:e2e`      | vitest `e2e` project against `CAPTURE_WALLET_URL`                                                                   |
+| `task build`         | `tsc --build` (emits `packages/*/dist`), then `vite build` for the web app                                          |
+| `task web`           | the web app's Vite dev server                                                                                       |
+| `task run -- <args>` | the CLI from source                                                                                                 |
 
 ## Production and Docker execution
 
@@ -75,16 +89,17 @@ Not yet defined: medusa runs as a local CLI. Docker and CI are pending (CREATE_P
 - `packages/node/src`.
 - `packages/browser/src`, `packages/browser/test`.
 - `packages/cli/src`, `packages/cli/test`.
-- `docs/`: architecture, CLI reference, testing against capture-wallet.
+- `packages/web/src` (`lib/`, `components/`, `app.css`), `packages/web/test`.
+- `docs/`: architecture, CLI reference, web wallet, testing against capture-wallet.
 - `handoffs/`: local rolling handoffs (gitignored).
 
 ## Generated files
 
-`packages/*/dist`, `*.tsbuildinfo`, `coverage/`, and local `*.db` wallet files are all gitignored. `pnpm-lock.yaml` is generated and committed.
+`packages/*/dist` (including the web build), `*.tsbuildinfo`, `coverage/`, and local `*.db` wallet files are all gitignored. `pnpm-lock.yaml` is generated and committed.
 
 ## Repository-specific constraints
 
-- **Boundary:** core never imports `commander`, the cli package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli never imports `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
+- **Boundary:** core never imports `commander`, the cli package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli and web never import `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
 - **Source resolution:** workspace packages resolve each other's TypeScript sources through the `medusa-source` export condition (`tsconfig.check.json`, `vitest.config.ts`, the `medusa` script), so development needs no build step. `tsc --build` uses `dist`.
 - **Native builds:** pnpm 11 blocks dependency build scripts. Native packages are listed in `allowBuilds` in `pnpm-workspace.yaml` (Askar, koffi, esbuild); `cbor-extract` is denied because cbor-x falls back to JavaScript.
 - **Template-owned files** (`AGENTS.md`, `CONTRIBUTING.md`, `DESIGN.md`, `brand/`, `directives/`, `HITL/`, `docs/CREATE_PROJECT.md`) are kept byte-identical to credimi-extras-template and excluded from Biome.

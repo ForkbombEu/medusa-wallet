@@ -24,11 +24,15 @@ export interface ClaimRow {
   value: string
 }
 
+const MAX_VALUE = 200
+
 function scalar(value: unknown): string {
   if (value instanceof Uint8Array) return `${value.length} bytes`
   if (value instanceof Date) return value.toISOString()
   if (value === null) return 'null'
-  return String(value)
+  const text = String(value)
+  // Embedded images arrive as data: URIs of tens of thousands of characters; the raw JSON keeps them whole.
+  return text.length > MAX_VALUE ? `${text.slice(0, MAX_VALUE)}… (${text.length} characters, whole in Raw JSON)` : text
 }
 
 /** Flattens nested claims into one row per leaf, keyed by its dotted path. */
