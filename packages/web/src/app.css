@@ -373,8 +373,6 @@ main:focus {
   align-content: start;
 }
 .enc-binary {
-  max-height: 70vh;
-  overflow: auto;
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -558,8 +556,5 @@ span.enc-seg {
   }
   .enc-grid {
     grid-template-columns: 1fr;
-  }
-  .enc-binary {
-    max-height: 40vh;
   }
 }
