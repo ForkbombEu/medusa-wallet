@@ -16,11 +16,12 @@ pnpm workspace `medusa-wallet`:
 
 - `@medusa-wallet/core` (`packages/core`): wallet domain logic, platform-neutral.
 - `@medusa-wallet/node` (`packages/node`): Node.js platform (Askar SQLite storage and keys).
+- `@medusa-wallet/browser` (`packages/browser`): browser platform (IndexedDB storage, WebCrypto keys).
 - `@medusa-wallet/cli` (`packages/cli`): command-line frontend, binary `medusa-wallet`.
 
 ## Frameworks and dependencies
 
-- Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`.
+- Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`. `packages/browser` depends on `@credo-ts/core` and `events` only; its tests use `fake-indexeddb`.
 - Upgrade Credo only when an e2e test shows the pinned version lacks a protocol feature; record the gap in `docs/architecture.md`. Interop is defined by the specs in `STANDARDS.md`, not by matching the counterparty's library version.
 - CLI: `commander`. Tests: `vitest`. Lint/format: Biome. Dev runner: `tsx`.
 
@@ -44,6 +45,7 @@ CLI only (`medusa-wallet`). No web UI and no API, so `DESIGN.md` branding steps 
 ## Configuration
 
 - Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
+- Browser (`packages/browser`): records live in an IndexedDB database (`name` option, default `medusa`) **in clear**, and holder keys are WebCrypto P-256 keys generated non-extractable and persisted in the same database as structured-clone `CryptoKey` handles. This is a test wallet, so there is no wallet key. The optional `proxyUrl` sends every cross-origin http(s) request through a CORS proxy as `<proxyUrl>?url=<encoded target>`; it is all-or-nothing, with no fallback from a direct request to the proxy. Without it requests go direct.
 - `MEDUSA_WALLET_KEY`: wallet encryption key, read only from the environment.
 - `MEDUSA_WALLET_DIR` or `--wallet-dir` (default `~/.medusa-wallet`) selects the storage directory; the store is `<dir>/wallet.db`.
 - `--insecure-http` allows plain-http issuer URLs (core option `allowInsecureHttp`), for a local capture-wallet.
@@ -70,6 +72,7 @@ Not yet defined: medusa runs as a local CLI. Docker and CI are pending (CREATE_P
 
 - `packages/core/src`, `packages/core/test` (`test/support/` holds test-only issuers and helpers).
 - `packages/node/src`.
+- `packages/browser/src`, `packages/browser/test`.
 - `packages/cli/src`, `packages/cli/test`.
 - `docs/`: architecture, CLI reference, testing against capture-wallet.
 - `handoffs/`: local rolling handoffs (gitignored).

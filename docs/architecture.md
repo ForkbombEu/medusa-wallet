@@ -10,17 +10,21 @@ packages/cli  ──depends on──▶  packages/core  ──wraps──▶  Cr
       │
       └──depends on──▶  packages/node
                          WalletPlatform: Askar SQLite storage + keys
+
+packages/browser
+ WalletPlatform: IndexedDB storage + WebCrypto keys (a frontend for browsers depends on it)
 ```
 
 - **core** owns wallet state (keys, credentials), the protocol flows, and the domain types frontends see. It takes configuration as arguments, returns data, and throws typed errors. It reads no environment, prints nothing, and does no argument parsing.
 - **node** builds the Node.js `WalletPlatform`: `nodePlatform({ path, key })` gives an encrypted Askar SQLite store holding records and keys, plus `@credo-ts/node`'s runtime dependencies. It depends on Credo only, not on core.
+- **browser** builds the browser `WalletPlatform`: `browserPlatform({ name?, proxyUrl? })` gives an IndexedDB store holding records (in clear) and P-256 WebCrypto keys generated non-extractable, plus a `fetch` that routes cross-origin http(s) requests through a CORS proxy when `proxyUrl` is set. It depends on Credo only, not on core, and imports no `node:*` module (Biome enforces it).
 - **cli** turns argv and environment into core calls and renders the results: JSON on stdout, diagnostics on stderr, non-zero exit codes on failure.
 
 Credo types never cross core's public API (`packages/core/src/index.ts`). Frontends see medusa types such as `Credential`, `ResolvedOffer` and `Wallet`. That lets us upgrade Credo, or swap a flow to `@openid4vc/*` directly, without touching frontends.
 
 ### Platforms
 
-core runs wherever Credo runs. It imports no Node.js built-ins and no storage backend; `openWallet({ platform })` takes a `WalletPlatform` (`packages/core/src/platform.ts`): Credo's agent dependencies (fetch, event emitter, WebSocket, file system), a factory for the storage and key management modules, and an optional `prepare()` hook run before the store opens. The platform is the one place Credo types meet a frontend, and the frontend only passes it through. Platform packages depend on Credo, not on core, so core's tests can use them without a dependency cycle.
+core runs wherever Credo runs. It imports no Node.js built-ins and no storage backend; `openWallet({ platform })` takes a `WalletPlatform` (`packages/core/src/platform.ts`): Credo's agent dependencies (fetch, event emitter, WebSocket, file system), a factory for the storage and key management modules, and an optional `prepare()` hook run before the store opens. `@medusa-wallet/node` and `@medusa-wallet/browser` implement it. The platform is the one place Credo types meet a frontend, and the frontend only passes it through. Platform packages depend on Credo, not on core, so core's tests can use them without a dependency cycle.
 
 ## Core modules (target shape)
 
