@@ -37,6 +37,7 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 | `issuance/`     | offer resolution (`openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://`); pre-authorized and authorization-code (PAR + PKCE S256 + DPoP) flows                                |
 | `presentation/` | OpenID4VP request resolution, DCQL matching, response submission (`direct_post`, `direct_post.jwt`)                                                                                    |
 | `credentials/`  | domain `Credential` type, decoding of SD-JWT VC and mdoc records, repository (list/get/delete/import)                                                                                  |
+| `exchanges/`    | the exchange log: a recorder around the platform's fetch that groups requests and answers in steps, and their storage (`wallet.exchanges`: list/get/delete/deleteAll)                  |
 | `errors.ts`     | typed errors carrying the counterparty's HTTP status and body                                                                                                                          |
 
 `credentials.import` stores a credential obtained outside an issuance flow **without** verifying its signature, issuer trust, validity or status.
@@ -48,6 +49,17 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 `issuance.receiveWithAuthorization(offer)` does both steps headless. When the authorization server auto-approves, as capture-wallet's does, core follows the redirects itself (https only, unless `allowInsecureHttp`), stops at the first one pointing at the wallet's `redirect_uri` without requesting it, and reads the code from it. A server that answers anything but a redirect, such as a login page, fails with `IssuanceError` carrying its answer.
 
 The defaults are `client_id` `medusa-wallet` and `redirect_uri` `https://medusa-wallet.invalid/callback`; `.invalid` never resolves, so the code reaches no server. The default is a fallback for frontends that cannot receive the redirect, such as the CLI: a frontend that can, such as a web app, passes its own (`${location.origin}/callback`).
+
+## Exchange log
+
+`wallet.exchanges` keeps what the wallet exchanged with a counterparty during each flow: every request (method, URL, headers, body) and every answer (status, headers, body), or the error when a request got no answer. It is kept also when the flow fails, which is when it matters most.
+
+- **Capture.** `openWallet` wraps the platform's `fetch` before handing it to Credo, which sends all its HTTP through it. The recorder sits outside the platform's fetch, so a browser platform that goes through a CORS proxy still logs the counterparty's own URLs. Bodies are read from clones, so neither the request nor the response is disturbed. Text bodies (JSON, JWT, SD-JWT, forms, `text/*`) are kept as text, others (CBOR, octet streams) as base64 with `encoding: 'base64'`; a streamed request body is not recorded. Header names are lowercase.
+- **Steps.** core brackets each phase of its flows: `offer` (offer by reference, issuer and authorization server metadata), `authorization` (PAR, authorization redirects, token request including DPoP nonce retries), `issuance` (nonce and credential requests, plus what Credo fetches to verify the credentials), `storage`. A step records when it started and finished, and its error if it threw. A request made outside any step goes to `other`.
+- **Exchanges.** Each flow call (`receivePreAuthorized`, `startAuthorization`, `receiveWithAuthorization`) is one exchange, starting with the offer step `resolveOffer` recorded; an offer resolved and never received leaves nothing, unless resolving it failed. `startAuthorization` stores its exchange as `pending` and puts its id in the `AuthorizationSession` (`exchangeId`), so `completeAuthorization` appends to it, even from another process; a redirect URL that is not the redirect leaves it pending. An exchange ends `succeeded` or `failed`, with the error core threw (`name`, `message`, and `IssuanceError.response` as `detail`) and the ids of the credentials stored before the failure. Only `issuance` exchanges exist today; `verification` is reserved for OpenID4VP.
+- **One at a time.** The recorder belongs to the agent and has no way to tell whose request is whose, so core runs exchanges one at a time (a promise-chain mutex): a second issuance started while one runs waits for it.
+- **Storage.** Exchanges are Credo generic records tagged `medusa: exchange` and `kind`, so they live in whatever store the platform provides, with no platform code. A failure to store the log never replaces the flow's own result or error. Deleting an exchange leaves its credentials in place.
+- **In clear.** medusa is a test wallet: the log keeps every header and body verbatim, `Authorization` and `DPoP` headers, access tokens, authorization codes, PKCE verifiers and the credentials themselves. It is as protected as the wallet store (encrypted with the wallet key on Node.js) and readable by anyone holding the wallet; delete exchanges you do not want to keep.
 
 ## Trust
 
