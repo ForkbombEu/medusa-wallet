@@ -7,7 +7,7 @@ Testing a credential issuer or verifier normally means a phone, a wallet app, an
 Main functionalities:
 
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
-- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, including issuers that require key attestation (authorization-code flow in progress);
+- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
 - automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
 
@@ -51,6 +51,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Show help                            | `task run -- --help`                                                        |
 | Inspect an offer                     | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'` |
 | Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`        |
+| Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`          |
 | List credentials                     | `task run -- credentials list`                                              |
 | Show decoded claims                  | `task run -- credentials show <id>`                                         |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                |
