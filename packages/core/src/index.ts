@@ -17,6 +17,13 @@ export {
   UnsupportedCredentialError,
   WalletOpenError,
 } from './errors.js'
+export {
+  type AuthorizationOptions,
+  type AuthorizationSession,
+  DEFAULT_CLIENT_ID,
+  DEFAULT_REDIRECT_URI,
+  type StartedAuthorization,
+} from './issuance/authorization.js'
 export type { Issuance, ReceivePreAuthorizedOptions } from './issuance/issuance.js'
 export type { OfferedCredentialConfiguration, ResolvedOffer } from './issuance/offer.js'
 export type { WalletPlatform } from './platform.js'
