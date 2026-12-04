@@ -5,6 +5,7 @@ export type HomeTab = 'issuances' | 'verifications'
 export type Route =
   | { name: 'home'; tab: HomeTab }
   | { name: 'receive' }
+  | { name: 'verify' }
   | { name: 'credential'; id: string }
   | { name: 'issuance'; id: string }
   | { name: 'log'; kind: ExchangeKind; id: string }
@@ -12,7 +13,7 @@ export type Route =
 
 /**
  * Hash routes keep the app deployable on any static host. Home is `#/` with its tabs at `#/issuances` and
- * `#/verifications`; `#/credentials/<id>`, `#/issuances/<id>` and `#/<kind>s/<id>/log` drill down; `#/credentials`
+ * `#/verifications`; `#/receive` and `#/verify` start an exchange; `#/credentials/<id>`, `#/issuances/<id>` and `#/<kind>s/<id>/log` drill down; `#/credentials`
  * is the old address of the list, now the issuances tab.
  */
 export function parseRoute(hash: string): Route {
@@ -21,6 +22,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case 'receive':
       return { name: 'receive' }
+    case 'verify':
+      return { name: 'verify' }
     case 'settings':
       return { name: 'settings' }
     case 'credentials':
@@ -43,6 +46,7 @@ export const links = {
   issuances: '#/issuances',
   verifications: '#/verifications',
   receive: '#/receive',
+  verify: '#/verify',
   credential: (id: string) => `#/credentials/${encodeURIComponent(id)}`,
   issuance: (id: string) => `#/issuances/${encodeURIComponent(id)}`,
   log: (kind: ExchangeKind, id: string) => `#/${KIND_PATHS[kind]}/${encodeURIComponent(id)}/log`,

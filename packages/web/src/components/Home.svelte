@@ -64,7 +64,7 @@ function onkeydown(event: KeyboardEvent) {
 >
   {#snippet actions()}
     <a class="btn btn-lg btn-on-primary" href={links.receive}>Receive a credential</a>
-    <button class="btn btn-lg btn-outline-on-primary" type="button" disabled aria-describedby="verify-soon">Verify</button>
+    <a class="btn btn-lg btn-outline-on-primary" href={links.verify} aria-describedby="verify-soon">Verify</a>
   {/snippet}
   {#snippet meta()}
     <span id="verify-soon">Verifying with OpenID4VP is coming soon.</span>
@@ -78,8 +78,8 @@ function onkeydown(event: KeyboardEvent) {
         </svg>
       </span>
       <div>
-        <p class="hero-flow-title">Credential offer</p>
-        <p class="hero-flow-detail">OID4VCI · pre-authorized code · tx_code</p>
+        <p class="hero-flow-title">EUDI Issuance and Verification</p>
+        <p class="hero-flow-detail">OpenID4VCI · pre-authorized code · tx_code · OpenID4VP · DCQL</p>
       </div>
     </li>
     <li class="hero-flow-credential">
@@ -108,27 +108,15 @@ function onkeydown(event: KeyboardEvent) {
     </li>
   {/snippet}
   {#snippet facts()}
-    <div><dt>Receives</dt><dd>OpenID4VCI 1.0</dd></div>
+    <div><dt>Supported</dt><dd>OpenID4VCI and OpenID4VP</dd></div>
     <div><dt>Formats</dt><dd>SD-JWT VC · mDoc</dd></div>
     <div><dt>Keeps</dt><dd>This browser, in clear: test data only</dd></div>
     <div><dt>Issuer calls</dt><dd>Through a CORS proxy, set in <a href={links.settings}>Settings</a></dd></div>
   {/snippet}
 </PageHero>
 
-<section class="page-section" aria-labelledby="exchanges-title">
+<section class="page-section" aria-label="Exchanges">
   <div class="container stack">
-    <header class="section-intro">
-      <div class="section-intro-heading">
-        <h2 class="section-intro-title" id="exchanges-title">Exchanges</h2>
-      </div>
-      <div class="section-intro-description">
-        <p>
-          Every exchange with an issuer or a verifier, failed ones included. Open a log to see what was sent and what
-          came back.
-        </p>
-      </div>
-    </header>
-
     <div class="tabs" role="tablist" aria-label="Exchanges">
       {#each tabs as item, index (item.id)}
         <button

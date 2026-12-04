@@ -51,13 +51,23 @@ describe('App', () => {
     stub.exchanges.get.mockResolvedValue(exchange())
     render(App, { source })
     const nav = within(screen.getByRole('navigation', { name: 'Main' }))
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'Receive', 'Settings'])
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Home',
+      'Issuance',
+      'Verification',
+      'Settings',
+    ])
     expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page')
 
     const user = userEvent.setup()
-    await user.click(nav.getByRole('link', { name: 'Receive' }))
+    await user.click(nav.getByRole('link', { name: 'Issuance' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Receive a credential' })).toBeTruthy()
-    expect(nav.getByRole('link', { name: 'Receive' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getByRole('link', { name: 'Issuance' }).getAttribute('aria-current')).toBe('page')
+
+    await user.click(nav.getByRole('link', { name: 'Verification' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Verify a credential' })).toBeTruthy()
+    expect(screen.getByText('Verification is coming soon')).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Verification' }).getAttribute('aria-current')).toBe('page')
 
     await user.click(nav.getByRole('link', { name: 'Home' }))
     await user.click(screen.getByRole('tab', { name: /Verifications/ }))
