@@ -1,5 +1,5 @@
 import { WalletOpenError } from '@medusa-wallet/core'
-import { render, screen, within } from '@testing-library/svelte'
+import { render, screen, waitFor, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
@@ -195,12 +195,22 @@ describe('CredentialDetail', () => {
     expect(table.textContent).not.toContain('END')
   })
 
-  it('keeps the whole value in Raw JSON, inside a scrolling code block', async () => {
+  it('builds Raw JSON only when its tab opens, highlighted by Shiki and complete', async () => {
     const uri = `data:image/jpeg;base64,${'A'.repeat(600)}`
-    setup(credential({ claims: { picture: uri } }))
+    setup(credential({ claims: { picture: uri, name: 'Ada' } }))
     await screen.findByRole('table', { name: 'Claims' })
-    const pre = screen.getByLabelText('Credential as JSON', { selector: 'pre' })
-    expect(pre.textContent).toContain(uri)
+    expect(screen.queryByLabelText('Credential as JSON')).toBeNull()
+
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Raw JSON' }))
+    const block = screen.getByLabelText('Credential as JSON')
+    expect(block.textContent).toContain(uri)
+
+    await waitFor(() => expect(block.querySelector('pre.shiki span[style]')).not.toBeNull())
+    const pre = block.querySelector('pre') as HTMLElement
+    expect(pre.classList.contains('shiki')).toBe(true)
+    expect(pre.classList.contains('catppuccin-frappe')).toBe(true)
     expect(pre.classList.contains('code-display-scroller')).toBe(true)
-  })
+    expect(pre.getAttribute('tabindex')).toBe('0')
+    expect(JSON.parse(pre.textContent ?? '')).toMatchObject({ id: 'cred-1', claims: { picture: uri, name: 'Ada' } })
+  }, 20_000)
 })
