@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { createInterface } from 'node:readline'
 
 /** Everything the CLI takes from or gives to the process, injectable for tests. */
 export interface Io {
@@ -6,6 +7,8 @@ export interface Io {
   stdout(text: string): void
   stderr(text: string): void
   readStdin(): Promise<string>
+  /** Reads one line from stdin, e.g. a URL pasted by the user. */
+  readLine(): Promise<string>
 }
 
 export const processIo: Io = {
@@ -16,6 +19,15 @@ export const processIo: Io = {
     const chunks: Buffer[] = []
     for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
     return Buffer.concat(chunks).toString('utf8')
+  },
+  async readLine() {
+    const lines = createInterface({ input: process.stdin, terminal: false })
+    try {
+      for await (const line of lines) return line
+      return ''
+    } finally {
+      lines.close()
+    }
   },
 }
 

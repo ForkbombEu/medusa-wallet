@@ -4,6 +4,7 @@ import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
 import { registerOffer } from './commands/offer.js'
+import { registerReceive } from './commands/receive.js'
 import { type Io, processIo } from './io.js'
 import { toJson } from './output.js'
 import { UsageError } from './wallet.js'
@@ -23,6 +24,7 @@ export function createProgram(io: Io = processIo): Command {
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
     .exitOverride()
   registerOffer(program, io)
+  registerReceive(program, io)
   registerCredentials(program, io)
   return program
 }

@@ -39,4 +39,47 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const shown = JSON.parse((await runCli(['credentials', 'show', credential?.id ?? ''], env)).stdout)
     expect(shown.claims).toEqual(expect.objectContaining({ family_name: expect.any(String) }))
   })
+  it('receives over the authorization code flow, headless', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'authorization_code',
+    })
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
+    expect(received.stderr).toBe('')
+    expect(received.code).toBe(0)
+    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    expect((await getSession(session.session_id)).status).toBe('credential_issued')
+  })
+
+  it('completes a manual login from the redirect URL pasted on stdin', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'authorization_code',
+    })
+    const redirectUri = 'https://wallet.medusa.test/callback'
+
+    // Stands in for the user: opens the printed URL, lets the browser follow the redirects, and copies the
+    // address it lands on.
+    const user = async (stderr: string) => {
+      let url = stderr.match(/^https?:\/\/\S+$/m)?.[0] ?? ''
+      while (!url.startsWith(redirectUri)) {
+        const response = await fetch(url, { redirect: 'manual' })
+        url = new URL(response.headers.get('location') ?? '', url).toString()
+      }
+      return url
+    }
+    const received = await runCli(
+      [...httpFlags, 'receive', session.deeplink, '--manual-login', '--redirect-uri', redirectUri],
+      env,
+      '',
+      user,
+    )
+    expect(received.code).toBe(0)
+    expect(received.stderr).toMatch(/^Log in at:\n/)
+    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    expect((await getSession(session.session_id)).status).toBe('credential_issued')
+  })
 })
