@@ -29,11 +29,36 @@ importers:
       '@medusa-wallet/core':
         specifier: workspace:*
         version: link:../core
+      '@medusa-wallet/node':
+        specifier: workspace:*
+        version: link:../node
       commander:
         specifier: 15.1.0
         version: 15.1.0
 
   packages/core:
+    dependencies:
+      '@credo-ts/core':
+        specifier: 0.7.5
+        version: 0.7.5(typescript@7.0.2)
+      '@credo-ts/openid4vc':
+        specifier: 0.7.5
+        version: 0.7.5(typescript@7.0.2)
+    devDependencies:
+      '@credo-ts/askar':
+        specifier: 0.7.5
+        version: 0.7.5(@openwallet-foundation/askar-shared@0.6.1)(typescript@7.0.2)
+      '@credo-ts/node':
+        specifier: 0.7.5
+        version: 0.7.5(typescript@7.0.2)
+      '@medusa-wallet/node':
+        specifier: workspace:*
+        version: link:../node
+      '@openwallet-foundation/askar-nodejs':
+        specifier: 0.6.1
+        version: 0.6.1
+
+  packages/node:
     dependencies:
       '@credo-ts/askar':
         specifier: 0.7.5
@@ -42,9 +67,6 @@ importers:
         specifier: 0.7.5
         version: 0.7.5(typescript@7.0.2)
       '@credo-ts/node':
-        specifier: 0.7.5
-        version: 0.7.5(typescript@7.0.2)
-      '@credo-ts/openid4vc':
         specifier: 0.7.5
         version: 0.7.5(typescript@7.0.2)
       '@openwallet-foundation/askar-nodejs':

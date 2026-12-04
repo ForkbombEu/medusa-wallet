@@ -13,10 +13,11 @@ Main functionalities:
 
 ## Technical specs
 
-- **TypeScript** on Node.js, as a pnpm workspace of two packages:
-  - `@medusa-wallet/core`: the wallet domain library. It wraps Credo-TS and exposes medusa's own types.
+- **TypeScript** on Node.js, as a pnpm workspace of three packages:
+  - `@medusa-wallet/core`: the wallet domain library. It wraps Credo-TS and exposes medusa's own types. It is platform-neutral: storage and keys come from a platform package.
+  - `@medusa-wallet/node`: the Node.js platform, an encrypted SQLite store through Askar.
   - `@medusa-wallet/cli`: the `medusa-wallet` command, a thin frontend over core.
-- **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management. **Askar** provides encrypted storage and the KMS.
+- **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management. **Askar** provides encrypted storage and the KMS on Node.js.
 - **commander** for the CLI, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
 
 See [SPECS.md](SPECS.md) for the full specification, [STANDARDS.md](STANDARDS.md) for the standards targeted, and [docs/](docs/) for architecture and testing guides.

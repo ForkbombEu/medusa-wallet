@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type IssuanceError, openWallet, type Wallet } from '../src/index.js'
 import {
@@ -30,8 +31,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-e2e-'))
     wallet = await openWallet({
-      path: join(dir, 'wallet.db'),
-      key: 'e2e',
+      platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
       allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
     })
   })

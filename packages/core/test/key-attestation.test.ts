@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OpenId4VciCredentialBindingOptions } from '@credo-ts/openid4vc'
+import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAgent, type MedusaAgent } from '../src/agent.js'
 import { p256JwkBinding } from '../src/keys/holder-binding.js'
@@ -15,7 +16,7 @@ describe('key attestation', () => {
   let agent: MedusaAgent
 
   async function open(): Promise<MedusaAgent> {
-    const opened = createAgent({ path: join(dir, 'wallet.db'), key: 'secret' })
+    const opened = createAgent({ platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' }) })
     await opened.initialize()
     return opened
   }

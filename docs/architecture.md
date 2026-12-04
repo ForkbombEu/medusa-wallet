@@ -6,20 +6,29 @@ medusa is a headless EUDI-ARF holder wallet. Its job is to exercise issuers and 
 
 ```
 packages/cli  ──depends on──▶  packages/core  ──wraps──▶  Credo (@credo-ts/*)
- commander adapter               domain + flows             protocol + storage
+ commander adapter               domain + flows             protocol
+      │
+      └──depends on──▶  packages/node
+                         WalletPlatform: Askar SQLite storage + keys
 ```
 
 - **core** owns wallet state (keys, credentials), the protocol flows, and the domain types frontends see. It takes configuration as arguments, returns data, and throws typed errors. It reads no environment, prints nothing, and does no argument parsing.
+- **node** builds the Node.js `WalletPlatform`: `nodePlatform({ path, key })` gives an encrypted Askar SQLite store holding records and keys, plus `@credo-ts/node`'s runtime dependencies. It depends on Credo only, not on core.
 - **cli** turns argv and environment into core calls and renders the results: JSON on stdout, diagnostics on stderr, non-zero exit codes on failure.
 
 Credo types never cross core's public API (`packages/core/src/index.ts`). Frontends see medusa types such as `Credential`, `ResolvedOffer` and `Wallet`. That lets us upgrade Credo, or swap a flow to `@openid4vc/*` directly, without touching frontends.
+
+### Platforms
+
+core runs wherever Credo runs. It imports no Node.js built-ins and no storage backend; `openWallet({ platform })` takes a `WalletPlatform` (`packages/core/src/platform.ts`): Credo's agent dependencies (fetch, event emitter, WebSocket, file system), a factory for the storage and key management modules, and an optional `prepare()` hook run before the store opens. The platform is the one place Credo types meet a frontend, and the frontend only passes it through. Platform packages depend on Credo, not on core, so core's tests can use them without a dependency cycle.
 
 ## Core modules (target shape)
 
 | Module          | Responsibility                                                                                                                                                                         |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wallet.ts`     | `openWallet({ path, key })`: persistent Askar SQLite store; owns the Credo agent lifecycle                                                                                             |
-| `agent.ts`      | Credo agent factory (Askar + OpenID4VC holder). Internal; also the hook point for attestation providers                                                                                |
+| `wallet.ts`     | `openWallet({ platform })`: opens the platform's persistent store; owns the Credo agent lifecycle                                                                                      |
+| `platform.ts`   | the `WalletPlatform` contract platform packages implement                                                                                                                              |
+| `agent.ts`      | Credo agent factory (platform modules + OpenID4VC holder). Internal; also the hook point for attestation providers                                                                     |
 | `keys/`         | holder binding keys (fresh P-256 JWK per credential, per HAIP); a self-signed key attester, persisted per wallet, that attests the holder key when the issuer requires key attestation |
 | `issuance/`     | offer resolution (`openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://`); pre-authorized and authorization-code (PAR + PKCE S256 + DPoP) flows                                |
 | `presentation/` | OpenID4VP request resolution, DCQL matching, response submission (`direct_post`, `direct_post.jwt`)                                                                                    |
