@@ -1,5 +1,5 @@
 import { WalletOpenError } from '@medusa-wallet/core'
-import { render, screen, waitFor, within } from '@testing-library/svelte'
+import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
@@ -73,7 +73,7 @@ describe('CredentialDetail', () => {
     return { ...wallet, deleted }
   }
 
-  it('renders the metadata and the claims readably', async () => {
+  it('renders the metadata and the claims readably, grouping nested keys', async () => {
     const { stub } = setup()
     expect(await screen.findByRole('heading', { level: 1, name: 'urn:eudi:pid:1' })).toBeTruthy()
     expect(stub.get).toHaveBeenCalledWith('cred-1')
@@ -83,41 +83,35 @@ describe('CredentialDetail', () => {
     const rows = within(claims)
       .getAllByRole('row')
       .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole('cell')
-          .map((cell) => cell.textContent?.trim()),
-      )
+      .map((row) => Array.from(row.querySelectorAll('td, th'), (cell) => cell.textContent?.trim()))
     expect(rows).toEqual([
       ['given_name', 'Ada'],
       ['address.country', 'NL'],
-      ['nationalities[0]', 'NL'],
-      ['nationalities[1]', 'IT'],
+      ['nationalities'],
+      ['[0]', 'NL'],
+      ['[1]', 'IT'],
       ['portrait', '4 bytes'],
     ])
+    // The full path stays available on hover.
+    expect(within(claims).getByText('[1]').getAttribute('title')).toBe('nationalities[1]')
   })
 
-  it('switches to the raw JSON with the keyboard', async () => {
+  it('switches to the encoded view with the keyboard', async () => {
     setup()
     await screen.findByRole('table', { name: 'Claims' })
+    expect(screen.queryByRole('region', { name: 'Colour legend' })).toBeNull()
     const user = userEvent.setup()
     const claimsTab = screen.getByRole('tab', { name: 'Claims' })
     expect(claimsTab.getAttribute('aria-selected')).toBe('true')
     claimsTab.focus()
     await user.keyboard('{ArrowRight}')
 
-    const jsonTab = screen.getByRole('tab', { name: 'Raw JSON' })
-    expect(jsonTab.getAttribute('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(jsonTab)
-    const json = JSON.parse(screen.getByLabelText('Credential as JSON').textContent ?? '')
-    expect(json).toMatchObject({
-      id: 'cred-1',
-      type: 'urn:eudi:pid:1',
-      claims: { given_name: 'Ada', portrait: '0x00000000' },
-      raw: 'eyJ.sd.jwt~',
-    })
-    expect(screen.getByRole('tabpanel', { name: 'Raw JSON' })).toBeTruthy()
+    const encodedTab = screen.getByRole('tab', { name: 'Encoded' })
+    expect(encodedTab.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(encodedTab)
+    expect(screen.getByRole('tabpanel', { name: 'Encoded' })).toBeTruthy()
     expect(screen.queryByRole('tabpanel', { name: 'Claims' })).toBeNull()
+    expect(await screen.findByText('Encoded SD-JWT')).toBeTruthy()
   })
 
   it('asks for an inline confirmation before deleting, and can be cancelled', async () => {
@@ -195,22 +189,11 @@ describe('CredentialDetail', () => {
     expect(table.textContent).not.toContain('END')
   })
 
-  it('builds Raw JSON only when its tab opens, highlighted by Shiki and complete', async () => {
-    const uri = `data:image/jpeg;base64,${'A'.repeat(600)}`
-    setup(credential({ claims: { picture: uri, name: 'Ada' } }))
+  it('builds the encoded view only when its tab opens', async () => {
+    setup()
     await screen.findByRole('table', { name: 'Claims' })
-    expect(screen.queryByLabelText('Credential as JSON')).toBeNull()
-
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'Raw JSON' }))
-    const block = screen.getByLabelText('Credential as JSON')
-    expect(block.textContent).toContain(uri)
-
-    await waitFor(() => expect(block.querySelector('pre.shiki span[style]')).not.toBeNull())
-    const pre = block.querySelector('pre') as HTMLElement
-    expect(pre.classList.contains('shiki')).toBe(true)
-    expect(pre.classList.contains('catppuccin-frappe')).toBe(true)
-    expect(pre.classList.contains('code-display-scroller')).toBe(true)
-    expect(pre.getAttribute('tabindex')).toBe('0')
-    expect(JSON.parse(pre.textContent ?? '')).toMatchObject({ id: 'cred-1', claims: { picture: uri, name: 'Ada' } })
-  }, 20_000)
+    expect(screen.queryByText('Encoded SD-JWT')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Encoded' }))
+    expect(await screen.findByText('Encoded SD-JWT')).toBeTruthy()
+  })
 })
