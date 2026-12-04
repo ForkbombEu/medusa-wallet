@@ -1,16 +1,19 @@
 import { IssuanceError, type MedusaError, OfferResolutionError, TxCodeRequiredError } from '../../src/index.js'
 import type { EndpointResponseScenario, SessionOptions } from './capture-wallet.js'
+import type { Flow } from './issuer-matrix.js'
 import type { Format } from './session-variants.js'
 
 /**
  * capture-wallet test-only scenarios (FCAF) where the issuer misbehaves on purpose: a mutated credential
- * offer, or a replaced Credential Endpoint response. medusa must refuse each with a typed error and store
- * nothing. They run on the representative configurations of `session-variants.ts`.
+ * offer, or a replaced PAR or Credential Endpoint response. medusa must refuse each with a typed error and
+ * store nothing. They run on the representative configurations of `session-variants.ts`.
  */
 export interface NegativeScenario {
   name: string
   options: SessionOptions
   formats: Format[]
+  /** Defaults to `pre_authorized_code`; `authorization_code` receives headless. */
+  flow?: Flow
   /** The wallet call that must fail: resolving the offer, or receiving with it. */
   failsAt: 'resolveOffer' | 'receive'
   error: new (...args: never[]) => MedusaError
@@ -25,6 +28,10 @@ const PRE_AUTHORIZED_GRANT = 'urn:ietf:params:oauth:grant-type:pre-authorized_co
 
 const credentialResponse = (scenario: EndpointResponseScenario): SessionOptions => ({
   issuance_response_scenario: { credential: scenario },
+})
+
+const parResponse = (scenario: EndpointResponseScenario): SessionOptions => ({
+  issuance_response_scenario: { par: scenario },
 })
 
 const credentialError = (body: Record<string, unknown>): SessionOptions =>
@@ -157,6 +164,66 @@ export function negativeScenarios(captureWalletUrl: string): NegativeScenario[] 
       error: IssuanceError,
       message: /does not support deferred issuance/,
       response: [{ transactionId: 'medusa-tx', interval: 5 }],
+    },
+    {
+      name: 'authorization code offer without that grant',
+      options: { offer_mutation: { unset: ['/grants/authorization_code'] } },
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /no authorization_code grant/,
+    },
+    {
+      name: 'authorization code offer with a wrong issuer_state',
+      options: { offer_mutation: { set: { '/grants/authorization_code/issuer_state': 'medusa-wrong' } } },
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /^Authorization request failed/,
+      response: { error: 'invalid_request' },
+    },
+    {
+      name: 'pushed authorization request denied',
+      options: parResponse({
+        status: 400,
+        content_type: 'application/json',
+        body: JSON.stringify({ error: 'invalid_request', error_description: 'medusa negative test' }),
+      }),
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /^Authorization request failed/,
+      response: { error: 'invalid_request', error_description: 'medusa negative test' },
+    },
+    {
+      name: 'PAR endpoint server error',
+      options: parResponse({ status: 500, body: '' }),
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /^Authorization request failed/,
+    },
+    {
+      name: 'PAR response that is not JSON',
+      options: parResponse({ content_type: 'text/plain', body: 'not json' }),
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /^Authorization request failed/,
+    },
+    {
+      name: 'PAR response without request_uri',
+      options: parResponse({ omit_parameters: ['/request_uri'] }),
+      formats: SD_JWT,
+      flow: 'authorization_code',
+      failsAt: 'receive',
+      error: IssuanceError,
+      message: /^Authorization request failed/,
     },
   ]
 }

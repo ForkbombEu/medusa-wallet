@@ -33,7 +33,7 @@ curl -s "$CAPTURE_WALLET_URL/sessions/<session_id>/events"   # what medusa sent
 ```
 
 - List the credential configuration IDs from `$CAPTURE_WALLET_URL/.well-known/openid-credential-issuer/issuers/<issuer_configuration_id>`. A configuration must belong to the selected issuer.
-- `flow` defaults to `authorization_code`. Its authorization server **auto-approves** valid requests, so medusa completes it headless. It requires PAR, PKCE S256 and DPoP.
+- `flow` defaults to `authorization_code`. It requires PAR, PKCE S256 and DPoP. Its authorization server **auto-approves** valid requests: the authorization URL redirects through a chained fake OAuth server and back to the wallet's `redirect_uri` with a code, setting no cookies, so medusa completes it headless (`issuance.receiveWithAuthorization`). Any `client_id` and `redirect_uri` are accepted; medusa defaults to `medusa-wallet` and `https://medusa-wallet.invalid/callback`.
 - `credential_offer_mode: "credential_offer_uri"` makes the deeplink carry a URI to fetch instead of the embedded offer. Test both modes.
 - Presentation sessions: `POST /openid4vp/sessions`, then the evidence at `/openid4vp/sessions/<id>/events`.
 - The full API reference is at `$CAPTURE_WALLET_URL/docs`.
@@ -55,7 +55,7 @@ Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous
 
 1. `GET /issuers` lists the issuers. Each entry carries `credential_configuration_ids` and its metadata URLs.
 2. The issuer metadata gives each configuration's format and proof types. The authorization server's `grant_types_supported` gives the flows (`pre_authorized_code`, `authorization_code`).
-3. Each issuer × configuration × flow becomes its own test. It creates a session with `POST /sessions`, runs the deeplink through medusa core, then asserts:
+3. Each issuer × configuration × flow becomes its own test. It creates a session with `POST /sessions`, runs the deeplink through medusa core (`receivePreAuthorized`, or `receiveWithAuthorization` for the authorization code flow), then asserts:
    - what medusa stored: format and type (`vct` / `doctype`)
    - the session status `credential_issued`
    - the last Credo issuer state `Completed`
@@ -65,10 +65,12 @@ Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous
 ```sh
 CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm vitest run --project e2e --reporter=verbose packages/core
 # ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via pre_authorized_code
-# ↓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via authorization_code: authorization_code flow not implemented
+# ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via authorization_code
 ```
 
-A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability (next: auth code), relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
+Both flows run every configuration the rules accept: no format, proof type or algorithm rule depends on the flow today. A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability, relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
+
+`attestbook-experimental` now lists configurations. Its French mobile driving licence (`urn:attestbook:french-mobile-driving-licence:mso_mdoc`) fails over both flows (2026-12-04): Credo refuses the mdoc because its `issuing_country` (FR) does not match the issuer certificate's `countryName` (IT). That is an issuer defect medusa is right to refuse.
 
 ### Session options
 
@@ -86,14 +88,14 @@ Not run yet: `status_list_enabled` and `status_reference`. medusa does not trust
 
 ### Misbehaving issuer
 
-capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.credential` replaces the Credential Endpoint response. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:
+capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.par` and `.credential` replace the PAR and Credential Endpoint responses. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:
 
 - medusa throws the expected typed error (`OfferResolutionError`, `IssuanceError`, `TxCodeRequiredError`), at the expected step: resolving the offer, or receiving with it
 - `IssuanceError.response` carries the issuer's error body where it sent one (e.g. `{ "error": "invalid_grant" }`)
 - nothing is stored
 - capture-wallet logged `issuance_response_scenario_applied`, for response scenarios
 
-The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). PAR scenarios wait for the authorization code flow.
+The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). Over the authorization code flow they cover offers without that grant or with a wrong `issuer_state`, and PAR responses that are an error, a server error, not JSON, or missing `request_uri`.
 
 ## Writing an e2e test
 

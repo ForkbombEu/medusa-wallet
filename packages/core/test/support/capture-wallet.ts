@@ -128,7 +128,7 @@ export async function discoverIssuerCases(): Promise<IssuerCase[]> {
           configurationId,
           configuration,
           flow,
-          skipReason: unsupportedReason(configuration, flow),
+          skipReason: unsupportedReason(configuration),
         })
       }
     }
