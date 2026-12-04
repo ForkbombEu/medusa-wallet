@@ -4,7 +4,16 @@ import { join } from 'node:path'
 import type { OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
 import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { IssuanceError, OfferResolutionError, openWallet, TxCodeRequiredError, type Wallet } from '../src/index.js'
+import {
+  DEFAULT_CLIENT_ID,
+  DEFAULT_REDIRECT_URI,
+  IssuanceError,
+  OfferResolutionError,
+  openWallet,
+  TxCodeRequiredError,
+  type Wallet,
+} from '../src/index.js'
+import { toAuthorizationSession } from '../src/issuance/authorization.js'
 import { toResolvedOffer } from '../src/issuance/offer.js'
 
 // Just enough of Credo's resolved offer for medusa's mapping and pre-flight checks.
@@ -91,5 +100,23 @@ describe('issuance', () => {
     }
 
     await expect(wallet.issuance.receivePreAuthorized(forged)).rejects.toBeInstanceOf(TypeError)
+  })
+  it('refuses the authorization code flow when the offer has no such grant', async () => {
+    const offer = toResolvedOffer(credoOffer({ [PRE_AUTHORIZED]: { 'pre-authorized_code': 'code' } }))
+
+    await expect(wallet.issuance.startAuthorization(offer)).rejects.toThrow(/no authorization_code grant/)
+  })
+
+  it('refuses to complete with a URL that is not a redirect to the wallet', async () => {
+    const session = toAuthorizationSession(
+      credoOffer({ authorization_code: {} }),
+      { clientId: DEFAULT_CLIENT_ID, redirectUri: DEFAULT_REDIRECT_URI },
+      'verifier',
+      undefined,
+    )
+
+    await expect(
+      wallet.issuance.completeAuthorization(session, 'https://elsewhere.medusa.test/callback?code=1'),
+    ).rejects.toBeInstanceOf(IssuanceError)
   })
 })
