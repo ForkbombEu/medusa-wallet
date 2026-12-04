@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type IssuanceError, openWallet, type Wallet } from '../src/index.js'
 import {
@@ -69,6 +71,28 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
         for (const variant of variantsFor(representative.configuration.format)) {
           it(variant.name, () => receivesVariant(wallet, representative, variant))
         }
+      },
+    )
+  })
+
+  // The browser platform has no proxy here: Node has no CORS, so requests go direct.
+  describe('browser platform', () => {
+    let browserWallet: Wallet
+
+    beforeEach(async () => {
+      browserWallet = await openWallet({
+        platform: browserPlatform({ indexedDB: new IDBFactory() }),
+        allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
+      })
+    })
+    afterEach(async () => {
+      await browserWallet.close()
+    })
+
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        it('receives and stores the credential', () => receivesAndStores(browserWallet, representative))
       },
     )
   })
