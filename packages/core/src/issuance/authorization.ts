@@ -16,7 +16,11 @@ const MAX_REDIRECTS = 10
 export interface AuthorizationOptions {
   /** OAuth `client_id`; defaults to `medusa-wallet`. */
   clientId?: string
-  /** OAuth `redirect_uri`; defaults to `https://medusa-wallet.invalid/callback`. */
+  /**
+   * OAuth `redirect_uri`; defaults to `https://medusa-wallet.invalid/callback`, a fallback for frontends that
+   * cannot receive the redirect (the CLI, headless runs). A frontend that can, such as a web app, passes its
+   * own, e.g. `${location.origin}/callback`.
+   */
   redirectUri?: string
   /** Subset of the offered configurations to request; defaults to all of them. */
   credentialConfigurationIds?: string[]
