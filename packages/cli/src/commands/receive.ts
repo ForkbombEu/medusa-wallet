@@ -2,13 +2,19 @@ import {
   type AuthorizationOptions,
   DEFAULT_CLIENT_ID,
   DEFAULT_REDIRECT_URI,
+  isRedirectToWallet,
   type ResolvedOffer,
   type Wallet,
 } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
 import { toJson } from '../output.js'
-import { type WalletFlags, withWallet } from '../wallet.js'
+import {
+  deletePendingAuthorization,
+  loadPendingAuthorization,
+  savePendingAuthorization,
+} from '../pending-authorization.js'
+import { UsageError, type WalletFlags, walletDir, withWallet } from '../wallet.js'
 
 export interface ReceiveFlags {
   txCode?: string
@@ -16,6 +22,8 @@ export interface ReceiveFlags {
   manualLogin?: boolean
   redirectUri?: string
   clientId?: string
+  start?: boolean
+  complete?: string
 }
 
 export type Flow = 'pre_authorized_code' | 'authorization_code'
@@ -33,6 +41,38 @@ export function chooseFlow(offer: ResolvedOffer, flags: ReceiveFlags): Flow {
   return 'pre_authorized_code'
 }
 
+/**
+ * How `receive` runs: in one go (`receive`), or split around a login done elsewhere (`start`, then
+ * `complete`). Throws UsageError on conflicting flags.
+ */
+export type ReceiveMode = { mode: 'receive' | 'start'; offer: string } | { mode: 'complete'; redirectUrl: string }
+
+export function receiveMode(offer: string | undefined, flags: ReceiveFlags): ReceiveMode {
+  const conflict = (message: string) => new UsageError(`receive: ${message}`)
+  if (flags.start && flags.complete !== undefined) throw conflict('--start and --complete are separate steps')
+  if (flags.manualLogin && (flags.start || flags.complete !== undefined)) {
+    throw conflict('--manual-login does both steps; use it without --start or --complete')
+  }
+  if ((flags.start || flags.complete !== undefined) && flags.txCode !== undefined) {
+    throw conflict('--tx-code belongs to the pre-authorized flow, not to --start or --complete')
+  }
+  if (flags.complete !== undefined) {
+    if (offer !== undefined) throw conflict('--complete takes the redirect URL, not an offer')
+    if (flags.redirectUri !== undefined || flags.clientId !== undefined || flags.config) {
+      throw conflict('--complete reuses the options given to --start')
+    }
+    return { mode: 'complete', redirectUrl: flags.complete }
+  }
+  if (offer === undefined) throw conflict('missing the offer argument')
+  return { mode: flags.start ? 'start' : 'receive', offer }
+}
+
+const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
+  ...(flags.redirectUri !== undefined && { redirectUri: flags.redirectUri }),
+  ...(flags.clientId !== undefined && { clientId: flags.clientId }),
+  ...(flags.config && { credentialConfigurationIds: flags.config }),
+})
+
 async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags) {
   const offer = await wallet.issuance.resolveOffer(uri)
   const credentialConfigurationIds = flags.config && { credentialConfigurationIds: flags.config }
@@ -43,11 +83,7 @@ async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags)
     })
   }
 
-  const options: AuthorizationOptions = {
-    ...(flags.redirectUri !== undefined && { redirectUri: flags.redirectUri }),
-    ...(flags.clientId !== undefined && { clientId: flags.clientId }),
-    ...credentialConfigurationIds,
-  }
+  const options = authorizationOptions(flags)
   if (!flags.manualLogin) return wallet.issuance.receiveWithAuthorization(offer, options)
 
   const { authorizationUrl, session } = await wallet.issuance.startAuthorization(offer, options)
@@ -55,18 +91,58 @@ async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags)
   return wallet.issuance.completeAuthorization(session, (await io.readLine()).trim())
 }
 
+// `receive --start`: pushes the authorization request and keeps the session for `receive --complete`.
+async function start(io: Io, wallet: Wallet, dir: string, uri: string, flags: ReceiveFlags) {
+  const { authorizationUrl, session } = await wallet.issuance.startAuthorization(
+    await wallet.issuance.resolveOffer(uri),
+    authorizationOptions(flags),
+  )
+  const replaced = await savePendingAuthorization(dir, session)
+  if (replaced !== undefined) io.stderr(`warning: replaced the pending authorization for ${replaced}\n`)
+  return { authorizationUrl }
+}
+
+// `receive --complete`: a wrong URL or a wallet that does not open leaves the session pending for another
+// try; once the wallet tries to complete, the code is spent and the session goes, whatever the outcome.
+async function complete(io: Io, flags: WalletFlags, dir: string, redirectUrl: string) {
+  const session = await loadPendingAuthorization(dir)
+  if (!isRedirectToWallet(redirectUrl, session.redirectUri)) {
+    throw new UsageError(`receive: ${redirectUrl} is not a redirect to ${session.redirectUri}`)
+  }
+  return withWallet(io, flags, async (wallet) => {
+    try {
+      return await wallet.issuance.completeAuthorization(session, redirectUrl)
+    } finally {
+      await deletePendingAuthorization(dir)
+    }
+  })
+}
+
 export function registerReceive(program: Command, io: Io): void {
   program
     .command('receive')
     .description('receive the credentials of an offer and store them (pre-authorized or authorization code flow)')
-    .argument('<offer>', 'credential offer URI')
+    .argument('[offer]', 'credential offer URI')
     .option('--tx-code <code>', 'transaction code, when the offer requires one')
     .option('--config <id...>', 'request only these credential configuration ids')
     .option('--manual-login', 'authorization code flow: print the login URL, then read the redirect URL from stdin')
+    .option('--start', 'authorization code flow: print the login URL as JSON and keep the session for --complete')
+    .option('--complete <redirect-url>', 'authorization code flow: finish the pending --start with the redirect URL')
     .option('--redirect-uri <uri>', `authorization code flow: OAuth redirect_uri (default ${DEFAULT_REDIRECT_URI})`)
     .option('--client-id <id>', `authorization code flow: OAuth client_id (default ${DEFAULT_CLIENT_ID})`)
-    .action(async (uri: string, flags: ReceiveFlags) => {
-      const credentials = await withWallet(io, program.opts<WalletFlags>(), (wallet) => receive(io, wallet, uri, flags))
-      io.stdout(toJson(credentials))
+    .action(async (uri: string | undefined, flags: ReceiveFlags) => {
+      const walletFlags = program.opts<WalletFlags>()
+      const dir = walletDir(io, walletFlags)
+      const run = receiveMode(uri, flags)
+      const result: unknown =
+        run.mode === 'complete'
+          ? await complete(io, walletFlags, dir, run.redirectUrl)
+          : await withWallet(
+              io,
+              walletFlags,
+              async (wallet): Promise<unknown> =>
+                run.mode === 'start' ? start(io, wallet, dir, run.offer, flags) : receive(io, wallet, run.offer, flags),
+            )
+      io.stdout(toJson(result))
     })
 }

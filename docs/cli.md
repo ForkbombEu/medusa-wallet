@@ -24,6 +24,7 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 | ------------------------------- | ------------------------------------------------------------------------------------------ |
 | `offer inspect <offer>`         | Resolve an offer and its issuer metadata without requesting anything                       |
 | `receive <offer> [options]`     | Run the offer's issuance flow and store every credential returned (see below)              |
+| `receive --complete <url>`      | Finish an authorization begun with `receive <offer> --start` (see below)                   |
 | `credentials list`              | List stored credentials (id, format, type, issuer, dates)                                  |
 | `credentials show <id> [--raw]` | Show a credential with decoded claims, or print it as issued                               |
 | `credentials import [file]`     | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification** |
@@ -40,10 +41,12 @@ Offers are accepted by value or by reference, with the schemes `openid-credentia
 | `--tx-code <code>`     | pre-authorized     | transaction code, when the offer requires one                                             |
 | `--config <id...>`     | both               | request only these credential configuration ids                                           |
 | `--manual-login`       | authorization code | print the login URL to stderr, then read the URL the browser was redirected to from stdin |
+| `--start`              | authorization code | print `{ "authorizationUrl": … }` on stdout and keep the session for `--complete`         |
+| `--complete <url>`     | authorization code | finish the pending `--start` with the URL the browser was redirected to; takes no offer   |
 | `--redirect-uri <uri>` | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                    |
 | `--client-id <id>`     | authorization code | OAuth `client_id`, default `medusa-wallet`                                                |
 
-Without `--manual-login`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it.
+Without `--manual-login` or `--start`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` or `--start` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it.
 
 ```sh
 task run -- receive "$OFFER" --manual-login
@@ -52,3 +55,17 @@ task run -- receive "$OFFER" --manual-login
 #         then paste the URL you were redirected to (https://medusa-wallet.invalid/callback...):
 # stdin:  https://medusa-wallet.invalid/callback?iss=…&code=…
 ```
+
+### Logging in between two commands
+
+`--start` and `--complete` split the login over two invocations, for scripts or a login that takes a while:
+
+```sh
+task run -- receive "$OFFER" --start          # stdout: { "authorizationUrl": "https://issuer.example/authorize?…" }
+# log in at authorizationUrl, copy the address the browser lands on
+task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&code=…'   # stdout: the credentials
+```
+
+`--start` keeps one pending authorization, `<wallet-dir>/pending-authorization.json` (mode 0600). A second `--start` replaces it, with a warning on stderr. `--complete` takes `--redirect-uri`, `--client-id` and `--config` from it, so they go with `--start`. A URL that is not a redirect to the session's `redirect_uri` is a usage error and leaves the session pending; any other outcome spends the code and deletes the file. `--manual-login` cannot be combined with `--start` or `--complete`, nor `--tx-code` with either.
+
+The file holds what `AuthorizationSession` holds: the PKCE code verifier, useful only with this session's code and only until the token request; the DPoP public key, whose private key stays in the encrypted wallet store; the `client_id`, `redirect_uri` and the resolved offer. Nothing in it can obtain a credential without the wallet key.
