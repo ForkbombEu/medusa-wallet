@@ -4,6 +4,7 @@ import { decodeMdocRecord, decodeSdJwtVcRecord } from '../credentials/decode.js'
 import type { Credential } from '../credentials/types.js'
 import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCredentialError } from '../errors.js'
 import { p256JwkBinding } from '../keys/holder-binding.js'
+import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 
 export interface ReceivePreAuthorizedOptions {
@@ -19,17 +20,34 @@ export interface Issuance {
   receivePreAuthorized(offer: ResolvedOffer, options?: ReceivePreAuthorizedOptions): Promise<Credential[]>
 }
 
-// Credo's OAuth/OpenID4VCI client errors carry the server's error body under one of these keys.
+// Credo's OAuth/OpenID4VCI client errors carry the server's error body under one of these keys. A failed
+// credential request wraps it in a parse result instead; without a parsed error body the message carries the text.
 function issuerResponse(error: unknown): unknown {
   if (typeof error !== 'object' || error === null) return undefined
   const candidate = error as Record<string, unknown>
-  return candidate.errorResponse ?? candidate.response ?? candidate.body
+  if (candidate.errorResponse !== undefined) return candidate.errorResponse
+  const response = candidate.response as
+    | { ok?: boolean; credentialErrorResponseResult?: { success: boolean; data?: unknown } }
+    | undefined
+  if (response?.ok === false) {
+    return response.credentialErrorResponseResult?.success ? response.credentialErrorResponseResult.data : undefined
+  }
+  return candidate.response ?? candidate.body
 }
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export function createIssuance(agent: MedusaAgent): Issuance {
   const holder = agent.openid4vc.holder
+  // Loaded once per wallet session; the resolver runs per credential configuration.
+  let keyAttester: Promise<KeyAttester> | undefined
+  const credentialBindingResolver = p256JwkBinding(() => {
+    keyAttester ??= loadKeyAttester(agent).catch((error: unknown) => {
+      keyAttester = undefined
+      throw error
+    })
+    return keyAttester
+  })
 
   async function store(record: unknown): Promise<Credential> {
     if (record instanceof SdJwtVcRecord) return decodeSdJwtVcRecord(await agent.sdJwtVc.store({ record }))
@@ -71,7 +89,7 @@ export function createIssuance(agent: MedusaAgent): Issuance {
           ...(token.dpop !== undefined && { dpop: token.dpop }),
           ...(options.credentialConfigurationIds && { credentialConfigurationIds: options.credentialConfigurationIds }),
           allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-          credentialBindingResolver: p256JwkBinding,
+          credentialBindingResolver,
         })
       } catch (cause) {
         throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
@@ -79,6 +97,18 @@ export function createIssuance(agent: MedusaAgent): Issuance {
 
       const credentials: Credential[] = []
       for (const { record } of response.credentials) credentials.push(await store(record))
+      if (response.deferredCredentials.length > 0) {
+        const deferred = response.deferredCredentials.map(({ credentialConfigurationId, transactionId, interval }) => ({
+          credentialConfigurationId,
+          transactionId,
+          interval,
+        }))
+        throw new IssuanceError(
+          `The issuer deferred ${deferred.map((entry) => entry.credentialConfigurationId).join(', ')}; medusa does not support deferred issuance yet${credentials.length > 0 ? ` (stored ${credentials.length} credential(s) issued immediately)` : ''}`,
+          deferred,
+        )
+      }
+      if (credentials.length === 0) throw new IssuanceError('The issuer returned no credential', undefined)
       return credentials
     },
   }

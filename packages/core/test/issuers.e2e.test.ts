@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openWallet, type Wallet } from '../src/index.js'
+import { type IssuanceError, openWallet, type Wallet } from '../src/index.js'
 import {
   captureWalletUrl,
   createIssuanceSession,
@@ -10,13 +10,18 @@ import {
   getSession,
   getSessionEvents,
   type IssuerCase,
+  type SessionOptions,
 } from './support/capture-wallet.js'
 import { expectedType } from './support/issuer-matrix.js'
+import { type NegativeScenario, negativeScenarios } from './support/negative-scenarios.js'
+import { representativeCases, type SessionVariant, variantsFor } from './support/session-variants.js'
 
 // Discovered at collection time so each combination is its own test: a new capture-wallet issuer or
 // configuration is exercised without touching this file.
 const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
 const issuerIds = [...new Set(cases.map((issuerCase) => issuerCase.issuerId))]
+const representatives = representativeCases(cases)
+const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
 
 describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
   let dir: string
@@ -49,16 +54,83 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       it(name, () => receivesAndStores(wallet, issuerCase))
     }
   })
+
+  describe('session options', () => {
+    it('has a representative configuration for each format', () => {
+      expect(representatives.map((representative) => representative.configuration.format)).toEqual([
+        'dc+sd-jwt',
+        'mso_mdoc',
+      ])
+    })
+
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        for (const variant of variantsFor(representative.configuration.format)) {
+          it(variant.name, () => receivesVariant(wallet, representative, variant))
+        }
+      },
+    )
+  })
+
+  describe('misbehaving issuer', () => {
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        for (const scenario of negatives.filter((candidate) =>
+          (candidate.formats as string[]).includes(representative.configuration.format),
+        )) {
+          it(`refuses ${scenario.name}`, () => refuses(wallet, representative, scenario))
+        }
+      },
+    )
+  })
 })
 
-async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: NegativeScenario): Promise<void> {
+  const session = await createIssuanceSession({
+    issuer_configuration_id: issuerCase.issuerId,
+    credential_configuration_id: issuerCase.configurationId,
+    flow: issuerCase.flow,
+    ...scenario.options,
+  })
+
+  const attempt = async () => {
+    const offer = await wallet.issuance.resolveOffer(session.deeplink)
+    if (scenario.failsAt === 'resolveOffer') return
+    await wallet.issuance.receivePreAuthorized(offer)
+  }
+  const error = await attempt().then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(error).toBeInstanceOf(scenario.error)
+  if (scenario.message) expect((error as Error).message).toMatch(scenario.message)
+  if (scenario.response !== undefined) expect((error as IssuanceError).response).toMatchObject(scenario.response)
+  expect(await wallet.credentials.list()).toEqual([])
+
+  if (scenario.options.issuance_response_scenario) {
+    const events = await getSessionEvents(session.session_id)
+    expect(events.map((event) => event.type)).toContain('issuance_response_scenario_applied')
+  }
+}
+
+async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: SessionVariant): Promise<void> {
+  const credential = await receivesAndStores(wallet, issuerCase, variant.options)
+  const claims = variant.claims?.[issuerCase.configuration.format as keyof typeof variant.claims]
+  if (claims) expect(credential?.claims).toMatchObject(claims)
+}
+
+async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options: SessionOptions = {}) {
   const { format } = issuerCase.configuration
   const type = expectedType(issuerCase.configuration)
   const session = await createIssuanceSession({
     issuer_configuration_id: issuerCase.issuerId,
     credential_configuration_id: issuerCase.configurationId,
     flow: issuerCase.flow,
+    ...options,
   })
+  expect(session.deeplink.startsWith(options.offer_scheme ?? 'openid-credential-offer://')).toBe(true)
 
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
@@ -76,4 +148,5 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase): Promis
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)
   expect(issuerStates.at(-1)).toBe('Completed')
+  return credential
 }

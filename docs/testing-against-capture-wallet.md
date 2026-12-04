@@ -40,14 +40,14 @@ curl -s "$CAPTURE_WALLET_URL/sessions/<session_id>/events"   # what medusa sent
 
 ## Issuers and what they demand
 
-| `issuer_configuration_id`       | Proof                                     | Notes                                 |
-| ------------------------------- | ----------------------------------------- | ------------------------------------- |
-| `eu-pid-jwt-proof-only`         | `jwt` with `header.jwk`                   | Start here: no key attestation needed |
-| `eu-pid-jwt-key-attestation`    | `jwt` + `header.key_attestation`          | Needs key attestation                 |
-| `eu-pid-device-bound` (default) | `jwt` + key attestation, or `attestation` | Needs key attestation                 |
-| `attestbook-experimental`       | `jwt` + key attestation, or `attestation` | Experimental; needs key attestation   |
+| `issuer_configuration_id`       | Proof                                     | Notes                                                                         |
+| ------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------- |
+| `eu-pid-jwt-proof-only`         | `jwt` with `header.jwk`                   | Start here: no key attestation needed                                         |
+| `eu-pid-jwt-key-attestation`    | `jwt` + `header.key_attestation`          | Needs key attestation; medusa sends `jwt` + `key_attestation`                 |
+| `eu-pid-device-bound` (default) | `jwt` + key attestation, or `attestation` | Needs key attestation; medusa sends `jwt` + `key_attestation`                 |
+| `attestbook-experimental`       | `jwt` + key attestation, or `attestation` | Experimental; the hosted instance lists no configurations for it (2026-11-27) |
 
-Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous pre-authorized token requests are accepted. The service trusts the last certificate in an attestation's `x5c` chain, so self-signed test attesters work.
+Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous pre-authorized token requests are accepted. The service trusts the last certificate in an attestation's `x5c` chain, so self-signed test attesters work. medusa's key attester is one: a P-256 key with a self-signed certificate, created once per wallet (`packages/core/src/keys/key-attestation.ts`). capture-wallet records `checks.key_attestation_verified: true` for it.
 
 ## Automatic per-issuer suite
 
@@ -64,11 +64,36 @@ Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous
 
 ```sh
 CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm vitest run --project e2e --reporter=verbose packages/core
-# ↓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via pre_authorized_code: key attestation not implemented
-# ✓ … urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof via pre_authorized_code
+# ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via pre_authorized_code
+# ↓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via authorization_code: authorization_code flow not implemented
 ```
 
-A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability (auth code, key attestation), relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
+A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability (next: auth code), relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
+
+### Session options
+
+capture-wallet's start page has an "Advanced" section: `POST /sessions` options that change what the wallet receives without changing the credential configuration. The suite runs them on one representative configuration per format, the first runnable pre-authorized PID (SD-JWT VC `urn:eudi:pid:1`, mdoc `eu.europa.ec.eudi.pid.1`), instead of on every configuration. The variants live in `packages/core/test/support/session-variants.ts`:
+
+| Option                                   | Values run                                                                                                                          | Asserted                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `credential_offer_mode` × `offer_scheme` | by value and by reference × `openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://` (the by-value default is the base suite) | the deeplink scheme, then the base assertions                           |
+| `digest_algorithm` (SD-JWT VC only)      | `sha-384`, `sha-512`                                                                                                                | base assertions                                                         |
+| `fixture_id`                             | all 9 PID fixtures                                                                                                                  | the claim each fixture changes (e.g. `ROSSI`, `München`, `["FR","DE"]`) |
+| `document_number`                        | `MEDUSA-42`                                                                                                                         | the stored `document_number`                                            |
+| `evidence_mode`                          | `full`                                                                                                                              | base assertions; the session page shows unredacted evidence             |
+
+Not run yet: `status_list_enabled` and `status_reference`. medusa does not trust the status list signer, which uses a different chain from the issuer.
+
+### Misbehaving issuer
+
+capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.credential` replaces the Credential Endpoint response. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:
+
+- medusa throws the expected typed error (`OfferResolutionError`, `IssuanceError`, `TxCodeRequiredError`), at the expected step: resolving the offer, or receiving with it
+- `IssuanceError.response` carries the issuer's error body where it sent one (e.g. `{ "error": "invalid_grant" }`)
+- nothing is stored
+- capture-wallet logged `issuance_response_scenario_applied`, for response scenarios
+
+The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). PAR scenarios wait for the authorization code flow.
 
 ## Writing an e2e test
 
