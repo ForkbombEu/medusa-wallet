@@ -372,6 +372,9 @@ main:focus {
   gap: var(--space-3);
   align-content: start;
 }
+.enc-binary-frame {
+  position: relative;
+}
 .enc-binary {
   padding: var(--space-3);
   border: 1px solid var(--border);
@@ -406,9 +409,23 @@ span.enc-seg {
 }
 .enc-seg[role="button"].selected {
   font-weight: 800;
-  outline: 2px solid var(--k);
-  outline-offset: 1px;
+  background: var(--k-bg);
   text-decoration: underline;
+}
+/* The selected segment gets one outline around all its lines, not a box per line. */
+.enc-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.enc-outline path {
+  fill: none;
+  stroke: var(--k);
+  stroke-width: 2;
+  stroke-linejoin: round;
 }
 .enc-seg[role="button"]:focus-visible {
   outline: 2px solid var(--ring);

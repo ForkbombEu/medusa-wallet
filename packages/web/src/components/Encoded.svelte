@@ -2,6 +2,7 @@
 import type { Credential } from '@medusa-wallet/core'
 import { type Anatomy, claimGroup, describeEncoded, type Section, type SegmentKind } from '../lib/anatomy.js'
 import type { ClaimRow } from '../lib/format.js'
+import { outlinePath } from '../lib/outline.js'
 import ClaimsTable from './ClaimsTable.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import JsonView from './JsonView.svelte'
@@ -14,6 +15,8 @@ let selected = $state<string | undefined>()
 let hovered = $state<string | undefined>()
 let copied = $state<'copied' | 'failed' | undefined>()
 let root = $state<HTMLElement | undefined>()
+let binary = $state<HTMLElement | undefined>()
+let outline = $state<string | undefined>()
 
 const active = $derived(hovered ?? selected)
 const isMdoc = $derived(credential.format === 'mso_mdoc')
@@ -67,6 +70,34 @@ function activate(event: KeyboardEvent, group: string) {
   event.preventDefault()
   select(group, ['section', 'claim'])
 }
+
+/** Traces one outline around the selected segment, however many lines it wraps over. */
+function trace() {
+  const segment = selected ? binary?.querySelector(`[data-segment-group="${selected}"]`) : undefined
+  if (!binary || !segment) {
+    outline = undefined
+    return
+  }
+  // The outline's SVG covers the encoded box exactly, border included.
+  const { left: x, top: y } = binary.getBoundingClientRect()
+  const lines = [...segment.getClientRects()].map((rect) => ({
+    left: rect.left - x,
+    top: rect.top - y,
+    right: rect.right - x,
+    bottom: rect.bottom - y,
+  }))
+  outline = outlinePath(lines, 2)
+}
+
+$effect(() => {
+  void selected
+  void anatomy
+  trace()
+  if (!binary || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(trace)
+  observer.observe(binary)
+  return () => observer.disconnect()
+})
 
 let timer: ReturnType<typeof setTimeout> | undefined
 async function copy() {
@@ -194,31 +225,36 @@ const matchText = {
           </button>
           <span class="enc-copied" role="status">{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : ''}</span>
         </div>
-        <div class="enc-binary enc-binary-{anatomy.format}">
-          {#each anatomy.segments as segment, index (index)}
-            {#if segment.group}
-              {@const group = segment.group}
-              <span
-                role="button"
-                tabindex="0"
-                class="enc-seg kind-{segment.kind}"
-                class:alt={segment.kind === 'disclosure' && Number(group.replace('disclosure-', '')) % 2 === 1}
-                class:active={active === group}
-                class:selected={selected === group}
-                data-segment-group={group}
-                aria-label={segment.label}
-                aria-pressed={selected === group}
-                onclick={() => select(group, ['section', 'claim'])}
-                onkeydown={(event) => activate(event, group)}
-                onmouseenter={() => (hovered = group)}
-                onmouseleave={() => (hovered = undefined)}
-                onfocus={() => (hovered = group)}
-                onblur={() => (hovered = undefined)}>{segment.text}</span
-              >
-            {:else}
-              <span class="enc-seg kind-separator">{segment.text}</span>
-            {/if}
-          {/each}
+        <div class="enc-binary-frame">
+          {#if outline && selected}
+            <svg class="enc-outline kind-{kindOf(selected)}" aria-hidden="true"><path d={outline} /></svg>
+          {/if}
+          <div class="enc-binary enc-binary-{anatomy.format}" bind:this={binary}>
+            {#each anatomy.segments as segment, index (index)}
+              {#if segment.group}
+                {@const group = segment.group}
+                <span
+                  role="button"
+                  tabindex="0"
+                  class="enc-seg kind-{segment.kind}"
+                  class:alt={segment.kind === 'disclosure' && Number(group.replace('disclosure-', '')) % 2 === 1}
+                  class:active={active === group}
+                  class:selected={selected === group}
+                  data-segment-group={group}
+                  aria-label={segment.label}
+                  aria-pressed={selected === group}
+                  onclick={() => select(group, ['section', 'claim'])}
+                  onkeydown={(event) => activate(event, group)}
+                  onmouseenter={() => (hovered = group)}
+                  onmouseleave={() => (hovered = undefined)}
+                  onfocus={() => (hovered = group)}
+                  onblur={() => (hovered = undefined)}>{segment.text}</span
+                >
+              {:else}
+                <span class="enc-seg kind-separator">{segment.text}</span>
+              {/if}
+            {/each}
+          </div>
         </div>
       </section>
 
