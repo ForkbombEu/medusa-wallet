@@ -29,7 +29,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   }
   const store = createExchangeStore(agent)
   return {
-    credentials: createCredentialRepository(agent),
+    credentials: createCredentialRepository(agent, store),
     issuance: createIssuance(agent, { recorder, store }),
     exchanges: {
       list: (filter) => store.list(filter),

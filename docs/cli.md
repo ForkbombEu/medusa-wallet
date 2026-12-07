@@ -28,7 +28,7 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 | `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                     |
 | `credentials show <id> [--raw]`  | Show a credential with decoded claims, or print it as issued                                  |
 | `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**    |
-| `credentials delete <id>`        | Delete a stored credential                                                                    |
+| `credentials delete <id>`        | Delete a stored credential and the log of every issuance that stored it                       |
 | `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
 | `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear    |
 | `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                           |

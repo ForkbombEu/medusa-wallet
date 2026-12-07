@@ -4,11 +4,14 @@ import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createAgent } from '../src/agent.js'
+import { type CredentialRepository, createCredentialRepository } from '../src/credentials/repository.js'
 import { createExchangeRecorder } from '../src/exchanges/recorder.js'
-import type { ExchangeStore } from '../src/exchanges/store.js'
+import { createExchangeStore, type ExchangeStore } from '../src/exchanges/store.js'
 import {
+  CredentialNotFoundError,
   DEFAULT_REDIRECT_URI,
   type Exchange,
+  type ExchangeKind,
   IssuanceError,
   OfferResolutionError,
   openWallet,
@@ -61,11 +64,22 @@ describe('exchange log', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  it('records a successful issuance in steps and keeps it apart from the credentials', async () => {
+  // Makes the fake issuer answer a pre-authorized offer with a credential.
+  const issuing = () => {
     issuer.routes[`${FAKE_ISSUER}/token`] = () =>
       Response.json({ access_token: 'access-token', token_type: 'Bearer', expires_in: 60 })
     issuer.routes[`${FAKE_ISSUER}/nonce`] = () => Response.json({ c_nonce: 'nonce-1' })
     issuer.routes[`${FAKE_ISSUER}/credential`] = issueToProof
+  }
+  const receive = async () => {
+    const [credential] = await wallet.issuance.receivePreAuthorized(
+      await wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code')),
+    )
+    return credential
+  }
+
+  it('records a successful issuance in steps and keeps it apart from the credentials', async () => {
+    issuing()
     const offerUri = issuer.offer('pre-authorized_code')
 
     const [credential] = await wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(offerUri))
@@ -222,6 +236,106 @@ describe('exchange log', () => {
     expect(await wallet.exchanges.list()).toHaveLength(3)
     await wallet.exchanges.deleteAll()
     expect(await wallet.exchanges.list()).toEqual([])
+  })
+
+  it('deletes a credential with the log of the issuance that stored it', async () => {
+    issuing()
+    const first = await receive()
+    const second = await receive()
+
+    await wallet.credentials.delete(first?.id ?? '')
+
+    expect(await wallet.credentials.list()).toEqual([second])
+    const [exchange, ...rest] = await wallet.exchanges.list()
+    expect(rest).toEqual([])
+    expect(exchange?.credentialIds).toEqual([second?.id])
+  })
+
+  it('deletes every credential and every issuance log', async () => {
+    issuing()
+    await receive()
+    await wallet.credentials.import(await testIssuer.sdJwtVc())
+    delete issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`]
+    await expect(wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code'))).rejects.toThrow()
+    expect(await wallet.exchanges.list()).toHaveLength(2)
+
+    await wallet.credentials.deleteAll()
+
+    expect(await wallet.credentials.list()).toEqual([])
+    expect(await wallet.exchanges.list()).toEqual([])
+  })
+})
+
+describe('deleting credentials', () => {
+  let dir: string
+  let agent: ReturnType<typeof createAgent>
+  let store: ExchangeStore
+  let credentials: CredentialRepository
+
+  const logged = (id: string, kind: ExchangeKind, credentialIds: string[]): Exchange => ({
+    id,
+    kind,
+    status: 'succeeded',
+    startedAt: '2026-05-20T12:00:00.000Z',
+    credentialIds,
+    steps: [],
+  })
+  const ids = async () => (await store.list()).map((exchange) => exchange.id).sort()
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'medusa-exchanges-test-'))
+    const platform = new FakeIssuer().platform(join(dir, 'wallet.db'))
+    await platform.prepare?.()
+    agent = createAgent({ platform }, platform.dependencies.fetch)
+    await agent.initialize()
+    store = createExchangeStore(agent)
+    credentials = createCredentialRepository(agent, store)
+  })
+  afterEach(async () => {
+    await agent.shutdown()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('deletes every issuance log that lists the credential, and only those', async () => {
+    const { id } = await credentials.import(await testIssuer.sdJwtVc())
+    const other = await credentials.import(await testIssuer.mdoc())
+    for (const exchange of [
+      logged('first', 'issuance', [id]),
+      logged('retry', 'issuance', [id, other.id]),
+      logged('other', 'issuance', [other.id]),
+      logged('empty', 'issuance', []),
+      logged('presented', 'verification', [id]),
+    ])
+      await store.save(exchange)
+
+    await credentials.delete(id)
+
+    expect(await credentials.list()).toEqual([other])
+    expect(await ids()).toEqual(['empty', 'other', 'presented'])
+  })
+
+  it('refuses an unknown credential and keeps the log', async () => {
+    await store.save(logged('first', 'issuance', ['missing']))
+
+    await expect(credentials.delete('missing')).rejects.toBeInstanceOf(CredentialNotFoundError)
+
+    expect(await ids()).toEqual(['first'])
+  })
+
+  it('deletes every credential and every issuance log, and keeps the others', async () => {
+    const { id } = await credentials.import(await testIssuer.sdJwtVc())
+    await credentials.import(await testIssuer.mdoc())
+    for (const exchange of [
+      logged('first', 'issuance', [id]),
+      logged('empty', 'issuance', []),
+      logged('presented', 'verification', [id]),
+    ])
+      await store.save(exchange)
+
+    await credentials.deleteAll()
+
+    expect(await credentials.list()).toEqual([])
+    expect(await ids()).toEqual(['presented'])
   })
 })
 
