@@ -2,9 +2,10 @@ import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.svelte'
+import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/authorization.js'
 import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
-import { credential, exchange, stubWallet } from './support.js'
+import { credential, exchange, session, stubWallet } from './support.js'
 
 function fakeSource() {
   const wallet = stubWallet()
@@ -90,6 +91,38 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
     expect(await screen.findByRole('tab', { name: /Issuances/ })).toBeTruthy()
     expect(location.hash).toBe('#/issuances')
+  })
+
+  it('completes a login on the callback page once, at #/receive, with the code out of the address bar', async () => {
+    const { stub, source } = fakeSource()
+    stub.completeAuthorization.mockResolvedValue([credential()])
+    savePendingAuthorization(session())
+    // A static host serves callback/index.html at /callback/.
+    history.replaceState(null, '', '/callback/?code=abc&iss=https%3A%2F%2Fissuer.example')
+    try {
+      render(App, { source })
+
+      expect(location.pathname).toBe('/')
+      expect(location.search).toBe('')
+      expect(location.hash).toBe('#/receive')
+      expect(await screen.findByText('1 credential received')).toBeTruthy()
+      expect(stub.completeAuthorization).toHaveBeenCalledWith(
+        session(),
+        `${location.origin}/callback?code=abc&iss=https%3A%2F%2Fissuer.example`,
+      )
+      expect(loadPendingAuthorization()).toBeUndefined()
+
+      const user = userEvent.setup()
+      const nav = within(screen.getByRole('navigation', { name: 'Main' }))
+      await user.click(nav.getByRole('link', { name: 'Home' }))
+      await user.click(nav.getByRole('link', { name: 'Issuance' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Receive a credential' })).toBeTruthy()
+      expect(screen.queryByText('No login waiting')).toBeNull()
+      expect(stub.completeAuthorization).toHaveBeenCalledTimes(1)
+    } finally {
+      history.replaceState(null, '', '/')
+      sessionStorage.clear()
+    }
   })
 })
 
