@@ -1,4 +1,4 @@
-import { IssuanceError, OfferResolutionError, TxCodeRequiredError } from '@medusa-wallet/core'
+import { IssuanceError, OfferResolutionError, type ResolvedOffer, TxCodeRequiredError } from '@medusa-wallet/core'
 import { render, screen, waitFor, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -38,6 +38,23 @@ function callback(redirectUrl = REDIRECT_URL) {
 }
 
 afterEach(() => sessionStorage.clear())
+
+/** An offer of a PID in two formats. */
+function twoConfigurations(grants: ResolvedOffer['grants'] = { preAuthorizedCode: { txCode: undefined } }) {
+  return offer({
+    credentialConfigurations: [
+      { id: 'pid-sd-jwt', format: 'dc+sd-jwt', type: 'urn:eudi:pid:1' },
+      { id: 'pid-mdoc', format: 'mso_mdoc', type: 'eu.europa.ec.eudi.pid.1' },
+    ],
+    grants,
+  })
+}
+
+const configurationSwitch = (id: string) =>
+  screen.getByRole('switch', { name: new RegExp(`^${id} `) }) as HTMLInputElement
+
+/** The page's one primary action: Receive resolves the offer, and once a choice shows, requests what it holds. */
+const receiveButton = () => screen.getByRole('button', { name: 'Receive' }) as HTMLButtonElement
 
 describe('Receive', () => {
   it('disables Receive until there is an offer', () => {
@@ -278,6 +295,152 @@ describe('Receive', () => {
     expect(screen.getByRole('link', { name: 'urn:eudi:pid:1' }).getAttribute('href')).toBe('#/credentials/new%20id')
     expect(screen.getByRole('link', { name: 'See all issuances ↗' }).getAttribute('href')).toBe('#/issuances')
     expect(screen.queryByRole('link', { name: /exchange log/ })).toBeNull()
+    // One configuration: nothing to choose.
+    expect(screen.queryByRole('group', { name: 'Credentials to request' })).toBeNull()
+  })
+
+  it('opens Advanced on the credentials to request when the offer lists several, all of them by default', async () => {
+    const { stub } = setup()
+    const resolved = twoConfigurations()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential(), credential({ id: 'two' })])
+    const user = await paste()
+
+    const group = await screen.findByRole('group', { name: 'Credentials to request' })
+    const advanced = group.closest('details')
+    expect(advanced?.open).toBe(true)
+    expect(advanced?.querySelector('summary')?.textContent).toBe('Advanced')
+    expect(
+      within(group)
+        .getAllByRole('switch')
+        .map((input) => (input as HTMLInputElement).checked),
+    ).toEqual([true, true])
+    expect(screen.getByText('The offer lists 2 credentials: Receive requests the ones switched on.')).toBeTruthy()
+    // Receive stays the only action: no second button to request with.
+    expect(screen.queryByRole('button', { name: 'Request' })).toBeNull()
+    expect(configurationSwitch('pid-mdoc').labels?.[0]?.textContent).toMatch(
+      /pid-mdoc\s+· mDoc · eu\.europa\.ec\.eudi\.pid\.1/,
+    )
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
+
+    await user.click(receiveButton())
+    expect(await screen.findByText('2 credentials received')).toBeTruthy()
+    expect(stub.resolveOffer).toHaveBeenCalledTimes(1)
+    // Every configuration chosen is the default request, as without --config.
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
+    expect(screen.queryByRole('group', { name: 'Credentials to request' })).toBeNull()
+  })
+
+  it('requests only the chosen credentials', async () => {
+    const { stub } = setup()
+    const resolved = twoConfigurations()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'mdoc' })])
+    const user = await paste()
+
+    await user.click(await screen.findByRole('switch', { name: /^pid-sd-jwt / }))
+    await user.click(receiveButton())
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { credentialConfigurationIds: ['pid-mdoc'] })
+  })
+
+  it('requires at least one credential', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(twoConfigurations())
+    const user = await paste()
+
+    await user.click(await screen.findByRole('switch', { name: /^pid-sd-jwt / }))
+    await user.click(configurationSwitch('pid-mdoc'))
+    expect(screen.getByText('Switch on at least one credential to receive.')).toBeTruthy()
+    expect(receiveButton().disabled).toBe(true)
+    await user.click(configurationSwitch('pid-mdoc'))
+    expect(receiveButton().disabled).toBe(false)
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
+  })
+
+  it('keeps the choice through the transaction code prompt', async () => {
+    const { stub } = setup()
+    const resolved = twoConfigurations({ preAuthorizedCode: { txCode: { inputMode: 'numeric', length: 4 } } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = await paste()
+
+    await user.click(await screen.findByRole('switch', { name: /^pid-mdoc / }))
+    await user.click(receiveButton())
+    await user.type(await screen.findByLabelText('Transaction code'), '1234')
+    await user.click(screen.getByRole('button', { name: 'Receive with code' }))
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {
+      txCode: '1234',
+      credentialConfigurationIds: ['pid-sd-jwt'],
+    })
+  })
+
+  it('narrows the authorization request to the chosen credentials', async () => {
+    const { stub, navigate } = setup()
+    const resolved = twoConfigurations({ authorizationCode: { issuerState: undefined } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.startAuthorization.mockResolvedValue({
+      authorizationUrl: AUTHORIZATION_URL,
+      session: session({ credentialConfigurationIds: ['pid-mdoc'] }),
+    })
+    const user = await paste()
+
+    await user.click(await screen.findByRole('switch', { name: /^pid-sd-jwt / }))
+    await user.click(receiveButton())
+    expect(await screen.findByText("Opening the issuer's login…")).toBeTruthy()
+    expect(stub.startAuthorization).toHaveBeenCalledWith(resolved, {
+      redirectUri: `${location.origin}/callback`,
+      credentialConfigurationIds: ['pid-mdoc'],
+    })
+    expect(navigate).toHaveBeenCalledWith(AUTHORIZATION_URL)
+  })
+
+  it('sends the proof type chosen under Advanced with the chosen credentials', async () => {
+    const { stub } = setup()
+    const resolved = twoConfigurations()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = await paste()
+
+    await user.click(await screen.findByRole('switch', { name: /^pid-mdoc / }))
+    await user.click(screen.getByRole('radio', { name: 'Attestation' }))
+    await user.click(receiveButton())
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {
+      proofType: 'attestation',
+      credentialConfigurationIds: ['pid-sd-jwt'],
+    })
+  })
+
+  it('drops the choice when the offer is edited, and resolves the new one on Receive', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(twoConfigurations())
+    const user = await paste()
+
+    await screen.findByRole('group', { name: 'Credentials to request' })
+    await user.type(screen.getByLabelText('Offer deeplink'), 'x')
+    expect(screen.queryByRole('group', { name: 'Credentials to request' })).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    await user.click(receiveButton())
+    await screen.findByRole('group', { name: 'Credentials to request' })
+    expect(stub.resolveOffer).toHaveBeenCalledTimes(2)
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
+  })
+
+  it('links a failed request after the choice to its log', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(twoConfigurations())
+    stub.receivePreAuthorized.mockRejectedValue(new IssuanceError('Credential request failed', undefined))
+    stub.exchanges.list.mockResolvedValue([exchange({ id: 'chosen', status: 'failed', credentialIds: [] })])
+    const user = await paste()
+
+    await screen.findByRole('group', { name: 'Credentials to request' })
+    await user.click(receiveButton())
+    expect((await screen.findByRole('link', { name: 'See the exchange log ↗' })).getAttribute('href')).toBe(
+      '#/issuances/chosen/log',
+    )
   })
 
   it('warns when the issuer was not notified, linking to the log of the issuance that stored the credential', async () => {

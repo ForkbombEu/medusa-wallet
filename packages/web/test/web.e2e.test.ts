@@ -30,19 +30,23 @@ const sessions = new Map<string, string>()
 async function createSession(
   flow: 'pre_authorized_code' | 'authorization_code',
   session: Record<string, string> = SESSION,
+  options: Record<string, unknown> = {},
 ): Promise<{ session_id: string; deeplink: string }> {
   const response = await fetch(`${captureWalletUrl}/sessions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...session, flow }),
+    body: JSON.stringify({ ...session, flow, ...options }),
   })
   expect(response.ok).toBe(true)
   return (await response.json()) as { session_id: string; deeplink: string }
 }
 
 /** A capture-wallet session for `flow`, returning its offer deeplink. */
-async function createOffer(flow: 'pre_authorized_code' | 'authorization_code'): Promise<string> {
-  const { deeplink, session_id } = await createSession(flow)
+async function createOffer(
+  flow: 'pre_authorized_code' | 'authorization_code',
+  options: Record<string, unknown> = {},
+): Promise<string> {
+  const { deeplink, session_id } = await createSession(flow, SESSION, options)
   sessions.set(deeplink, session_id)
   return deeplink
 }
@@ -289,5 +293,52 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .click()
     await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
     expect(await page.getByRole('group', { name: 'Request body' }).first().textContent()).toContain('"attestation": [')
+  }, 90_000)
+
+  // capture-wallet issues the session's configuration; the offer is edited to list a second one to leave out.
+  it('requests only the credentials chosen from an offer that lists several', async () => {
+    const twoConfigurations = await createOffer('pre_authorized_code', {
+      credential_offer_mode: 'credential_offer',
+      offer_mutation: {
+        set: {
+          '/credential_configuration_ids': [
+            SESSION.credential_configuration_id,
+            'urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof',
+          ],
+        },
+      },
+    })
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(twoConfigurations)
+    const receive = page.getByRole('button', { name: 'Receive', exact: true })
+    await receive.click()
+    // Receive stops after resolving, opens Advanced on the choice and stays the only action.
+    const group = page.getByRole('group', { name: 'Credentials to request' })
+    await group.waitFor({ timeout: 60_000 })
+    expect(await page.locator('details.disclosure').getAttribute('open')).not.toBeNull()
+    expect(await group.getByRole('switch').count()).toBe(2)
+    expect(await page.getByRole('button', { name: 'Request' }).count()).toBe(0)
+    await group.getByRole('switch', { name: /mdoc/ }).uncheck({ force: true })
+    await receive.click()
+
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    await page
+      .getByRole('table', { name: 'Issuances' })
+      .getByRole('link', { name: /^Log of / })
+      .first()
+      .click()
+    await page.getByRole('heading', { level: 2, name: 'Issuance' }).waitFor()
+    const credentialRequest = page.locator('summary', { hasText: /POST .*\/credential/ })
+    expect(await credentialRequest.count()).toBe(1)
+    await credentialRequest.click()
+    const message = page.locator('details', { has: credentialRequest })
+    await expect.poll(() => message.textContent()).toContain(SESSION.credential_configuration_id)
+    expect(await message.textContent()).not.toContain('mdoc.jwt-proof')
   }, 90_000)
 })
