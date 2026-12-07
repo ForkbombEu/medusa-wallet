@@ -40,6 +40,20 @@ describe('exchanges', () => {
     expect(result).toMatchObject({ code: 0, stderr: '' })
     return JSON.parse(result.stdout) as Array<{ id: string } & Record<string, unknown>>
   }
+  const credentialIds = async () => {
+    const result = await runCli(['credentials', 'list'], env)
+    expect(result).toMatchObject({ code: 0, stderr: '' })
+    return (JSON.parse(result.stdout) as Array<{ id: string }>).map((credential) => credential.id)
+  }
+  // An unsigned compact SD-JWT VC: `credentials import` stores a credential without verifying it.
+  const importCredential = async () => {
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const header = part({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'did:web:issuer.medusa.test#key-1' })
+    const payload = part({ vct: 'urn:eudi:pid:1', iss: 'did:web:issuer.medusa.test', iat: 1_700_000_000 })
+    const result = await runCli(['credentials', 'import'], env, `${header}.${payload}.${part({})}~`)
+    expect(result).toMatchObject({ code: 0, stderr: '' })
+    return (JSON.parse(result.stdout) as { id: string }).id
+  }
 
   it('lists an empty log as a JSON array', async () => {
     expect(await runCli(['exchanges', 'list'], env)).toEqual({ code: 0, stdout: '[]\n', stderr: '' })
@@ -124,9 +138,45 @@ describe('exchanges', () => {
     ['neither an id nor --all', []],
     ['both an id and --all', ['some-id', '--all']],
   ])('refuses delete with %s', async (_name, args) => {
-    const result = await runCli(['exchanges', 'delete', ...args], env)
+    for (const command of ['exchanges', 'credentials']) {
+      const result = await runCli([command, 'delete', ...args], env)
 
-    expect(result.code).toBe(2)
-    expect(result.stderr).toContain('--all')
+      expect(result.code).toBe(2)
+      expect(result.stderr).toContain('--all')
+    }
+  })
+
+  it('deletes a credential and keeps the logs of issuances that did not store it', async () => {
+    await failReceive()
+    const id = await importCredential()
+
+    expect(await runCli(['credentials', 'delete', id], env)).toMatchObject({
+      code: 0,
+      stdout: `${JSON.stringify({ deleted: id }, null, 2)}\n`,
+    })
+    expect(await credentialIds()).toEqual([])
+    expect(await list()).toHaveLength(1)
+  })
+
+  it('reports an unknown credential id on delete', async () => {
+    const result = await runCli(['credentials', 'delete', 'missing'], env)
+
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain('CredentialNotFoundError')
+  })
+
+  it('deletes every credential and every issuance log with credentials delete --all', async () => {
+    await failReceive()
+    await importCredential()
+    await importCredential()
+    const ids = await credentialIds()
+
+    const result = await runCli(['credentials', 'delete', '--all'], env)
+
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ deleted: ids })
+    expect(ids).toHaveLength(2)
+    expect(await credentialIds()).toEqual([])
+    expect(await list()).toEqual([])
   })
 })
