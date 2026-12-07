@@ -8,7 +8,7 @@ Main functionalities:
 
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
-- an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core). It is stored in clear inside the wallet, tokens and credentials included;
+- an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core, `exchanges` in the CLI). It is stored in clear inside the wallet, tokens and credentials included;
 - a web wallet, a client-only Svelte app: paste an offer and receive it, browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
 - automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
@@ -87,6 +87,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Show decoded claims                  | `task run -- credentials show <id>`                                                       |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
 | Delete a credential                  | `task run -- credentials delete <id>`                                                     |
+| Read the exchange log                | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |
 
 Try it against capture-wallet:
 

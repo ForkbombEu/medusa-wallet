@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_REDIRECT_URI } from '@medusa-wallet/core'
+import { DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { captureWalletUrl, createIssuanceSession, getSession } from '../../core/test/support/capture-wallet.js'
 import { runCli } from './support/run-cli.js'
@@ -106,8 +106,16 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
     expect(completed.stderr).toBe('')
     expect(completed.code).toBe(0)
-    expect(JSON.parse(completed.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    const [credential] = JSON.parse(completed.stdout) as Array<{ id: string; type: string }>
+    expect(credential?.type).toBe('urn:eudi:pid:1')
     expect((await getSession(session.session_id)).status).toBe('credential_issued')
     await expect(stat(join(dir, 'pending-authorization.json'))).rejects.toThrow(/ENOENT/)
+
+    // Both processes wrote to one exchange, which the log shows with every step.
+    const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
+    expect(exchange).toMatchObject({ status: 'succeeded', credentialIds: [credential?.id] })
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
+    const stepsWithMessages = shown.steps.filter((step) => step.messages.length > 0).map((step) => step.name)
+    expect(stepsWithMessages).toEqual(expect.arrayContaining(['offer', 'authorization', 'issuance']))
   })
 })

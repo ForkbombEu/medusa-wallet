@@ -3,6 +3,7 @@ import { IssuanceError, MedusaError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
+import { registerExchanges } from './commands/exchanges.js'
 import { registerOffer } from './commands/offer.js'
 import { registerReceive } from './commands/receive.js'
 import { type Io, processIo } from './io.js'
@@ -26,6 +27,7 @@ export function createProgram(io: Io = processIo): Command {
   registerOffer(program, io)
   registerReceive(program, io)
   registerCredentials(program, io)
+  registerExchanges(program, io)
   return program
 }
 
