@@ -7,7 +7,8 @@ import type { Exchange } from '@medusa-wallet/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { runCli } from './support/run-cli.js'
 
-describe('exchanges', () => {
+// Every runCli opens the encrypted wallet anew (about 0.6 s on CI), and these tests run up to seven of them.
+describe('exchanges', { timeout: 20_000 }, () => {
   let server: Server
   let offerUri: string
   let dir: string
