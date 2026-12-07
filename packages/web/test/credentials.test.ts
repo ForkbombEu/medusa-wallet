@@ -80,8 +80,8 @@ describe('CredentialDetail', () => {
     expect(screen.getByText(/forgets it and the log of the issuance that stored it/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
 
+    // core deletes the log with the credential.
     expect(stub.delete).toHaveBeenCalledWith('cred-1')
-    expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
     await screen.findByText('Details')
     expect(deleted).toEqual(['cred-1'])
   })

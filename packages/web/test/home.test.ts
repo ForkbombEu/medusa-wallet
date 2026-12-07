@@ -187,11 +187,10 @@ describe('Home', () => {
     expect(
       screen.getByText('The wallet forgets 2 issuance logs and 2 credentials for good. Issuers are not told.'),
     ).toBeTruthy()
-    expect(stub.exchanges.deleteAll).not.toHaveBeenCalled()
+    expect(stub.deleteAll).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Delete everything' }))
 
-    expect(stub.delete.mock.calls).toEqual([['cred-1'], ['old']])
-    expect(stub.exchanges.deleteAll).toHaveBeenCalledWith({ kind: 'issuance' })
+    expect(stub.deleteAll).toHaveBeenCalled()
   })
 
   it('shows an empty state with a way to receive', async () => {

@@ -1,6 +1,5 @@
 <script lang="ts">
 import {
-  deleteAllIssuances,
   deleteAllNotice,
   deleteIssuanceRow,
   deletionNotice,
@@ -69,7 +68,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<voi
           {deleteAllNotice(rows)}
         </Alert>
         <div class="action-row">
-          <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run(deleteAllIssuances)}>
+          <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => wallet.credentials.deleteAll())}>
             {deleting ? 'Deleting…' : 'Delete everything'}
           </button>
           <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = undefined)}>
