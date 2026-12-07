@@ -14,6 +14,7 @@ import {
   savePendingAuthorization,
 } from '../lib/authorization.js'
 import type { NotificationWarning as Warning } from '../lib/exchanges.js'
+import { formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
@@ -44,8 +45,15 @@ let {
 }: Props = $props()
 
 let offerText = $state('')
-/** The resolved offer, kept while a transaction code is asked for. */
+/** The resolved offer, kept while the credentials to request or a transaction code are asked for. */
 let offer = $state.raw<ResolvedOffer | undefined>()
+/** The offer lists several credential configurations: Advanced asks which to request, and Receive requests them. */
+let choosing = $state(false)
+let chosen = $state<string[]>([])
+/** The configurations to request when only some were chosen, as the CLI's `--config`; all of them otherwise. */
+let requested = $state.raw<string[] | undefined>()
+/** Advanced is open: the user opened it, or the page did to show the credentials to request. */
+let advanced = $state(false)
 let busy = $state(false)
 let error = $state.raw<unknown>()
 let received = $state.raw<Credential[]>([])
@@ -74,6 +82,9 @@ let unnotified = $state.raw<Warning | undefined>()
 
 function reset() {
   offer = undefined
+  choosing = false
+  chosen = []
+  requested = undefined
   error = undefined
   received = []
   leaving = false
@@ -118,6 +129,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
       ...(withTxCode !== undefined && { txCode: withTxCode }),
       ...proofOptions,
       ...(encrypt && { encrypt: true }),
+      ...(requested && { credentialConfigurationIds: requested }),
     })
     txSpec = undefined
     txCode = ''
@@ -134,6 +146,7 @@ async function logIn(resolved: ResolvedOffer) {
     redirectUri: callbackUri(location.origin, import.meta.env.BASE_URL),
     ...proofOptions,
     ...(encrypt && { encrypt: true }),
+    ...(requested && { credentialConfigurationIds: requested }),
   })
   savePendingAuthorization(session, storage)
   leaving = true
@@ -141,20 +154,57 @@ async function logIn(resolved: ResolvedOffer) {
 }
 
 /**
- * Resolves the offer and receives it at once; an offer that wants a transaction code asks for it first, and one with
- * only the authorization code grant goes to the issuer's login.
+ * Receives the resolved offer: one that wants a transaction code asks for it first, and one with only the
+ * authorization code grant goes to the issuer's login.
  */
+async function proceed(resolved: ResolvedOffer) {
+  const txCode = resolved.grants.preAuthorizedCode?.txCode
+  if (chooseFlow(resolved) === 'authorization_code') await logIn(resolved)
+  else if (txCode) txSpec = txCode
+  else await run(resolved)
+}
+
+/** Resolves the offer and receives it at once, unless it lists several credentials to choose from first. */
 async function receive(event: SubmitEvent) {
   event.preventDefault()
+  if (choosing) return requestChosen()
   reset()
   busy = true
   try {
     const resolved = await (await getWallet()).issuance.resolveOffer(offerText)
     offer = resolved
-    const txCode = resolved.grants.preAuthorizedCode?.txCode
-    if (chooseFlow(resolved) === 'authorization_code') await logIn(resolved)
-    else if (txCode) txSpec = txCode
-    else await run(resolved)
+    if (resolved.credentialConfigurations.length > 1) {
+      chosen = resolved.credentialConfigurations.map(({ id }) => id)
+      choosing = true
+      advanced = true
+    } else {
+      await proceed(resolved)
+    }
+  } catch (cause) {
+    await fail(cause)
+  } finally {
+    busy = false
+  }
+}
+
+/** A configuration's format, and its type when the issuer names one. */
+function describe(configuration: ResolvedOffer['credentialConfigurations'][number]): string {
+  const format = formatLabel(configuration.format)
+  return configuration.type ? `${format} · ${configuration.type}` : format
+}
+
+/** Receives the resolved offer, asking only for the chosen configurations when they are a strict subset. */
+async function requestChosen() {
+  if (!offer || chosen.length === 0) return
+  const resolved = offer
+  const offered = resolved.credentialConfigurations.map(({ id }) => id)
+  requested = chosen.length < offered.length ? offered.filter((id) => chosen.includes(id)) : undefined
+  choosing = false
+  error = undefined
+  failedLog = undefined
+  busy = true
+  try {
+    await proceed(resolved)
   } catch (cause) {
     await fail(cause)
   } finally {
@@ -248,9 +298,21 @@ const txHint = $derived.by(() => {
           oninput={reset}
         ></textarea>
       </label>
-      <details class="disclosure">
+      <details class="disclosure" bind:open={advanced}>
         <summary>Advanced</summary>
         <div class="disclosure-body stack">
+          {#if choosing && offer}
+            <div class="form-field" role="group" aria-labelledby="configurations-label" aria-describedby="configurations-status">
+              <span class="subsection-heading" id="configurations-label">Credentials to request</span>
+              {#each offer.credentialConfigurations as configuration (configuration.id)}
+                <label class="switch">
+                  <input type="checkbox" role="switch" name="configuration" value={configuration.id} bind:group={chosen} />
+                  <span class="switch-track" aria-hidden="true"></span>
+                  <span><span class="data">{configuration.id}</span> · {describe(configuration)}</span>
+                </label>
+              {/each}
+            </div>
+          {/if}
           <div class="form-field">
             <span class="subsection-heading" id="proof-type-label">Proof type</span>
             <div class="segmented" role="radiogroup" aria-labelledby="proof-type-label" aria-describedby="proof-type-help">
@@ -288,13 +350,20 @@ const txHint = $derived.by(() => {
         <button
           class="btn btn-lg btn-primary"
           type="submit"
-          disabled={busy || leaving || completing || offerText.trim() === ''}
+          disabled={busy || leaving || completing || offerText.trim() === '' || (choosing && chosen.length === 0)}
         >
           {(busy && !txSpec) || leaving ? 'Receiving…' : 'Receive'}
         </button>
       </div>
     </form>
 
+    {#if choosing && offer}
+      <p class="muted" role="status" id="configurations-status">
+        {chosen.length === 0
+          ? 'Switch on at least one credential to receive.'
+          : `The offer lists ${offer.credentialConfigurations.length} credentials: Receive requests the ones switched on.`}
+      </p>
+    {/if}
     {#if leaving}<p class="muted" role="status">Opening the issuer's login…</p>{/if}
     {#if completing}<p class="muted" role="status">Completing the login with the issuer…</p>{/if}
 
