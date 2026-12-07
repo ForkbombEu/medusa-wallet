@@ -22,8 +22,22 @@ function favicon(): Plugin {
   }
 }
 
+// The authorization server sends the browser back to `/callback` (docs/web.md). The dev and preview servers answer it
+// with index.html by themselves; a copy of the page at callback/index.html does it on any static host.
+function callbackPage(): Plugin {
+  return {
+    name: 'medusa-callback-page',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const page = bundle['index.html']
+      if (page?.type !== 'asset') throw new Error('The build emitted no index.html to copy to callback/index.html')
+      this.emitFile({ type: 'asset', fileName: 'callback/index.html', source: page.source })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [svelte(), favicon()],
+  plugins: [svelte(), favicon(), callbackPage()],
   resolve: {
     // Workspace packages resolve to their TypeScript sources, so the app needs no prior `tsc --build`.
     conditions: [...defaultClientConditions, 'medusa-source'],
