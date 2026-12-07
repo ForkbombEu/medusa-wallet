@@ -28,7 +28,7 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 | `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                     |
 | `credentials show <id> [--raw]`  | Show a credential with decoded claims, or print it as issued                                  |
 | `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**    |
-| `credentials delete <id>`        | Delete a stored credential and the log of every issuance that stored it                       |
+| `credentials delete <id>\|--all` | Delete a credential and the logs that stored it, or every credential and issuance log         |
 | `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
 | `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear    |
 | `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                           |
@@ -78,3 +78,7 @@ The file holds what `AuthorizationSession` holds: the PKCE code verifier, useful
 Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind`, `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `authorization`, `issuance`, `storage`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer.
 
 The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs and the credentials in clear inside the encrypted wallet: anyone with the wallet key can read them. `exchanges delete --all` clears it; deleting an exchange leaves its credentials in place. An unknown id exits with `1` and `ExchangeNotFoundError`.
+
+## Deleting
+
+`credentials delete <id>` deletes the credential and the log of every issuance that stored it, and prints `{ "deleted": "<id>" }`; an unknown id exits with `1` and `CredentialNotFoundError`. `credentials delete --all` deletes every credential and every issuance log, failed issuances that stored nothing included, and prints `{ "deleted": [<credential ids>] }`. Deleting an exchange works the other way: `exchanges delete <id>` prints `{ "deleted": "<id>" }`, `exchanges delete --all` prints `{ "deleted": [<exchange ids>] }`, and both leave the credentials in the wallet. Both commands take an id or `--all`; both or neither is a usage error (exit `2`). The web app deletes by the same rule, core's (see `docs/architecture.md`, Exchange log).
