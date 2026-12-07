@@ -1,5 +1,14 @@
 import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
+import {
+  authorizationResponse,
+  callbackUri,
+  chooseFlow,
+  clearPendingAuthorization,
+  loadPendingAuthorization,
+  PENDING_AUTHORIZATION_KEY,
+  savePendingAuthorization,
+} from '../src/lib/authorization.js'
 import { describeError, describeExchangeError, toJson } from '../src/lib/errors.js'
 import { flattenClaims, formatDate, formatDateTime, formatLabel, imageType } from '../src/lib/format.js'
 import { links, parseRoute } from '../src/lib/route.js'
@@ -12,6 +21,7 @@ import {
   saveSettings,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
+import { offer, session } from './support.js'
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const data = new Map(Object.entries(initial))
@@ -88,6 +98,89 @@ describe('settings', () => {
     expect(proxyUrlProblem('http://localhost:8080')).toBeUndefined()
     expect(proxyUrlProblem('ghisa')).toMatch(/full URL/)
     expect(proxyUrlProblem('ftp://example.com')).toMatch(/http or https/)
+  })
+})
+
+describe('authorization', () => {
+  it('prefers the pre-authorized flow, as the CLI does', () => {
+    const preAuthorizedCode = { txCode: undefined }
+    const authorizationCode = { issuerState: undefined }
+    expect(chooseFlow(offer({ grants: { preAuthorizedCode } }))).toBe('pre_authorized_code')
+    expect(chooseFlow(offer({ grants: { preAuthorizedCode, authorizationCode } }))).toBe('pre_authorized_code')
+    expect(chooseFlow(offer({ grants: { authorizationCode } }))).toBe('authorization_code')
+    // With no grant the pre-authorized flow runs, and core says what is missing.
+    expect(chooseFlow(offer({ grants: {} }))).toBe('pre_authorized_code')
+  })
+
+  it('puts the callback page beside the app', () => {
+    expect(callbackUri('http://localhost:5173', '/')).toBe('http://localhost:5173/callback')
+    expect(callbackUri('https://example.org', '/wallet/')).toBe('https://example.org/wallet/callback')
+  })
+
+  it('reads the authorization response on the callback page only, with or without a trailing slash', () => {
+    const query = '?code=abc&iss=https%3A%2F%2Fissuer.example'
+    for (const path of ['/callback', '/callback/']) {
+      expect(authorizationResponse(`http://localhost:4173${path}${query}`, '/')).toBe(
+        `http://localhost:4173/callback${query}`,
+      )
+    }
+    expect(authorizationResponse(`https://example.org/wallet/callback/${query}`, '/wallet/')).toBe(
+      `https://example.org/wallet/callback${query}`,
+    )
+    expect(authorizationResponse('http://localhost:4173/#/receive', '/')).toBeUndefined()
+    expect(authorizationResponse(`http://localhost:4173/${query}`, '/')).toBeUndefined()
+    expect(authorizationResponse(`http://localhost:4173/callbacks${query}`, '/')).toBeUndefined()
+  })
+
+  it('keeps one pending session until it is cleared', () => {
+    const storage = memoryStorage()
+    expect(loadPendingAuthorization(storage)).toBeUndefined()
+    savePendingAuthorization(session(), storage)
+    expect(loadPendingAuthorization(storage)).toEqual(session())
+    savePendingAuthorization(session({ exchangeId: 'second' }), storage)
+    expect(loadPendingAuthorization(storage)?.exchangeId).toBe('second')
+    clearPendingAuthorization(storage)
+    expect(storage.length).toBe(0)
+  })
+
+  it.each([
+    ['corrupt JSON', '{nope'],
+    ['a non-object', '42'],
+    ['an object that is no session', '{"code":"abc"}'],
+  ])('reads %s as no session', (_name, stored) => {
+    expect(loadPendingAuthorization(memoryStorage({ [PENDING_AUTHORIZATION_KEY]: stored }))).toBeUndefined()
+  })
+
+  it('throws when the browser refuses to keep the session, and survives storage that throws on read', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
+      removeItem: () => {
+        throw new Error('blocked')
+      },
+    } as unknown as Storage
+    expect(() => savePendingAuthorization(session(), broken)).toThrow(/refused to keep the login session/)
+    expect(loadPendingAuthorization(broken)).toBeUndefined()
+    expect(() => clearPendingAuthorization(broken)).not.toThrow()
+  })
+
+  it('uses sessionStorage by default, and refuses to start without it', () => {
+    savePendingAuthorization(session())
+    expect(JSON.parse(sessionStorage.getItem(PENDING_AUTHORIZATION_KEY) ?? 'null')).toEqual(session())
+    expect(loadPendingAuthorization()).toEqual(session())
+    clearPendingAuthorization()
+    expect(sessionStorage.length).toBe(0)
+    vi.stubGlobal('sessionStorage', undefined)
+    try {
+      expect(() => savePendingAuthorization(session())).toThrow(/refused to keep the login session/)
+      expect(loadPendingAuthorization()).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

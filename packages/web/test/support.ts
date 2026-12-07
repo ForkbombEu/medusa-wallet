@@ -1,4 +1,4 @@
-import type { Credential, Exchange, ExchangeMessage, ResolvedOffer } from '@medusa-wallet/core'
+import type { AuthorizationSession, Credential, Exchange, ExchangeMessage, ResolvedOffer } from '@medusa-wallet/core'
 import { vi } from 'vitest'
 import type { WalletLike } from '../src/lib/wallet.js'
 
@@ -23,6 +23,21 @@ export function offer(overrides: Partial<ResolvedOffer> = {}): ResolvedOffer {
     credentialIssuer: 'https://issuer.example',
     credentialConfigurations: [{ id: 'pid-sd-jwt', format: 'dc+sd-jwt', type: 'urn:eudi:pid:1' }],
     grants: { preAuthorizedCode: { txCode: undefined } },
+    ...overrides,
+  }
+}
+
+/** A session as `startAuthorization` returns it, redirecting to the jsdom page's `/callback`. */
+export function session(overrides: Partial<AuthorizationSession> = {}): AuthorizationSession {
+  return {
+    credentialIssuer: 'https://issuer.example',
+    clientId: 'medusa-wallet',
+    redirectUri: `${location.origin}/callback`,
+    credentialConfigurationIds: undefined,
+    codeVerifier: 'verifier',
+    dpop: undefined,
+    resolvedOffer: { credentialOfferPayload: {}, metadata: {}, offeredCredentialConfigurations: {} },
+    exchangeId: 'pending-1',
     ...overrides,
   }
 }
@@ -98,6 +113,8 @@ export function exchange(overrides: Overrides<Exchange> = {}): Exchange {
 type Stub = {
   resolveOffer: ReturnType<typeof vi.fn>
   receivePreAuthorized: ReturnType<typeof vi.fn>
+  startAuthorization: ReturnType<typeof vi.fn>
+  completeAuthorization: ReturnType<typeof vi.fn>
   list: ReturnType<typeof vi.fn>
   get: ReturnType<typeof vi.fn>
   delete: ReturnType<typeof vi.fn>
@@ -115,6 +132,8 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
   const stub: Stub = {
     resolveOffer: vi.fn(),
     receivePreAuthorized: vi.fn(),
+    startAuthorization: vi.fn(),
+    completeAuthorization: vi.fn(),
     list: vi.fn().mockResolvedValue([]),
     get: vi.fn(),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -127,7 +146,12 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
     },
   }
   const wallet = {
-    issuance: { resolveOffer: stub.resolveOffer, receivePreAuthorized: stub.receivePreAuthorized },
+    issuance: {
+      resolveOffer: stub.resolveOffer,
+      receivePreAuthorized: stub.receivePreAuthorized,
+      startAuthorization: stub.startAuthorization,
+      completeAuthorization: stub.completeAuthorization,
+    },
     credentials: { list: stub.list, get: stub.get, delete: stub.delete, deleteAll: stub.deleteAll, import: vi.fn() },
     exchanges: stub.exchanges,
   } as unknown as WalletLike

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
 import type { PreviewServer } from 'vite'
@@ -14,29 +15,37 @@ const runnable = Boolean(captureWalletUrl) && existsSync(chromePath)
 const SESSION = {
   issuer_configuration_id: 'eu-pid-jwt-proof-only',
   credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
-  flow: 'pre_authorized_code',
+}
+
+/** A capture-wallet session for `flow`, returning its offer deeplink. */
+async function createOffer(flow: 'pre_authorized_code' | 'authorization_code'): Promise<string> {
+  const response = await fetch(`${captureWalletUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...SESSION, flow }),
+  })
+  expect(response.ok).toBe(true)
+  return ((await response.json()) as { deeplink: string }).deeplink
 }
 
 describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
   let server: PreviewServer
   let browser: Browser
   let page: Page
+  let appUrl: string
   let offer: string
 
   beforeAll(async () => {
     const root = import.meta.dirname.replace(/\/test$/, '')
     await build({ root, logLevel: 'error' })
+    // Static hosts serve the authorization callback from this copy of the page (docs/web.md).
+    expect(existsSync(join(root, 'dist/callback/index.html'))).toBe(true)
     server = await preview({ root, logLevel: 'error', preview: { port: 4181, strictPort: false, open: false } })
-    const response = await fetch(`${captureWalletUrl}/sessions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(SESSION),
-    })
-    expect(response.ok).toBe(true)
-    offer = ((await response.json()) as { deeplink: string }).deeplink
+    offer = await createOffer('pre_authorized_code')
     browser = await chromium.launch({ executablePath: chromePath })
     page = await browser.newPage()
-    await page.goto(server.resolvedUrls?.local[0] ?? 'http://localhost:4181/')
+    appUrl = server.resolvedUrls?.local[0] ?? 'http://localhost:4181/'
+    await page.goto(appUrl)
   }, 60_000)
 
   afterAll(async () => {
@@ -95,5 +104,44 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await page.getByRole('button', { name: /^Disclosure 1:/ }).waitFor()
     expect(await page.getByText('Digest not found in the signed part').count()).toBe(0)
     expect(await page.getByText('Digest matches the signed part').count()).toBeGreaterThan(0)
+  }, 90_000)
+
+  // capture-wallet's authorization server approves at once and redirects to any redirect_uri, here the preview's.
+  it('receives an authorization code offer through the login and back to /callback', async () => {
+    const authorizationOffer = await createOffer('authorization_code')
+    await page.goto(`${appUrl}#/receive`)
+    const callback = page.waitForRequest((request) => request.url().startsWith(`${appUrl}callback?`), {
+      timeout: 60_000,
+    })
+    await page.getByLabel('Offer deeplink').fill(authorizationOffer)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+
+    expect(new URL((await callback).url()).searchParams.get('code')).toBeTruthy()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+    // The code leaves the address bar.
+    expect(page.url()).toBe(`${appUrl}#/receive`)
+
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    const table = page.getByRole('table', { name: 'Issuances' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table
+      .getByRole('link', { name: /^Log of / })
+      .first()
+      .click()
+    await page.getByRole('heading', { level: 2, name: 'Issuance' }).waitFor()
+    expect(await page.locator('summary', { hasText: /POST .*\/par/ }).count()).toBeGreaterThan(0)
+    const token = page.locator('summary', { hasText: /POST .*\/token/ })
+    expect(await token.textContent()).toMatch(/200/)
+    await token.click()
+    await page
+      .getByRole('table', { name: 'Request body, form fields' })
+      .getByText('authorization_code')
+      .first()
+      .waitFor()
   }, 90_000)
 })

@@ -7,6 +7,7 @@ import IssuanceDetail from './components/IssuanceDetail.svelte'
 import Receive from './components/Receive.svelte'
 import SettingsScreen from './components/Settings.svelte'
 import Verify from './components/Verify.svelte'
+import { authorizationResponse } from './lib/authorization.js'
 import { links, parseRoute } from './lib/route.js'
 import { loadSettings, type Settings, saveSettings } from './lib/settings.js'
 import { createWalletSource, type WalletSource } from './lib/wallet.js'
@@ -22,6 +23,11 @@ let { source = createWalletSource, storage }: Props = $props()
 // `source` and `storage` are injection points read once, at startup.
 // svelte-ignore state_referenced_locally
 let settings = $state(loadSettings(storage))
+// The authorization server sends the browser back to the callback page: Receive completes the login from there, at
+// #/receive, and the code leaves the address bar.
+const callback = authorizationResponse(location.href, import.meta.env.BASE_URL)
+if (callback !== undefined) history.replaceState(null, '', `${import.meta.env.BASE_URL}${links.receive}`)
+let redirectUrl = $state(callback)
 let route = $state(parseRoute(location.hash))
 // svelte-ignore state_referenced_locally
 const wallet = source(() => settings)
@@ -49,7 +55,12 @@ $effect(() => {
   {#if route.name === 'home'}
     <Home tab={route.tab} getWallet={wallet.get} />
   {:else if route.name === 'receive'}
-    <Receive getWallet={wallet.get} proxyUrl={settings.proxyUrl} />
+    <Receive
+      getWallet={wallet.get}
+      proxyUrl={settings.proxyUrl}
+      {redirectUrl}
+      onredirecthandled={() => (redirectUrl = undefined)}
+    />
   {:else if route.name === 'verify'}
     <Verify />
   {:else if route.name === 'credential'}

@@ -1,12 +1,39 @@
 <script lang="ts">
 import { type Credential, type ResolvedOffer, TxCodeRequiredError, type TxCodeSpec } from '@medusa-wallet/core'
+import {
+  callbackUri,
+  chooseFlow,
+  clearPendingAuthorization,
+  loadPendingAuthorization,
+  savePendingAuthorization,
+} from '../lib/authorization.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import PageHero from './PageHero.svelte'
 
-let { getWallet, proxyUrl }: { getWallet: GetWallet; proxyUrl: string } = $props()
+interface Props {
+  getWallet: GetWallet
+  proxyUrl: string
+  /** The URL the authorization server sent the browser back to, when the callback page opened the app. */
+  redirectUrl?: string | undefined
+  /** Called once `redirectUrl` is taken, so it is not completed twice. */
+  onredirecthandled?: () => void
+  /** Leaves the app for the issuer's login; replaced in tests. */
+  navigate?: (url: string) => void
+  /** Keeps the pending login between the two steps; sessionStorage unless replaced. */
+  storage?: Storage | undefined
+}
+
+let {
+  getWallet,
+  proxyUrl,
+  redirectUrl,
+  onredirecthandled,
+  navigate = (url) => location.assign(url),
+  storage,
+}: Props = $props()
 
 let offerText = $state('')
 /** The resolved offer, kept while a transaction code is asked for. */
@@ -14,7 +41,12 @@ let offer = $state.raw<ResolvedOffer | undefined>()
 let busy = $state(false)
 let error = $state.raw<unknown>()
 let received = $state.raw<Credential[]>([])
-let unsupported = $state(false)
+/** The authorization code flow left for the issuer's login. */
+let leaving = $state(false)
+/** The callback page is completing the login. */
+let completing = $state(false)
+/** The callback page opened with no login waiting in this tab. */
+let noLogin = $state(false)
 let txSpec = $state.raw<TxCodeSpec | undefined>()
 let txCode = $state('')
 /** The log of the exchange that just failed. */
@@ -24,7 +56,8 @@ function reset() {
   offer = undefined
   error = undefined
   received = []
-  unsupported = false
+  leaving = false
+  noLogin = false
   txSpec = undefined
   txCode = ''
   failedLog = undefined
@@ -55,7 +88,20 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
   }
 }
 
-/** Resolves the offer and receives it at once; an offer that wants a transaction code asks for it first. */
+/** Starts the authorization code flow and leaves for the issuer's login; the callback page completes it. */
+async function logIn(resolved: ResolvedOffer) {
+  const { authorizationUrl, session } = await (await getWallet()).issuance.startAuthorization(resolved, {
+    redirectUri: callbackUri(location.origin, import.meta.env.BASE_URL),
+  })
+  savePendingAuthorization(session, storage)
+  leaving = true
+  navigate(authorizationUrl)
+}
+
+/**
+ * Resolves the offer and receives it at once; an offer that wants a transaction code asks for it first, and one with
+ * only the authorization code grant goes to the issuer's login.
+ */
 async function receive(event: SubmitEvent) {
   event.preventDefault()
   reset()
@@ -63,9 +109,9 @@ async function receive(event: SubmitEvent) {
   try {
     const resolved = await (await getWallet()).issuance.resolveOffer(offerText)
     offer = resolved
-    const grant = resolved.grants.preAuthorizedCode
-    if (!grant) unsupported = true
-    else if (grant.txCode) txSpec = grant.txCode
+    const txCode = resolved.grants.preAuthorizedCode?.txCode
+    if (chooseFlow(resolved) === 'authorization_code') await logIn(resolved)
+    else if (txCode) txSpec = txCode
     else await run(resolved)
   } catch (cause) {
     await fail(cause)
@@ -73,6 +119,31 @@ async function receive(event: SubmitEvent) {
     busy = false
   }
 }
+
+// Once the wallet tries to complete, the code is spent: the session goes, whatever the outcome.
+async function completeLogin(url: string) {
+  const session = loadPendingAuthorization(storage)
+  if (!session) {
+    noLogin = true
+    return
+  }
+  clearPendingAuthorization(storage)
+  completing = true
+  try {
+    received = await (await getWallet()).issuance.completeAuthorization(session, url)
+  } catch (cause) {
+    await fail(cause)
+  } finally {
+    completing = false
+  }
+}
+
+$effect(() => {
+  if (redirectUrl === undefined) return
+  const url = redirectUrl
+  onredirecthandled?.()
+  void completeLogin(url)
+})
 
 async function submitTxCode(event: SubmitEvent) {
   event.preventDefault()
@@ -96,7 +167,7 @@ const txHint = $derived.by(() => {
 
 <PageHero
   title="Receive a credential"
-  description="Paste a credential offer and receive it with the pre-authorized code flow. Every request and answer goes to the exchange log."
+  description="Paste a credential offer and receive it with the pre-authorized or the authorization code flow. Every request and answer goes to the exchange log."
 />
 
 <section class="page-section" aria-labelledby="offer-title">
@@ -110,6 +181,7 @@ const txHint = $derived.by(() => {
           Accepts openid-credential-offer://, eu-eaa-offer://, haip-vci:// and https deeplinks, by value or by
           reference.
         </p>
+        <p>An offer with only the authorization code grant takes you to the issuer's login, then back here.</p>
       </div>
     </header>
 
@@ -134,15 +206,22 @@ const txHint = $derived.by(() => {
         ></textarea>
       </label>
       <div class="action-row">
-        <button class="btn btn-lg btn-primary" type="submit" disabled={busy || offerText.trim() === ''}>
-          {busy && !txSpec ? 'Receiving…' : 'Receive'}
+        <button
+          class="btn btn-lg btn-primary"
+          type="submit"
+          disabled={busy || leaving || completing || offerText.trim() === ''}
+        >
+          {(busy && !txSpec) || leaving ? 'Receiving…' : 'Receive'}
         </button>
       </div>
     </form>
 
-    {#if unsupported}
-      <Alert variant="warning" title="Nothing to receive here">
-        This wallet receives credentials with the pre-authorized code flow only, and the offer has no such grant.
+    {#if leaving}<p class="muted" role="status">Opening the issuer's login…</p>{/if}
+    {#if completing}<p class="muted" role="status">Completing the login with the issuer…</p>{/if}
+
+    {#if noLogin}
+      <Alert variant="warning" title="No login waiting">
+        The issuer sent the browser back here, but this tab has no authorization code flow waiting for it, so nothing was received. Paste the offer again.
       </Alert>
     {/if}
 
