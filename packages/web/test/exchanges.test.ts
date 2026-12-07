@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  deleteAllIssuances,
   deleteAllNotice,
-  deleteCredential,
   deleteIssuanceRow,
   deletionNotice,
   issuanceRows,
@@ -103,22 +101,6 @@ describe('deleting', () => {
     await deleteIssuanceRow(await getWallet(), row as never)
     expect(stub.delete).toHaveBeenCalledWith('cred-1')
     expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
-  })
-
-  it('deletes everything: each credential and every issuance exchange', async () => {
-    const { stub, getWallet } = stubWallet()
-    stub.list.mockResolvedValue([credential(), credential({ id: 'cred-2' })])
-    await deleteAllIssuances(await getWallet())
-    expect(stub.delete.mock.calls).toEqual([['cred-1'], ['cred-2']])
-    expect(stub.exchanges.deleteAll).toHaveBeenCalledWith({ kind: 'issuance' })
-  })
-
-  it('deletes a credential with the exchanges that stored it, and no other', async () => {
-    const { stub, getWallet } = stubWallet()
-    stub.exchanges.list.mockResolvedValue([exchange(), exchange({ id: 'ex-2', credentialIds: ['cred-2'] })])
-    await deleteCredential(await getWallet(), 'cred-1')
-    expect(stub.delete).toHaveBeenCalledWith('cred-1')
-    expect(stub.exchanges.delete.mock.calls).toEqual([['ex-1']])
   })
 })
 

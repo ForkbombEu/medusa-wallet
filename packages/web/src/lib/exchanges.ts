@@ -167,27 +167,14 @@ export function deleteAllNotice(rows: IssuanceRow[]): string {
   return `The wallet forgets ${plural(logs, 'issuance log', 'issuance logs')} and ${plural(credentials, 'credential', 'credentials')} for good. Issuers are not told.`
 }
 
-/** Deletes the row's held credentials, then its exchange. */
+/** Deletes the row's held credentials, which core deletes with the logs that stored them, then its exchange. */
 export async function deleteIssuanceRow(wallet: WalletLike, row: IssuanceRow): Promise<void> {
   for (const id of row.credentialIds) await wallet.credentials.delete(id)
   if (row.exchange) await wallet.exchanges.delete(row.exchange.id)
-}
-
-/** Deletes every issuance exchange and every held credential. */
-export async function deleteAllIssuances(wallet: WalletLike): Promise<void> {
-  for (const credential of await wallet.credentials.list()) await wallet.credentials.delete(credential.id)
-  await wallet.exchanges.deleteAll({ kind: 'issuance' })
 }
 
 /** The issuance exchanges that stored this credential, newest first. */
 export async function exchangesOf(wallet: WalletLike, credentialId: string): Promise<Exchange[]> {
   const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
   return exchanges.filter((exchange) => exchange.credentialIds.includes(credentialId))
-}
-
-/** Deletes a credential and the logs of the issuances that stored it. */
-export async function deleteCredential(wallet: WalletLike, id: string): Promise<void> {
-  const exchanges = await exchangesOf(wallet, id)
-  await wallet.credentials.delete(id)
-  for (const exchange of exchanges) await wallet.exchanges.delete(exchange.id)
 }

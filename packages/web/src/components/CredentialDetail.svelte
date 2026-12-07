@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Credential, Exchange } from '@medusa-wallet/core'
-import { deleteCredential, exchangesOf } from '../lib/exchanges.js'
+import { exchangesOf } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
@@ -43,7 +43,8 @@ const rows = $derived(credential ? claimRows(credential) : [])
 async function remove() {
   deleting = true
   try {
-    await deleteCredential(await getWallet(), id)
+    // core also deletes the logs of the issuances that stored it.
+    await (await getWallet()).credentials.delete(id)
     ondeleted()
   } catch (cause) {
     error = cause

@@ -69,7 +69,7 @@ The page prints a styled signature in the browser console on startup (`directive
 ## Layout of the package
 
 - `src/lib`: settings, the lazily opened wallet (`createWalletSource`), error and claim formatting, routing. Framework-free and unit-tested.
-- `src/lib/exchanges.ts` (issuance rows, deletes) and `src/lib/log.ts` (body, status and timing formatting) read the exchange log; `src/lib/route.ts` the hash routes.
+- `src/lib/exchanges.ts` (issuance rows, deleting a row through core, whose rule deletes a credential with the logs that stored it: `docs/architecture.md`, Exchange log) and `src/lib/log.ts` (body, status and timing formatting) read the exchange log; `src/lib/route.ts` the hash routes.
 - `src/components`: one Svelte component per screen, plus the page chrome. Screens receive the wallet as a `GetWallet` function, so tests replace it with a stub and run no Credo.
 - `vite.config.ts`: `events` and `buffer` alias to the npm packages, `global` is `globalThis`, and workspace packages resolve to their sources through the `medusa-source` condition.
 
