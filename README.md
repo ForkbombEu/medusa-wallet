@@ -9,7 +9,7 @@ Main functionalities:
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
 - an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core). It is stored in clear inside the wallet, tokens and credentials included;
-- a web wallet, a client-only Svelte app: paste an offer, inspect it, receive it, browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
+- a web wallet, a client-only Svelte app: paste an offer and receive it, browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
 - automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
 
@@ -50,11 +50,11 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint, unit tests and e2e on eve
 
 ## Quick GUI guide
 
-The web wallet (`task web`) opens on Home; the top bar leads to Home, Receive and Settings. Details and the proxy caveat: [docs/web.md](docs/web.md).
+The web wallet (`task web`) opens on Home; the top bar leads to Home, Issuance, Verification and Settings. Details and the proxy caveat: [docs/web.md](docs/web.md).
 
 ### Home
 
-What the wallet does, a **Receive a credential** button (verifying is coming), and two tabs. **Issuances** lists every issuance, newest first: type, format, issuer, date and status (Succeeded, Failed, Pending, or Received for a credential stored before the wallet kept logs), with **Log** and **Delete** on each row and **Delete all** above the table. A succeeded row opens its credential, a failed one the issuance with its error. **Verifications** is empty until OpenID4VP lands.
+What the wallet does, **Receive a credential** and **Verify** buttons (verifying is coming), and two tabs. **Issuances** lists every issuance, newest first: type, format, issuer, date and status (Succeeded, Failed, Pending, or Received for a credential stored before the wallet kept logs), with **Log** and **Delete** on each row and **Delete all** above the table. A succeeded row opens its credential, a failed one the issuance with its error. **Verifications** is empty until OpenID4VP lands.
 
 ### Receive
 
