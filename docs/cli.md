@@ -20,15 +20,18 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 
 ## Commands
 
-| Command                         | Description                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------ |
-| `offer inspect <offer>`         | Resolve an offer and its issuer metadata without requesting anything                       |
-| `receive <offer> [options]`     | Run the offer's issuance flow and store every credential returned (see below)              |
-| `receive --complete <url>`      | Finish an authorization begun with `receive <offer> --start` (see below)                   |
-| `credentials list`              | List stored credentials (id, format, type, issuer, dates)                                  |
-| `credentials show <id> [--raw]` | Show a credential with decoded claims, or print it as issued                               |
-| `credentials import [file]`     | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification** |
-| `credentials delete <id>`       | Delete a stored credential                                                                 |
+| Command                          | Description                                                                                   |
+| -------------------------------- | --------------------------------------------------------------------------------------------- |
+| `offer inspect <offer>`          | Resolve an offer and its issuer metadata without requesting anything                          |
+| `receive <offer> [options]`      | Run the offer's issuance flow and store every credential returned (see below)                 |
+| `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                      |
+| `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                     |
+| `credentials show <id> [--raw]`  | Show a credential with decoded claims, or print it as issued                                  |
+| `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**    |
+| `credentials delete <id>`        | Delete a stored credential                                                                    |
+| `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
+| `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear    |
+| `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                           |
 
 Offers are accepted by value or by reference, with the schemes `openid-credential-offer://`, `eu-eaa-offer://` and `haip-vci://`.
 
@@ -69,3 +72,9 @@ task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&c
 `--start` keeps one pending authorization, `<wallet-dir>/pending-authorization.json` (mode 0600). A second `--start` replaces it, with a warning on stderr. `--complete` takes `--redirect-uri`, `--client-id` and `--config` from it, so they go with `--start`. A URL that is not a redirect to the session's `redirect_uri` is a usage error and leaves the session pending; any other outcome spends the code and deletes the file. `--manual-login` cannot be combined with `--start` or `--complete`, nor `--tx-code` with either.
 
 The file holds what `AuthorizationSession` holds: the PKCE code verifier, useful only with this session's code and only until the token request; the DPoP public key, whose private key stays in the encrypted wallet store; the `client_id`, `redirect_uri` and the resolved offer. Nothing in it can obtain a credential without the wallet key.
+
+## Exchange log
+
+Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind`, `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `authorization`, `issuance`, `storage`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer.
+
+The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs and the credentials in clear inside the encrypted wallet: anyone with the wallet key can read them. `exchanges delete --all` clears it; deleting an exchange leaves its credentials in place. An unknown id exits with `1` and `ExchangeNotFoundError`.
