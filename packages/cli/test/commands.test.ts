@@ -1,8 +1,18 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { exchangeIdsOf } from '../src/commands/credentials.js'
 import { runCli } from './support/run-cli.js'
+
+const base64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+// Import stores without verifying, so the signature can be junk; Credo parses an SD-JWT VC only with a did or x5c issuer.
+const SD_JWT_VC = [
+  base64url({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'did:example:issuer#key-1' }),
+  base64url({ iss: 'did:example:issuer', vct: 'urn:medusa:test', given_name: 'Ada' }),
+  'c2ln~',
+].join('.')
 
 describe('cli commands', () => {
   let dir: string
@@ -42,6 +52,25 @@ describe('cli commands', () => {
     expect(result.stderr).toContain('CredentialNotFoundError')
   })
 
+  it('shows an imported credential with no exchange, and --raw prints it as issued', async () => {
+    const { id } = JSON.parse((await runCli(['credentials', 'import'], env, SD_JWT_VC)).stdout) as { id: string }
+
+    const shown = await runCli(['credentials', 'show', id], env)
+    expect(shown.code).toBe(0)
+    expect(JSON.parse(shown.stdout)).toMatchObject({
+      id,
+      claims: { given_name: 'Ada' },
+      raw: SD_JWT_VC,
+      exchangeIds: [],
+    })
+
+    expect(await runCli(['credentials', 'show', id, '--raw'], env)).toEqual({
+      code: 0,
+      stdout: `${SD_JWT_VC}\n`,
+      stderr: '',
+    })
+  })
+
   it('rejects an import from stdin that is not a credential', async () => {
     const result = await runCli(['credentials', 'import'], env, 'garbage')
 
@@ -54,5 +83,33 @@ describe('cli commands', () => {
 
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("unknown command 'frobnicate'")
+  })
+})
+
+describe('exchangeIdsOf', () => {
+  const exchange = (id: string, kind: Exchange['kind'], credentialIds: string[]): Exchange => ({
+    id,
+    kind,
+    status: 'succeeded',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    credentialIds,
+    steps: [],
+  })
+  const log = {
+    list: async ({ kind }: { kind?: Exchange['kind'] } = {}) =>
+      [
+        exchange('newer', 'issuance', ['pid', 'mdl']),
+        exchange('other', 'issuance', ['mdl']),
+        exchange('presented', 'verification', ['pid']),
+        exchange('older', 'issuance', ['pid']),
+      ].filter((entry) => kind === undefined || entry.kind === kind),
+  }
+
+  it('lists the issuances that stored the credential, in log order', async () => {
+    expect(await exchangeIdsOf(log, 'pid')).toEqual(['newer', 'older'])
+  })
+
+  it('lists nothing for a credential no issuance stored', async () => {
+    expect(await exchangeIdsOf(log, 'imported')).toEqual([])
   })
 })

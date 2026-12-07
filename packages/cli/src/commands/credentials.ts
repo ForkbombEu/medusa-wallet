@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { Credential } from '@medusa-wallet/core'
+import type { Credential, ExchangeLog } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
 import { toJson } from '../output.js'
@@ -13,6 +13,12 @@ const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) 
   storedAt,
   expiresAt,
 })
+
+/** The issuance exchanges that stored the credential, newest first: `exchanges show <id>` prints each one. */
+export async function exchangeIdsOf(log: Pick<ExchangeLog, 'list'>, credentialId: string): Promise<string[]> {
+  const exchanges = await log.list({ kind: 'issuance' })
+  return exchanges.filter((exchange) => exchange.credentialIds.includes(credentialId)).map((exchange) => exchange.id)
+}
 
 export function registerCredentials(program: Command, io: Io): void {
   const credentials = program.command('credentials').description('inspect and manage stored credentials')
@@ -28,12 +34,16 @@ export function registerCredentials(program: Command, io: Io): void {
 
   credentials
     .command('show')
-    .description('show a credential with its decoded claims')
+    .description('show a credential with its decoded claims and the ids of the exchanges that stored it')
     .argument('<id>', 'credential id')
     .option('--raw', 'print only the credential as issued')
     .action(async (id: string, options: { raw?: boolean }) => {
-      const credential = await withWallet(io, flags(), (wallet) => wallet.credentials.get(id))
-      io.stdout(options.raw ? `${credential.raw}\n` : toJson(credential))
+      const output = await withWallet(io, flags(), async (wallet) => {
+        const credential = await wallet.credentials.get(id)
+        if (options.raw) return `${credential.raw}\n`
+        return toJson({ ...credential, exchangeIds: await exchangeIdsOf(wallet.exchanges, id) })
+      })
+      io.stdout(output)
     })
 
   credentials

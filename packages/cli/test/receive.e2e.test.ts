@@ -39,6 +39,11 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
 
     const shown = JSON.parse((await runCli(['credentials', 'show', credential?.id ?? ''], env)).stdout)
     expect(shown.claims).toEqual(expect.objectContaining({ family_name: expect.any(String) }))
+
+    // The credential leads to the log of the receive that stored it.
+    const exchanges = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
+    expect(exchanges).toHaveLength(1)
+    expect(shown.exchangeIds).toEqual(exchanges.map(({ id }) => id))
   })
   it('receives over the authorization code flow, headless', async () => {
     const session = await createIssuanceSession({

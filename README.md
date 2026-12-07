@@ -84,7 +84,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
 | Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
 | List credentials                     | `task run -- credentials list`                                                            |
-| Show decoded claims                  | `task run -- credentials show <id>`                                                       |
+| Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
 | Delete a credential and its logs     | `task run -- credentials delete <id>`, or every one with `credentials delete --all`       |
 | Read the exchange log                | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |
