@@ -82,7 +82,7 @@ The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `bra
 
 ## Production and Docker execution
 
-Not yet defined: medusa runs as a local CLI. Docker and CI are pending (CREATE_PROJECT step 10).
+The CLI runs locally; it has no image. The web app has one: the root `Dockerfile` builds `packages/web` on `node:24.18.0-slim` with pnpm 11.1.2 (`pnpm install --frozen-lockfile` for the web app and the workspace packages it uses, then `vite build`) and serves `dist` from `nginxinc/nginx-unprivileged:1.30.6-alpine-slim` (both pinned by digest) as uid 101 on port 8080, with `packages/web/nginx.conf`: `callback` served from `callback/index.html` without a redirect, other unknown paths 404, fingerprinted `assets/` cached as immutable, pages `no-cache`, and `/healthz` for the `HEALTHCHECK`. The build argument `BASE_PATH` (default `/`) is Vite's `--base`. `.dockerignore` keeps dependencies, builds, `.git`, handoffs and secrets out of the context.
 
 ## Important directories
 

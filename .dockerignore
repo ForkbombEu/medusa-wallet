@@ -1,0 +1,27 @@
+# Only sources go into the build context: dependencies and builds are made inside the image.
+.git
+.github
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+handoffs
+
+# Secrets and local data never enter an image.
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
+**/*.secret
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+
+# Editor and operating system files
+**/.DS_Store
+.idea
+.vscode
