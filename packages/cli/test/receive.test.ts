@@ -234,7 +234,7 @@ describe('--trust-anchor', () => {
     )
   })
 
-  it('opens the wallet with an added anchor', async () => {
+  it('opens the wallet with a configured anchor', async () => {
     const result = await runCli(['--trust-anchor', `https://anchor.medusa.test=${jwksFile}`, 'credentials', 'list'], {
       MEDUSA_WALLET_DIR: dir,
       MEDUSA_WALLET_KEY: 'secret',

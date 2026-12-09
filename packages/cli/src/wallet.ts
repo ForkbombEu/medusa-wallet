@@ -13,8 +13,10 @@ import { defaultWalletDir, type Io } from './io.js'
 export interface WalletFlags {
   walletDir?: string
   insecureHttp?: boolean
-  /** `--trust-anchor <entity-id>=<jwks-file>`, repeatable. */
+  /** `--trust-anchor <entity-id>=<jwks-file>`, repeatable: the anchors, replacing the default ones. */
   trustAnchor?: string[]
+  /** False with `--no-federation`: no issuer federation trust check. */
+  federation?: boolean
 }
 
 export class UsageError extends Error {
@@ -27,7 +29,7 @@ export const walletDir = (io: Io, flags: WalletFlags): string => flags.walletDir
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
- * The federation trust anchors added with `--trust-anchor <entity-id>=<jwks-file>`. The anchor's public JWKS is read
+ * The federation trust anchors given with `--trust-anchor <entity-id>=<jwks-file>`. The anchor's public JWKS is read
  * from the file, never fetched: a fetched key would trust whoever answers. Throws UsageError on a bad value or file.
  */
 export async function trustAnchorsFrom(
@@ -56,16 +58,32 @@ export async function trustAnchorsFrom(
   )
 }
 
+/**
+ * The anchors the wallet resolves issuer trust chains to: those of `--trust-anchor`, which replace the default
+ * federation, the default otherwise, and none with `--no-federation`, which skips the check.
+ */
+export async function federationAnchorsFrom(
+  flags: WalletFlags,
+  { allowInsecureHttp = false } = {},
+): Promise<readonly FederationTrustAnchor[]> {
+  const given = flags.trustAnchor ?? []
+  if (flags.federation === false) {
+    if (given.length > 0) throw new UsageError('--no-federation skips the trust check; drop --trust-anchor')
+    return []
+  }
+  return given.length > 0 ? trustAnchorsFrom(given, { allowInsecureHttp }) : DEFAULT_FEDERATION_TRUST_ANCHORS
+}
+
 /** Opens the wallet selected by flags and environment, runs `use`, and always closes it. */
 export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wallet) => Promise<T>): Promise<T> {
   const key = io.env.MEDUSA_WALLET_KEY
   if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const allowInsecureHttp = flags.insecureHttp ?? false
-  const federationTrustAnchors = await trustAnchorsFrom(flags.trustAnchor ?? [], { allowInsecureHttp })
+  const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp })
   const wallet = await openWallet({
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,
-    federationTrustAnchors: [...DEFAULT_FEDERATION_TRUST_ANCHORS, ...federationTrustAnchors],
+    federationTrustAnchors,
   })
   try {
     return await use(wallet)
