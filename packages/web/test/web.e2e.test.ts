@@ -288,6 +288,28 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await notified(authorizationOffer)).toEqual(['credential_accepted'])
   }, 90_000)
 
+  // The next issuance then trusts the anchor through the keys pinned here, not the default's.
+  it('pins the keys Fetch keys gets through the proxy in place of the default federation', async () => {
+    await page.goto(`${appUrl}#/settings`)
+    const anchor = 'https://federation.credimi.io'
+    await page.getByRole('button', { name: `Remove ${anchor}` }).click()
+    await page.getByText('No trust anchors').waitFor()
+    await page.getByLabel('Entity identifier').fill(anchor)
+    await page.getByRole('button', { name: 'Fetch keys' }).click()
+    await page
+      .getByText('Check these keys before you add them')
+      .or(page.getByText('The keys could not be fetched'))
+      .first()
+      .waitFor({ timeout: 30_000 })
+    expect(await page.getByText('The keys could not be fetched').count()).toBe(0)
+    // The anchor still serves the key the default pins: its kid is its RFC 7638 thumbprint.
+    await page.getByText('SHA-256 thumbprint 95J7AyYs3Z8iG76fb5SWoBAKxlMckr6QV_fJ_Qnx9bo').first().waitFor()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('button', { name: `Remove ${anchor}` }).waitFor()
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByText('Settings saved').waitFor()
+  }, 60_000)
+
   // The key attester runs on WebCrypto here, and the attestation carries the nonce the issuer handed out.
   it('sends the attestation proof type chosen under Advanced', async () => {
     const session = await createSession('pre_authorized_code', DEVICE_BOUND_SESSION)

@@ -1,11 +1,16 @@
 import { browserPlatform } from '@medusa-wallet/browser'
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, openWallet, type Wallet } from '@medusa-wallet/core'
-import { parseTrustAnchors, type Settings } from './settings.js'
+import { type FetchedTrustAnchor, fetchTrustAnchor, openWallet, type Wallet } from '@medusa-wallet/core'
+import type { Settings } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
 export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'exchanges'>
 /** Gives the screens the wallet, opening it on first use. */
 export type GetWallet = () => Promise<WalletLike>
+/** Fetches a federation anchor's keys for the user to check, with the network settings given. */
+export type FetchAnchor = (
+  entityId: string,
+  network: Pick<Settings, 'proxyUrl' | 'allowInsecureHttp'>,
+) => Promise<FetchedTrustAnchor>
 
 export interface WalletSource {
   get: GetWallet
@@ -13,22 +18,24 @@ export interface WalletSource {
   close(): Promise<void>
 }
 
+const platformOptions = (proxyUrl: string) => {
+  const trimmed = proxyUrl.trim()
+  return trimmed === '' ? {} : { proxyUrl: trimmed }
+}
+
 /** Opens the browser wallet lazily with the current settings, and again after `close()`. */
 export function createWalletSource(getSettings: () => Settings): WalletSource {
   let open: Promise<Wallet> | undefined
   return {
     get() {
-      const { proxyUrl, allowInsecureHttp, trustAnchors } = getSettings()
-      const trimmed = proxyUrl.trim()
+      const { proxyUrl, allowInsecureHttp, federation, trustAnchors } = getSettings()
       open ??= Promise.resolve()
         .then(() =>
           openWallet({
-            platform: browserPlatform(trimmed === '' ? {} : { proxyUrl: trimmed }),
+            platform: browserPlatform(platformOptions(proxyUrl)),
             allowInsecureHttp,
-            federationTrustAnchors: [
-              ...DEFAULT_FEDERATION_TRUST_ANCHORS,
-              ...parseTrustAnchors(trustAnchors, { allowInsecureHttp }),
-            ],
+            // No anchors, no check: core knows no federation of its own.
+            federationTrustAnchors: federation ? trustAnchors : [],
           }),
         )
         .catch((error: unknown) => {
@@ -44,3 +51,13 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
     },
   }
 }
+
+/**
+ * Fetches an anchor's Entity Configuration through the browser platform's fetch, so the CORS proxy rules the wallet
+ * follows apply, and returns the keys it lists for the user to check. Opens no wallet.
+ */
+export const fetchAnchor: FetchAnchor = (entityId, { proxyUrl, allowInsecureHttp }) =>
+  fetchTrustAnchor(entityId.trim(), {
+    fetch: browserPlatform(platformOptions(proxyUrl)).dependencies.fetch,
+    allowInsecureHttp,
+  })

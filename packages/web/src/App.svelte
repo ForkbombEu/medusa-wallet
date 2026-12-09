@@ -11,15 +11,22 @@ import Verify from './components/Verify.svelte'
 import { authorizationResponse } from './lib/authorization.js'
 import { links, parseRoute } from './lib/route.js'
 import { loadSettings, type Settings, saveSettings } from './lib/settings.js'
-import { createWalletSource, type WalletSource } from './lib/wallet.js'
+import {
+  createWalletSource,
+  type FetchAnchor,
+  fetchAnchor as fetchAnchorKeys,
+  type WalletSource,
+} from './lib/wallet.js'
 
 interface Props {
   /** Replaced in tests; the app opens the browser wallet. */
   source?: (getSettings: () => Settings) => WalletSource
   storage?: Storage
+  /** Replaced in tests; Settings fetches a federation anchor's keys through the browser platform. */
+  fetchAnchor?: FetchAnchor
 }
 
-let { source = createWalletSource, storage }: Props = $props()
+let { source = createWalletSource, storage, fetchAnchor = fetchAnchorKeys }: Props = $props()
 
 // `source` and `storage` are injection points read once, at startup.
 // svelte-ignore state_referenced_locally
@@ -80,6 +87,6 @@ $effect(() => {
   {:else if route.name === 'log'}
     <ExchangeLog id={route.id} getWallet={wallet.get} />
   {:else}
-    <SettingsScreen {settings} {onsave} />
+    <SettingsScreen {settings} {onsave} {fetchAnchor} />
   {/if}
 </Chrome>

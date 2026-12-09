@@ -1,20 +1,24 @@
-import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS, type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
 
 export interface Settings {
   /** CORS proxy every cross-origin request goes through; empty sends requests directly. */
   proxyUrl: string
   /** Allow plain-http issuer URLs (core option `allowInsecureHttp`), e.g. a local capture-wallet. */
   allowInsecureHttp: boolean
-  /**
-   * OpenID Federation trust anchors added to the built-in one, as the JSON text the user entered: an array of
-   * `{ "entityId": …, "jwks": { "keys": [...] } }`. Empty adds none.
-   */
-  trustAnchors: string
+  /** Resolve each issuer's OpenID Federation trust chain on every issuance, report only. */
+  federation: boolean
+  /** The federation's trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
+  trustAnchors: readonly FederationTrustAnchor[]
 }
 
 export const DEFAULT_PROXY_URL = 'https://it.proxy.credimi.io/'
 export const SETTINGS_KEY = 'medusa-web:settings'
-export const DEFAULT_SETTINGS: Settings = { proxyUrl: DEFAULT_PROXY_URL, allowInsecureHttp: false, trustAnchors: '' }
+export const DEFAULT_SETTINGS: Settings = {
+  proxyUrl: DEFAULT_PROXY_URL,
+  allowInsecureHttp: false,
+  federation: true,
+  trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+}
 
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */
 function defaultStorage(): Storage | undefined {
@@ -25,16 +29,24 @@ function defaultStorage(): Storage | undefined {
   }
 }
 
+/** Stored anchors, when every one is still a valid anchor; otherwise none of them. */
+function storedAnchors(value: unknown, allowInsecureHttp: boolean): FederationTrustAnchor[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const valid = value.every((anchor) => trustAnchorProblem(anchor, { allowInsecureHttp }) === undefined)
+  return valid ? (value as FederationTrustAnchor[]) : undefined
+}
+
 export function loadSettings(storage: Storage | undefined = defaultStorage()): Settings {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, trustAnchors } = stored as Record<string, unknown>
+    const { proxyUrl, allowInsecureHttp, federation, trustAnchors } = stored as Record<string, unknown>
+    const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
-      allowInsecureHttp:
-        typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp,
-      trustAnchors: typeof trustAnchors === 'string' ? trustAnchors : DEFAULT_SETTINGS.trustAnchors,
+      allowInsecureHttp: insecure,
+      federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
+      trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -65,36 +77,50 @@ export function proxyUrlProblem(value: string): string | undefined {
   }
 }
 
+// core's reasons start lowercase, or with a URL, which keeps its case.
+const sentence = (text: string) =>
+  `${/^https?:/.test(text) ? text : `${text.charAt(0).toUpperCase()}${text.slice(1)}`}.`
+
 /**
- * The trust anchors in `text`, the Settings field: a JSON array of `{ entityId, jwks }`, each anchor's public JWKS
- * given, never fetched. Empty text is none. Throws with the reason when the text is not that.
+ * The trust anchor the Settings add form describes: an entity identifier and its public JWKS, as JSON text
+ * (`{ "keys": [ … ] }`). Throws with the reason when they are not one, or when `anchors` already holds that entity.
  */
-export function parseTrustAnchors(text: string, { allowInsecureHttp = false } = {}): FederationTrustAnchor[] {
-  if (text.trim() === '') return []
-  let anchors: unknown
+export function parseTrustAnchor(
+  entityId: string,
+  jwks: string,
+  { allowInsecureHttp = false, anchors = [] as readonly FederationTrustAnchor[] } = {},
+): FederationTrustAnchor {
+  const id = entityId.trim()
+  if (id === '') throw new Error("Enter the anchor's entity identifier, an https URL.")
+  if (anchors.some((anchor) => anchor.entityId === id)) throw new Error(`${id} is a trust anchor already.`)
+  if (jwks.trim() === '') throw new Error("Paste the anchor's JWKS, or fetch its keys.")
+  let keys: unknown
   try {
-    anchors = JSON.parse(text)
+    keys = JSON.parse(jwks)
   } catch {
-    throw new Error('Enter JSON: an array of { "entityId": "https://…", "jwks": { "keys": [ … ] } }.')
+    throw new Error('Enter the JWKS as JSON: { "keys": [ … ] }.')
   }
-  if (!Array.isArray(anchors)) throw new Error('Enter an array of anchors, [ … ], even for one.')
-  for (const anchor of anchors) {
-    const problem = trustAnchorProblem(anchor, { allowInsecureHttp })
-    // core's reasons start lowercase, or with a URL, which keeps its case.
-    if (problem)
-      throw new Error(
-        `${/^https?:/.test(problem) ? problem : `${problem.charAt(0).toUpperCase()}${problem.slice(1)}`}.`,
-      )
-  }
-  return anchors as FederationTrustAnchor[]
+  const anchor = { entityId: id, jwks: keys }
+  const problem = trustAnchorProblem(anchor, { allowInsecureHttp })
+  if (problem) throw new Error(sentence(problem))
+  return anchor as FederationTrustAnchor
 }
 
-/** Returns why the trust anchors text is unusable, or undefined when it is valid or empty. */
-export function trustAnchorsProblem(text: string, options: { allowInsecureHttp?: boolean } = {}): string | undefined {
+/** Why the add form does not describe a new trust anchor, or undefined when it does. */
+export function trustAnchorInputProblem(
+  entityId: string,
+  jwks: string,
+  options: { allowInsecureHttp?: boolean; anchors?: readonly FederationTrustAnchor[] } = {},
+): string | undefined {
   try {
-    parseTrustAnchors(text, options)
+    parseTrustAnchor(entityId, jwks, options)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
+}
+
+/** Whether `anchors` are the default federation's, keys included. */
+export function isDefaultFederation(anchors: readonly FederationTrustAnchor[]): boolean {
+  return JSON.stringify(anchors) === JSON.stringify(DEFAULT_SETTINGS.trustAnchors)
 }
