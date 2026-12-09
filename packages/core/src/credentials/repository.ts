@@ -8,7 +8,7 @@ import {
   readNotificationContext,
 } from '../issuance/notification.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from './decode.js'
-import type { CheckStatus, CredentialStatus } from './status.js'
+import type { CheckStatus, CheckStatusOptions, CredentialStatus } from './status.js'
 import type { Credential } from './types.js'
 
 export interface DeleteOptions {
@@ -42,9 +42,10 @@ export interface CredentialRepository {
   /**
    * Fetches the credential's Status List Token afresh, verifies it with the key material it carries, and reports the
    * status at the credential's index and who signed the list; logged as a `status` exchange. Reports only: the
-   * credential stays stored whatever its status. Throws StatusCheckError when the status cannot be established.
+   * credential stays stored whatever its status. Throws StatusCheckError when the status cannot be established. With
+   * `aggregation`, also fetches the Status List Aggregation the token or the issuer metadata advertises.
    */
-  checkStatus(id: string): Promise<CredentialStatus>
+  checkStatus(id: string, options?: CheckStatusOptions): Promise<CredentialStatus>
 }
 
 /** Without `notifyDeleted`, deleting tells no issuer. */
@@ -106,8 +107,8 @@ export function createCredentialRepository(
       return notifications
     },
 
-    async checkStatus(id) {
-      return checkStatus(await findRecord(id))
+    async checkStatus(id, options) {
+      return checkStatus(await findRecord(id), options)
     },
 
     async import(raw) {
