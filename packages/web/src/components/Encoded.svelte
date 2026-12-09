@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Credential } from '@medusa-wallet/core'
-import { type Anatomy, claimGroup, describeEncoded, type Section, type SegmentKind } from '../lib/anatomy.js'
+import { type Anatomy, claimGroup, condense, describeEncoded, type Section, type SegmentKind } from '../lib/anatomy.js'
 import type { ClaimRow } from '../lib/format.js'
 import { outlinePath } from '../lib/outline.js'
 import ClaimsTable from './ClaimsTable.svelte'
@@ -18,6 +18,8 @@ let copied = $state<'copied' | 'failed' | undefined>()
 let root = $state<HTMLElement | undefined>()
 let binary = $state<HTMLElement | undefined>()
 let outline = $state<string | undefined>()
+/** Disclosure cards the user opened, by section key: every card starts collapsed. */
+let expanded = $state<Record<string, boolean>>({})
 
 const active = $derived(hovered ?? selected)
 const isMdoc = $derived(credential.format === 'mso_mdoc')
@@ -27,6 +29,7 @@ $effect(() => {
   anatomy = undefined
   error = undefined
   selected = undefined
+  expanded = {}
   describeEncoded(credential)
     .then((result) => {
       if (current) anatomy = result
@@ -122,6 +125,19 @@ const matchText = {
 }
 </script>
 
+{#snippet highlight(group: string, label: string)}
+  <button
+    type="button"
+    aria-pressed={selected === group}
+    aria-label="Highlight {label} in the encoded credential"
+    onclick={() => select(group, ['segment', 'claim'])}
+    onmouseenter={() => (hovered = group)}
+    onmouseleave={() => (hovered = undefined)}
+    onfocus={() => (hovered = group)}
+    onblur={() => (hovered = undefined)}>{label}</button
+  >
+{/snippet}
+
 {#snippet card(section: Section, index = 0)}
   <article
     class="enc-section kind-{section.kind}"
@@ -133,17 +149,7 @@ const matchText = {
   >
     <h4 class="enc-title">
       {#if section.group}
-        {@const group = section.group}
-        <button
-          type="button"
-          aria-pressed={selected === group}
-          aria-label="Highlight {section.title} in the encoded credential"
-          onclick={() => select(group, ['segment', 'claim'])}
-          onmouseenter={() => (hovered = group)}
-          onmouseleave={() => (hovered = undefined)}
-          onfocus={() => (hovered = group)}
-          onblur={() => (hovered = undefined)}>{section.title}</button
-        >
+        {@render highlight(section.group, section.title)}
       {:else}
         {section.title}
       {/if}
@@ -171,6 +177,57 @@ const matchText = {
       <JsonView text={JSON.stringify(section.json, null, 2)} label="{section.title} as JSON" />
     {/if}
     {#if section.note}<p class="muted">{section.note}</p>{/if}
+  </article>
+{/snippet}
+
+<!-- A disclosure collapsed to three lines: its number and claim, its alert when it has one, its value on one line. -->
+{#snippet disclosure(section: Section, index: number)}
+  {@const open = expanded[section.key] === true}
+  {@const label = `#${index + 1} : ${section.name ?? section.title}`}
+  {@const details = `section-${section.key}-details`}
+  <article
+    class="enc-section enc-disclosure kind-{section.kind}"
+    class:alt={index % 2 === 1}
+    class:active={section.group !== undefined && active === section.group}
+    class:selected={section.group !== undefined && selected === section.group}
+    id="section-{section.key}"
+    data-section-group={section.group}
+  >
+    <div class="enc-disclosure-head">
+      <h4 class="enc-title">
+        {#if section.group}{@render highlight(section.group, label)}{:else}{label}{/if}
+      </h4>
+      <button
+        class="btn btn-sm btn-ghost enc-toggle"
+        type="button"
+        aria-expanded={open}
+        aria-controls={details}
+        aria-label="Details of {label}"
+        onclick={() => (expanded[section.key] = !open)}
+      ></button>
+    </div>
+    {#if section.match && section.match !== 'matched'}
+      <p class="enc-match enc-match-{section.match}">{matchText[section.match]}</p>
+    {/if}
+    <p class="enc-value">{condense(section.json)}</p>
+    <div class="enc-details" id={details} hidden={!open}>
+      {#if open}
+        {#if section.match === 'matched'}
+          <p class="enc-match enc-match-matched">{matchText.matched}</p>
+        {/if}
+        {#if section.facts}
+          <dl class="enc-facts">
+            {#each section.facts as [name, value] (name)}
+              <div><dt>{name}</dt><dd>{value}</dd></div>
+            {/each}
+          </dl>
+        {/if}
+        {#if section.json !== undefined}
+          <JsonView text={JSON.stringify(section.json, null, 2)} label="{section.title} as JSON" />
+        {/if}
+        {#if section.note}<p class="muted">{section.note}</p>{/if}
+      {/if}
+    </div>
   </article>
 {/snippet}
 
@@ -276,7 +333,7 @@ const matchText = {
           <span class="count-chip" aria-label="{anatomy.disclosures.length} items">{anatomy.disclosures.length}</span>
         </h3>
         <div class="enc-pane">
-          {#each anatomy.disclosures as section, index (section.key)}{@render card(section, index)}{:else}
+          {#each anatomy.disclosures as section, index (section.key)}{@render disclosure(section, index)}{:else}
             <p class="muted">The credential discloses nothing selectively.</p>
           {/each}
         </div>

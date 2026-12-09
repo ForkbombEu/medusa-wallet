@@ -134,6 +134,7 @@ export async function mdocAnatomy(raw: string): Promise<Anatomy> {
           ['Digest', hex ?? `${digestAlgorithm} is not supported`],
         ],
         json: shorten(content ? cborToJs(mapGet(content, 'elementValue') ?? content) : undefined),
+        name: identifier,
         claim: identifier,
         namespace,
         match: hex === undefined ? 'unchecked' : expected && toHex(expected) === hex ? 'matched' : 'unmatched',

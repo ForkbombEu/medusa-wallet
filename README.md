@@ -71,7 +71,7 @@ Paste an offer deeplink and press **Receive**: the page resolves the offer and r
 
 ### Credential
 
-One view in four columns: the compact claims table, the colour-coded encoded SD-JWT or mdoc (with a copy button), the issuer-signed part with key binding, and the disclosures. Click a claim, a coloured part or a section to light up the others. **See the exchange log** opens the log of the issuance that stored it. **Delete** asks for confirmation in place and also deletes that log; with **Tell the issuer** turned on, the issuer is told too, while the access token of the issuance is still valid, else a warning says why.
+One view in four columns: the compact claims table, the colour-coded encoded SD-JWT or mdoc (with a copy button), the issuer-signed part with key binding, and the disclosures, each a card collapsed to its number and claim, an alert when its digest is not matched, and its value on one line, with a chevron to open every detail. Click a claim, a coloured part or a section to light up the others. **See the exchange log** opens the log of the issuance that stored it. **Delete** asks for confirmation in place and also deletes that log; with **Tell the issuer** turned on, the issuer is told too, while the access token of the issuance is still valid, else a warning says why.
 
 ### Exchange log
 

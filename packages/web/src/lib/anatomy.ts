@@ -24,6 +24,8 @@ export interface Section {
   note?: string
   /** Disclosures: whether the digest of the disclosure appears in the signed part. */
   match?: 'matched' | 'unmatched' | 'unchecked'
+  /** Disclosures: what the collapsed card names: the claim, or where an array element sits (`nationalities[0]`). */
+  name?: string
   /** Disclosures: the claim they reveal (object property), its mdoc namespace, or the value of an array element. */
   claim?: string
   namespace?: string
@@ -54,6 +56,12 @@ export function shorten(value: unknown): unknown {
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shorten(item)]))
   }
   return value
+}
+
+/** One line for a collapsed card: strings as they are, anything else as compact JSON, cut at `limit` characters. */
+export function condense(value: unknown, limit = 200): string {
+  const text = value === undefined ? '—' : typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
 export function certificates(ders: Uint8Array[]): CertificateSummary[] {
