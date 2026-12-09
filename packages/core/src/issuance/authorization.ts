@@ -32,6 +32,12 @@ export interface AuthorizationOptions {
    * the issuer does not support both. Defaults to false; an issuer's `encryption_required` applies regardless.
    */
   encrypt?: boolean
+  /**
+   * Send `authorization_details` of type `openid_credential` for the requested configurations in the authorization
+   * request (OpenID4VCI 1.0 §5.1.1), then request each `credential_identifier` the token response grants (§8.2).
+   * Defaults to false; identifiers a token response grants unasked are used regardless.
+   */
+  authorizationDetails?: boolean
 }
 
 /**
@@ -56,6 +62,8 @@ export interface AuthorizationSession {
   exchangeId?: string
   /** `AuthorizationOptions.encrypt`, applied to the credential request `completeAuthorization` sends. */
   encrypt?: boolean
+  /** `AuthorizationOptions.authorizationDetails`: the authorization request carried them, so the token response must grant identifiers. */
+  authorizationDetails?: boolean
 }
 
 export interface StartedAuthorization {
@@ -81,6 +89,7 @@ export function toAuthorizationSession(
     // A JSON round trip drops anything a frontend could not persist anyway.
     resolvedOffer: JSON.parse(JSON.stringify(resolvedOffer)) as Record<string, unknown>,
     ...(options.encrypt && { encrypt: true }),
+    ...(options.authorizationDetails && { authorizationDetails: true }),
   }
 }
 

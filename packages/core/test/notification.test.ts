@@ -7,6 +7,7 @@ import { createAgent } from '../src/agent.js'
 import { createExchangeRecorder } from '../src/exchanges/recorder.js'
 import { createExchangeStore } from '../src/exchanges/store.js'
 import { DEFAULT_REDIRECT_URI, type Exchange, openWallet, type Wallet } from '../src/index.js'
+import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
@@ -202,12 +203,13 @@ describe('notification of a credential the wallet could not store', () => {
     await platform.prepare?.()
     const recorder = createExchangeRecorder(platform.dependencies.fetch)
     const encryption = createCredentialEncryption(recorder)
-    const agent = createAgent({ platform }, encryption.fetch)
+    const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
+    const agent = createAgent({ platform }, authorizationDetails.fetch)
     await agent.initialize()
     const store = createExchangeStore(agent)
     vi.spyOn(agent.sdJwtVc, 'store').mockRejectedValue(new Error('disk full'))
     try {
-      const issuance = createIssuance(agent, { recorder, store, encryption })
+      const issuance = createIssuance(agent, { recorder, store, encryption, authorizationDetails })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
 
       await expect(issuance.receivePreAuthorized(offer)).rejects.toThrow('disk full')

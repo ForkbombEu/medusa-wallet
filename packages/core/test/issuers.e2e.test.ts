@@ -147,6 +147,19 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
     )
   })
 
+  // capture-wallet grants credential_identifiers when the wallet sends authorization_details (at PAR or the token endpoint).
+  describe('credential identifiers', () => {
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        for (const flow of ['pre_authorized_code', 'authorization_code'] as const) {
+          it(`sends authorization_details and requests the credential_identifier via ${flow}`, () =>
+            receivesByIdentifier(wallet, { ...representative, flow }))
+        }
+      },
+    )
+  })
+
   describe('misbehaving issuer', () => {
     describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
       '%s',
@@ -235,7 +248,7 @@ async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: 
 }
 
 // What the wallet is asked to send: the proof type and whether to encrypt the credential request and response.
-type ReceiveOptions = { proofType?: ProofType; encrypt?: boolean }
+type ReceiveOptions = { proofType?: ProofType; encrypt?: boolean; authorizationDetails?: boolean }
 
 // The pre-authorized flow, or the authorization code flow headless: capture-wallet's authorization server
 // approves without a login.
@@ -355,4 +368,36 @@ async function receivesEncrypted(wallet: Wallet, issuerCase: IssuerCase): Promis
       response: { status: 200, content_type: expect.stringMatching(/^application\/jwt/) },
     },
   ])
+}
+
+// The log shows authorization_details as sent and the identifiers the token response granted; capture-wallet received a
+// credential request naming the identifier, not the configuration.
+async function receivesByIdentifier(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+  const { exchange, sessionId } = await receivesAndStores(wallet, issuerCase, {}, { authorizationDetails: true })
+
+  const sent = [{ type: 'openid_credential', credential_configuration_id: issuerCase.configurationId }]
+  const authorization = exchange?.steps.find((step) => step.name === 'authorization')?.messages ?? []
+  const carrier = authorization.find((message) =>
+    new URL(message.request.url).pathname.endsWith(issuerCase.flow === 'pre_authorized_code' ? '/token' : '/par'),
+  )
+  expect(JSON.parse(new URLSearchParams(carrier?.request.body).get('authorization_details') ?? '')).toEqual(sent)
+  const token = authorization.find((message) => new URL(message.request.url).pathname.endsWith('/token'))
+  const [granted, ...moreGranted] =
+    (
+      JSON.parse(token?.response?.body ?? '{}') as {
+        authorization_details?: Array<{ credential_configuration_id: string; credential_identifiers: string[] }>
+      }
+    ).authorization_details ?? []
+  expect(moreGranted).toEqual([])
+  expect(granted).toMatchObject({ type: 'openid_credential', credential_configuration_id: issuerCase.configurationId })
+  const [identifier, ...moreIdentifiers] = granted?.credential_identifiers ?? []
+  expect(identifier).toEqual(expect.any(String))
+  expect(moreIdentifiers).toEqual([])
+
+  const [credentialRequest, ...moreRequests] = (await getSessionRequests(sessionId)).filter((request) =>
+    request.path.endsWith('/credential'),
+  )
+  expect(moreRequests).toEqual([])
+  expect(credentialRequest).toMatchObject({ method: 'POST', body: { credential_identifier: identifier } })
+  expect(credentialRequest?.body).not.toHaveProperty('credential_configuration_id')
 }
