@@ -15,6 +15,7 @@ import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import NotificationWarning from './NotificationWarning.svelte'
 import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
+import Spinner from './Spinner.svelte'
 
 interface Props {
   rows: IssuanceRow[]
@@ -91,7 +92,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
         {/if}
         <div class="action-row">
           <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => wallet.credentials.deleteAll({ notifyIssuer }))}>
-            {deleting ? 'Deleting…' : 'Delete everything'}
+            {#if deleting}<Spinner />Deleting…{:else}Delete everything{/if}
           </button>
           <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = undefined)}>
             Cancel
@@ -159,7 +160,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
                     {/if}
                     <div class="action-row">
                       <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => deleteIssuanceRow(wallet, row, { notifyIssuer }))}>
-                        {deleting ? 'Deleting…' : row.exchange ? 'Delete issuance' : 'Delete credential'}
+                        {#if deleting}<Spinner />Deleting…{:else}{row.exchange ? 'Delete issuance' : 'Delete credential'}{/if}
                       </button>
                       <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = undefined)}>
                         Cancel
