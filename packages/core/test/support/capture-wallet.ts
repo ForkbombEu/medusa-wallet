@@ -41,6 +41,8 @@ export interface IssuanceSession {
   session_id: string
   deeplink: string
   status: string
+  /** What the issuer verified of the wallet's requests, e.g. `proof_attestation_present`, `nonce_verified`. */
+  checks?: Record<string, unknown>
 }
 
 export interface CaptureEvent {

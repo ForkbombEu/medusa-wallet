@@ -64,6 +64,39 @@ describe('Receive', () => {
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { txCode: '1234' })
   })
 
+  it('sends the proof type chosen under Advanced, and leaves it to core by default', async () => {
+    const { stub } = setup()
+    const resolved = offer()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    const proofType = screen.getByRole('radiogroup', { name: 'Proof type' })
+    expect((within(proofType).getByRole('radio', { name: 'Default' }) as HTMLInputElement).checked).toBe(true)
+    await user.click(within(proofType).getByRole('radio', { name: 'Attestation' }))
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { proofType: 'attestation' })
+  })
+
+  it('keeps the chosen proof type in the session of a login', async () => {
+    const { stub } = setup()
+    const resolved = offer({ grants: { authorizationCode: { issuerState: 'state-1' } } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.startAuthorization.mockResolvedValue({ authorizationUrl: AUTHORIZATION_URL, session: session() })
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    await user.click(screen.getByRole('radio', { name: 'JWT' }))
+    await paste()
+
+    expect(await screen.findByText("Opening the issuer's login…")).toBeTruthy()
+    expect(stub.startAuthorization).toHaveBeenCalledWith(resolved, {
+      redirectUri: `${location.origin}/callback`,
+      proofType: 'jwt',
+    })
+  })
+
   it('logs in at the issuer when the offer has only the authorization code grant, keeping the session', async () => {
     const { stub, navigate } = setup()
     const resolved = offer({ grants: { authorizationCode: { issuerState: 'state-1' } } })

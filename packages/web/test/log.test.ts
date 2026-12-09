@@ -131,6 +131,40 @@ describe('ExchangeLog', () => {
     expect(screen.getByRole('group', { name: 'Response body' }).textContent).toContain('"error": "invalid_grant"')
   })
 
+  it('shows the proof a credential request carried, an attestation proof included', async () => {
+    const keyAttestation = 'eyJ0eXAiOiJrZXktYXR0ZXN0YXRpb24rand0In0.eyJub25jZSI6Im4tMSJ9.c2ln'
+    setup(
+      exchange({
+        steps: [
+          {
+            name: 'issuance',
+            startedAt: at(0),
+            messages: [
+              message({
+                request: {
+                  method: 'POST',
+                  url: 'https://issuer.example/credential',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    credential_configuration_id: 'pid-sd-jwt',
+                    proofs: { attestation: [keyAttestation] },
+                  }),
+                  at: at(0),
+                },
+              }),
+            ],
+          },
+        ],
+      }),
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/credential'))
+
+    const body = screen.getByRole('group', { name: 'Request body' }).textContent
+    expect(body).toContain('"attestation": [')
+    expect(body).toContain(keyAttestation)
+  })
+
   it('shows why a request got no answer', async () => {
     setup()
     const user = userEvent.setup()

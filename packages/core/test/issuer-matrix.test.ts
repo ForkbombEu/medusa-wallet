@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  allowsEs256,
   type CredentialConfigurationMetadata,
+  defaultProofType,
   expectedType,
   flowsFor,
   unsupportedReason,
@@ -31,9 +33,29 @@ describe('issuer matrix', () => {
     expect(unsupportedReason(attested)).toBeUndefined()
   })
 
-  it('skips configurations without a jwt proof type', () => {
+  it('runs configurations that offer only the attestation proof type, with ES256', () => {
     const attestationOnly = { ...sdJwt, proof_types_supported: { attestation: {} } }
-    expect(unsupportedReason(attestationOnly)).toMatch(/jwt proof/)
+    expect(unsupportedReason(attestationOnly)).toBeUndefined()
+    expect(defaultProofType(attestationOnly)).toBe('attestation')
+    const edOnly = {
+      ...sdJwt,
+      proof_types_supported: { attestation: { proof_signing_alg_values_supported: ['EdDSA'] } },
+    }
+    expect(unsupportedReason(edOnly)).toMatch(/attestation proof does not allow ES256/)
+  })
+
+  it('sends jwt proofs by default, and attestation proofs where offered with ES256', () => {
+    const both = {
+      ...sdJwt,
+      proof_types_supported: { jwt: {}, attestation: { proof_signing_alg_values_supported: ['ES256'] } },
+    }
+    expect(defaultProofType(both)).toBe('jwt')
+    expect(allowsEs256(both, 'attestation')).toBe(true)
+    expect(allowsEs256(sdJwt, 'attestation')).toBe(false)
+  })
+
+  it('skips configurations without a jwt or attestation proof type', () => {
+    expect(unsupportedReason({ ...sdJwt, proof_types_supported: { cwt: {} } })).toMatch(/no jwt or attestation proof/)
   })
 
   it('skips configurations whose jwt proof does not allow ES256', () => {

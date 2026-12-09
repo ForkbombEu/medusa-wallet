@@ -123,4 +123,74 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const stepsWithMessages = shown.steps.filter((step) => step.messages.length > 0).map((step) => step.name)
     expect(stepsWithMessages).toEqual(expect.arrayContaining(['offer', 'authorization', 'issuance']))
   })
+
+  // eu-pid-device-bound offers both the jwt and the attestation proof type, each requiring key attestations.
+  const deviceBound = {
+    issuer_configuration_id: 'eu-pid-device-bound',
+    credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required',
+  }
+
+  // The credential request of the one exchange, as `exchanges show` prints it.
+  async function credentialRequestBody(): Promise<{ proofs?: Record<string, string[]> }> {
+    const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
+    const request = shown.steps
+      .flatMap((step) => step.messages)
+      .find((message) => message.request.url.endsWith('/credential'))?.request
+    return JSON.parse(request?.body ?? '{}')
+  }
+
+  it('sends the attestation proof type with --proof-type attestation, and logs it', async () => {
+    const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink, '--proof-type', 'attestation'], env)
+    expect(received.stderr).toBe('')
+    expect(received.code).toBe(0)
+    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    expect(await getSession(session.session_id)).toMatchObject({
+      status: 'credential_issued',
+      checks: { proof_attestation_present: true, proof_jwt_present: false, nonce_verified: true },
+    })
+
+    const { proofs } = await credentialRequestBody()
+    expect(Object.keys(proofs ?? {})).toEqual(['attestation'])
+    const [, payload] = (proofs?.attestation?.[0] ?? '').split('.')
+    expect(JSON.parse(Buffer.from(payload ?? '', 'base64url').toString('utf8'))).toMatchObject({
+      nonce: expect.any(String),
+    })
+  })
+
+  it('keeps --proof-type from --start to --complete', async () => {
+    const session = await createIssuanceSession({ ...deviceBound, flow: 'authorization_code' })
+
+    const started = await runCli(
+      [...httpFlags, 'receive', session.deeplink, '--start', '--proof-type', 'attestation'],
+      env,
+    )
+    expect(started.code).toBe(0)
+    let redirectUrl = (JSON.parse(started.stdout) as { authorizationUrl: string }).authorizationUrl
+    while (!redirectUrl.startsWith(DEFAULT_REDIRECT_URI)) {
+      const response = await fetch(redirectUrl, { redirect: 'manual' })
+      redirectUrl = new URL(response.headers.get('location') ?? '', redirectUrl).toString()
+    }
+
+    const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
+    expect(completed.stderr).toBe('')
+    expect(completed.code).toBe(0)
+    expect((await getSession(session.session_id)).checks).toMatchObject({ proof_attestation_present: true })
+    expect(Object.keys((await credentialRequestBody()).proofs ?? {})).toEqual(['attestation'])
+  })
+
+  it('refuses --proof-type attestation for a configuration that offers only jwt proofs', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'pre_authorized_code',
+    })
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink, '--proof-type', 'attestation'], env)
+    expect(received.code).not.toBe(0)
+    expect(received.stderr).toMatch(/does not offer the attestation proof type/)
+    expect((await getSession(session.session_id)).status).not.toBe('credential_issued')
+  })
 })

@@ -7,7 +7,7 @@ Testing a credential issuer or verifier normally means a phone, a wallet app, an
 Main functionalities:
 
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
-- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation;
+- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation, with `jwt` proofs or, on request, the `attestation` proof type;
 - an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage), also when the flow fails (`wallet.exchanges` in core, `exchanges` in the CLI). It is stored in clear inside the wallet, tokens and credentials included;
 - a web wallet, a client-only Svelte app: paste an offer and receive it, with the pre-authorized code flow or the authorization code flow (the issuer's login in the same tab, back to `/callback`), browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
@@ -58,7 +58,7 @@ What the wallet does, **Receive a credential** and **Verify** buttons (verifying
 
 ### Receive
 
-Paste an offer deeplink and press **Receive**: the page resolves the offer and receives it in one step, choosing the flow as the CLI does. With the pre-authorized code flow, if the offer or the issuer needs a transaction code the page asks for it. An offer with only the authorization code grant takes the tab to the issuer's login, which sends it back to the app's `/callback` page to finish; until then the issuance is Pending. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log.
+Paste an offer deeplink and press **Receive**: the page resolves the offer and receives it in one step, choosing the flow as the CLI does. **Advanced** chooses the proof type: Default (JWT, or Attestation when that is all the issuer offers), JWT or Attestation. With the pre-authorized code flow, if the offer or the issuer needs a transaction code the page asks for it. An offer with only the authorization code grant takes the tab to the issuer's login, which sends it back to the app's `/callback` page to finish; until then the issuance is Pending. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log.
 
 ### Credential
 
@@ -83,6 +83,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
 | Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
 | Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
+| Send the attestation proof type      | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
 | List credentials                     | `task run -- credentials list`                                                            |
 | Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |

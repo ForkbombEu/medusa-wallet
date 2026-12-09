@@ -6,7 +6,7 @@ import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCr
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
-import { p256JwkBinding } from '../keys/holder-binding.js'
+import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import {
   type AuthorizationOptions,
@@ -25,6 +25,8 @@ export interface ReceivePreAuthorizedOptions {
   txCode?: string
   /** Subset of the offered configurations to request; defaults to all of them. */
   credentialConfigurationIds?: string[]
+  /** Proof type to send; defaults to `jwt`, or `attestation` for a configuration that offers only that. */
+  proofType?: ProofType
 }
 
 export interface Issuance {
@@ -80,13 +82,13 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
   let keyAttester: Promise<KeyAttester> | undefined
-  const credentialBindingResolver = p256JwkBinding(() => {
+  const attester = () => {
     keyAttester ??= loadKeyAttester(agent).catch((error: unknown) => {
       keyAttester = undefined
       throw error
     })
     return keyAttester
-  })
+  }
   // The exchange each resolved offer started, holding its offer step.
   const offerExchanges = new WeakMap<ResolvedOffer, Exchange>()
 
@@ -146,7 +148,7 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
     exchange: Exchange,
     resolvedCredentialOffer: CredoOffer,
     token: Token,
-    options: { credentialConfigurationIds?: string[] | undefined; clientId?: string },
+    options: { credentialConfigurationIds?: string[] | undefined; clientId?: string; proofType?: ProofType },
   ): Promise<Credential[]> {
     const response = await recorder.step('issuance', async () => {
       try {
@@ -158,7 +160,7 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
           ...(options.clientId !== undefined && { clientId: options.clientId }),
           ...(options.credentialConfigurationIds && { credentialConfigurationIds: options.credentialConfigurationIds }),
           allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-          credentialBindingResolver,
+          credentialBindingResolver: p256JwkBinding(attester, options.proofType),
         })
       } catch (cause) {
         throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
@@ -192,6 +194,9 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
   async function authorize(offer: ResolvedOffer, options: AuthorizationOptions): Promise<StartedAuthorization> {
     const resolvedCredentialOffer = credoOfferFor(offer)
     if (!offer.grants.authorizationCode) throw new IssuanceError('The offer has no authorization_code grant', undefined)
+    if (options.proofType) {
+      assertProofTypeOffered(resolvedCredentialOffer, options.credentialConfigurationIds, options.proofType)
+    }
     const sessionOptions = {
       ...options,
       clientId: options.clientId ?? DEFAULT_CLIENT_ID,
@@ -288,6 +293,9 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
       return run(exchange, async () => {
         const preAuthorized = offer.grants.preAuthorizedCode
         if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
+        if (options.proofType) {
+          assertProofTypeOffered(resolvedCredentialOffer, options.credentialConfigurationIds, options.proofType)
+        }
         if (preAuthorized.txCode && options.txCode === undefined) throw new TxCodeRequiredError(preAuthorized.txCode)
 
         const token = await recorder.step('authorization', async () => {

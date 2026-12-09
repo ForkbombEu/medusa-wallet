@@ -3,10 +3,12 @@ import {
   DEFAULT_CLIENT_ID,
   DEFAULT_REDIRECT_URI,
   isRedirectToWallet,
+  PROOF_TYPES,
+  type ProofType,
   type ResolvedOffer,
   type Wallet,
 } from '@medusa-wallet/core'
-import type { Command } from 'commander'
+import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
 import { toJson } from '../output.js'
 import {
@@ -22,6 +24,7 @@ export interface ReceiveFlags {
   manualLogin?: boolean
   redirectUri?: string
   clientId?: string
+  proofType?: ProofType
   start?: boolean
   complete?: string
 }
@@ -58,7 +61,7 @@ export function receiveMode(offer: string | undefined, flags: ReceiveFlags): Rec
   }
   if (flags.complete !== undefined) {
     if (offer !== undefined) throw conflict('--complete takes the redirect URL, not an offer')
-    if (flags.redirectUri !== undefined || flags.clientId !== undefined || flags.config) {
+    if (flags.redirectUri !== undefined || flags.clientId !== undefined || flags.config || flags.proofType) {
       throw conflict('--complete reuses the options given to --start')
     }
     return { mode: 'complete', redirectUrl: flags.complete }
@@ -71,6 +74,7 @@ const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
   ...(flags.redirectUri !== undefined && { redirectUri: flags.redirectUri }),
   ...(flags.clientId !== undefined && { clientId: flags.clientId }),
   ...(flags.config && { credentialConfigurationIds: flags.config }),
+  ...(flags.proofType && { proofType: flags.proofType }),
 })
 
 async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags) {
@@ -80,6 +84,7 @@ async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags)
     return wallet.issuance.receivePreAuthorized(offer, {
       ...(flags.txCode !== undefined && { txCode: flags.txCode }),
       ...credentialConfigurationIds,
+      ...(flags.proofType && { proofType: flags.proofType }),
     })
   }
 
@@ -125,6 +130,12 @@ export function registerReceive(program: Command, io: Io): void {
     .argument('[offer]', 'credential offer URI')
     .option('--tx-code <code>', 'transaction code, when the offer requires one')
     .option('--config <id...>', 'request only these credential configuration ids')
+    .addOption(
+      new Option(
+        '--proof-type <type>',
+        'proof type to send (default jwt, or attestation when a configuration offers only that)',
+      ).choices(PROOF_TYPES),
+    )
     .option('--manual-login', 'authorization code flow: print the login URL, then read the redirect URL from stdin')
     .option('--start', 'authorization code flow: print the login URL as JSON and keep the session for --complete')
     .option('--complete <redirect-url>', 'authorization code flow: finish the pending --start with the redirect URL')

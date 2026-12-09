@@ -84,6 +84,13 @@ describe('cli commands', () => {
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("unknown command 'frobnicate'")
   })
+
+  it('exits with a usage error on a proof type medusa cannot send', async () => {
+    const result = await runCli(['receive', 'openid-credential-offer://?x', '--proof-type', 'cwt'], env)
+
+    expect(result.code).toBe(2)
+    expect(result.stderr).toMatch(/--proof-type.*Allowed choices are jwt, attestation/)
+  })
 })
 
 describe('exchangeIdsOf', () => {
