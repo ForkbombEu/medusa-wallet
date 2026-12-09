@@ -15,7 +15,7 @@ export function registerTrustAnchor(program: Command, io: Io): void {
   trustAnchor
     .command('fetch')
     .description("print the public JWKS of an anchor's Entity Configuration, to check and pin with --trust-anchor")
-    .argument('<entity-id>', "the anchor's entity identifier, e.g. https://federation.credimi.io")
+    .argument('<entity-id>', "the anchor's entity identifier, e.g. https://federation.example")
     .action(async (entityId: string) => {
       const { insecureHttp = false } = program.opts<WalletFlags>()
       const { anchor, issuedAt, expiresAt } = await fetchTrustAnchor(entityId, {

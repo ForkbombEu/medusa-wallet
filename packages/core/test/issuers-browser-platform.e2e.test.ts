@@ -1,10 +1,11 @@
 import { browserPlatform } from '@medusa-wallet/browser'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, it } from 'vitest'
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, openWallet, type Wallet } from '../src/index.js'
+import { openWallet, type Wallet } from '../src/index.js'
 import { captureWalletUrl } from './support/capture-wallet.js'
 import {
   allowInsecureHttp,
+  DEFAULT_FEDERATION_TRUST_ANCHORS,
   deletesAndNotifies,
   receivesAndStores,
   receivesEncrypted,

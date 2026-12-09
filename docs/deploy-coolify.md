@@ -52,7 +52,7 @@ Before you start: a server connected to Coolify with its proxy (Traefik) running
    - **Private Repository (with Deploy Key)** for a private repository without a GitHub App: add the key Coolify shows as a read-only deploy key in GitHub.
 2. **Branch:** `main` (or the branch to deploy).
 3. **Build pack: Dockerfile.** Later it shows as **Build strategy** under **General**.
-4. **Base Directory:** `/`. **Dockerfile Location:** `/Dockerfile`. The build needs the whole workspace (`brand/`, `packages/core`, `packages/browser`), so the context is the repository root.
+4. **Base Directory:** `/`. **Dockerfile Location:** `/Dockerfile`. The build needs the whole workspace (`brand/`, `packages/core`, `packages/browser`, `packages/config`), so the context is the repository root.
 5. **Ports Exposes:** `8080`. Leave **Ports Mappings** empty: Coolify's proxy reaches the container on its network.
 6. **Domains:** `https://wallet.example.com`. With `https://` Coolify's proxy obtains a Let's Encrypt certificate for it; the DNS record must resolve first.
 7. **Environment variables:** none. To serve from a sub-path, set `BASE_PATH` as a build-time variable (see Build argument); otherwise leave it.

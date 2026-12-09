@@ -61,7 +61,8 @@
               "options": {
                 "paths": {
                   "commander": "core is UI-agnostic: CLI code belongs in packages/cli.",
-                  "@medusa-wallet/cli": "core must not depend on a frontend."
+                  "@medusa-wallet/cli": "core must not depend on a frontend.",
+                  "@medusa-wallet/config": "core knows no federation or proxy of its own: the frontends' defaults stay out of core."
                 },
                 "patterns": [
                   {

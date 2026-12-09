@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@medusa-wallet/browser": "workspace:*",
+    "@medusa-wallet/config": "workspace:*",
     "@medusa-wallet/core": "workspace:*",
     "buffer": "6.0.3",
     "events": "3.3.0",

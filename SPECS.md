@@ -19,6 +19,7 @@ pnpm workspace `medusa-wallet`:
 - `@medusa-wallet/browser` (`packages/browser`): browser platform (IndexedDB storage, WebCrypto keys).
 - `@medusa-wallet/cli` (`packages/cli`): command-line frontend, binary `medusa-wallet`.
 - `@medusa-wallet/web` (`packages/web`, private): client-only web frontend, a static Svelte 5 + Vite build over core and the browser platform.
+- `@medusa-wallet/config` (`packages/config`, private): data only, no code: `defaults.json`, the defaults the CLI and the web app start from (the Credimi test federation and CORS proxy), in the format of a CLI config file.
 
 ## Frameworks and dependencies
 
@@ -31,14 +32,17 @@ pnpm workspace `medusa-wallet`:
 
 ```
 packages/cli ──depends on──▶ packages/core ──wraps──▶ Credo-TS
-      └──────depends on──▶ packages/node (WalletPlatform: Askar SQLite)
+      ├──────depends on──▶ packages/node (WalletPlatform: Askar SQLite)
+      └──────reads──────▶ packages/config (defaults.json)
 packages/web ──depends on──▶ packages/core
-      └──────depends on──▶ packages/browser (WalletPlatform: IndexedDB + WebCrypto)
+      ├──────depends on──▶ packages/browser (WalletPlatform: IndexedDB + WebCrypto)
+      └──────imports────▶ packages/config (defaults.json)
 ```
 
 - core owns wallet state (keys, credentials), protocol flows and domain types (`Credential`, `Wallet`, ...). It takes configuration as arguments, returns data, and throws typed errors from `packages/core/src/errors.ts`. Credo types never cross its public API (`packages/core/src/index.ts`), except inside the `WalletPlatform` contract (`packages/core/src/platform.ts`) that platform packages build and frontends pass through to `openWallet`.
 - core is platform-neutral: storage, keys and runtime dependencies (fetch, events, file system) come from the `WalletPlatform`. A platform package builds it from Credo pieces and does not depend on core; TypeScript checks it against the contract where a frontend passes it to `openWallet`.
 - cli parses argv and environment, calls core, and renders results.
+- config holds the frontends' defaults as data; core never reads it, so core names no federation and no proxy.
 - web renders core's results in the page. It reaches the wallet through a small `GetWallet` function so screens are tested without Credo.
 
 Details: `docs/architecture.md`.
@@ -57,7 +61,7 @@ The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `bra
 ## Configuration
 
 - Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
-- Web settings (`packages/web`): the CORS proxy URL (default `https://it.proxy.credimi.io/`, empty means direct), allow-insecure-http, the issuer trust switch and the federation trust anchors (each with its JWKS; default `DEFAULT_FEDERATION_TRUST_ANCHORS`), persisted in `localStorage` (`medusa-web:settings`). The proxy sees tokens and credentials: test data only.
+- Web settings (`packages/web`): the CORS proxy URL (default `https://it.proxy.credimi.io/`, empty means direct), allow-insecure-http, the issuer trust switch and the federation trust anchors (each with its JWKS), first-run values and **Restore defaults** from `packages/config/defaults.json`, persisted in `localStorage` (`medusa-web:settings`). The proxy sees tokens and credentials: test data only.
 - Web authorization code flow: `redirect_uri` is the app's `callback` page (`<origin><base>callback`, served by a copy of `index.html` in the build), and the pending session, PKCE code verifier included, lives in the tab's `sessionStorage` (`medusa-web:pending-authorization`) until the callback page completes it. See `docs/web.md`.
 - Browser (`packages/browser`): records live in an IndexedDB database (`name` option, default `medusa`) **in clear**, and holder keys are WebCrypto P-256 keys generated non-extractable and persisted in the same database as structured-clone `CryptoKey` handles. This is a test wallet, so there is no wallet key. The optional `proxyUrl` sends every cross-origin http(s) request through a CORS proxy as `<proxyUrl>?url=<encoded target>`; it is all-or-nothing, with no fallback from a direct request to the proxy. Without it requests go direct.
 - The wallet store also holds the exchange log (`wallet.exchanges`): every request medusa sent and every answer it got during each flow, failed ones included, with tokens and credentials in clear inside the store. See `docs/architecture.md` (Exchange log).
@@ -65,7 +69,7 @@ The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `bra
 - `MEDUSA_WALLET_DIR` or `--wallet-dir` (default `~/.medusa-wallet`) selects the storage directory; the store is `<dir>/wallet.db`.
 - `--insecure-http` allows plain-http issuer URLs (core option `allowInsecureHttp`), for a local capture-wallet.
 - Issuer trust (core option `trust`) defaults to `presented-chain`: received credentials are verified, but the trust anchor is the root of the chain they carry. A pinned list of certificates is the alternative. See `docs/architecture.md`.
-- Issuer federation trust (core option `federationTrustAnchors`, report only) resolves each issuer's OpenID Federation trust chain to one of the anchors the caller gives, each with its JWKS; with none, core skips the check. The CLI and the web app default to `https://federation.credimi.io`, its JWKS pinned in `packages/core/src/defaults.ts` (`DEFAULT_FEDERATION_TRUST_ANCHORS`). See `docs/architecture.md` (Issuer trust).
+- Issuer federation trust (core option `federationTrustAnchors`, report only) resolves each issuer's OpenID Federation trust chain to one of the anchors the caller gives, each with its JWKS; with none, core skips the check. The CLI and the web app default to `https://federation.credimi.io`, its JWKS pinned in `packages/config/defaults.json`. See `docs/architecture.md` (Issuer trust).
 - `CAPTURE_WALLET_URL`: counterparty base URL for e2e tests. e2e suites are skipped when it is unset.
 
 ## Build, format, lint, and test commands
@@ -91,6 +95,7 @@ The CLI runs locally; it has no image. The web app has one: the root `Dockerfile
 - `packages/node/src`.
 - `packages/browser/src`, `packages/browser/test`.
 - `packages/cli/src`, `packages/cli/test`.
+- `packages/config/defaults.json`: the frontends' defaults.
 - `packages/web/src` (`lib/`, `components/`, `app.css`), `packages/web/test`.
 - `docs/`: architecture, CLI reference, web wallet, deploying the web wallet on Coolify, testing against capture-wallet.
 - `handoffs/`: local rolling handoffs (gitignored).
@@ -101,7 +106,7 @@ The CLI runs locally; it has no image. The web app has one: the root `Dockerfile
 
 ## Repository-specific constraints
 
-- **Boundary:** core never imports `commander`, the cli package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli and web never import `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
+- **Boundary:** core never imports `commander`, the cli package, the config package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli and web never import `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
 - **Source resolution:** workspace packages resolve each other's TypeScript sources through the `medusa-source` export condition (`tsconfig.check.json`, `vitest.config.ts`, the `medusa` script), so development needs no build step. `tsc --build` uses `dist`.
 - **Native builds:** pnpm 11 blocks dependency build scripts. Native packages are listed in `allowBuilds` in `pnpm-workspace.yaml` (Askar, koffi, esbuild); `cbor-extract` is denied because cbor-x falls back to JavaScript.
 - **Template-owned files** (`AGENTS.md`, `CONTRIBUTING.md`, `DESIGN.md`, `brand/`, `directives/`, `HITL/`, `docs/CREATE_PROJECT.md`) are kept byte-identical to credimi-extras-template and excluded from Biome.

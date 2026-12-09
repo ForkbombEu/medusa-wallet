@@ -1,13 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  DEFAULT_FEDERATION_TRUST_ANCHORS,
-  type FederationTrustAnchor,
-  openWallet,
-  trustAnchorProblem,
-  type Wallet,
-} from '@medusa-wallet/core'
+import { type FederationTrustAnchor, openWallet, trustAnchorProblem, type Wallet } from '@medusa-wallet/core'
 import { nodePlatform } from '@medusa-wallet/node'
+import { type Config, DEFAULT_CONFIG } from './config.js'
 import { defaultWalletDir, type Io } from './io.js'
 
 export interface WalletFlags {
@@ -59,19 +54,21 @@ export async function trustAnchorsFrom(
 }
 
 /**
- * The anchors the wallet resolves issuer trust chains to: those of `--trust-anchor`, which replace the default
- * federation, the default otherwise, and none with `--no-federation`, which skips the check.
+ * The anchors the wallet resolves issuer trust chains to. Flags come first: `--no-federation` skips the check (no
+ * anchors), and `--trust-anchor` gives the anchors, replacing the configured ones as a whole. Without them, the
+ * config's federation section decides: its anchors when enabled, none otherwise.
  */
 export async function federationAnchorsFrom(
   flags: WalletFlags,
-  { allowInsecureHttp = false } = {},
+  { allowInsecureHttp = false, config = DEFAULT_CONFIG }: { allowInsecureHttp?: boolean; config?: Config } = {},
 ): Promise<readonly FederationTrustAnchor[]> {
   const given = flags.trustAnchor ?? []
   if (flags.federation === false) {
     if (given.length > 0) throw new UsageError('--no-federation skips the trust check; drop --trust-anchor')
     return []
   }
-  return given.length > 0 ? trustAnchorsFrom(given, { allowInsecureHttp }) : DEFAULT_FEDERATION_TRUST_ANCHORS
+  if (given.length > 0) return trustAnchorsFrom(given, { allowInsecureHttp })
+  return config.federation.enabled ? config.federation.trustAnchors : []
 }
 
 /** Opens the wallet selected by flags and environment, runs `use`, and always closes it. */

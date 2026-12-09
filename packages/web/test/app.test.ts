@@ -1,4 +1,4 @@
-import { DEFAULT_FEDERATION_TRUST_ANCHORS } from '@medusa-wallet/core'
+import defaults from '@medusa-wallet/config/defaults.json'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,8 @@ import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/a
 import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
 import { credential, exchange, session, stubWallet } from './support.js'
+
+const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors
 
 function fakeSource() {
   const wallet = stubWallet()

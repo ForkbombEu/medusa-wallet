@@ -1,13 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   type Credential,
-  DEFAULT_FEDERATION_TRUST_ANCHORS,
   describeIssuerTrust,
   type Exchange,
+  type FederationTrustAnchor,
   type IssuanceError,
   openWallet,
   type ProofType,
@@ -47,7 +48,13 @@ export const representativeRows = representatives.map(
   (representative) => [representative.configurationId, representative] as const,
 )
 export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
-// The wallets trust the frontends' default federation, the one capture-wallet's issuers belong to.
+// The wallets trust the frontends' default federation (`@medusa-wallet/config`), the one capture-wallet's issuers
+// belong to: core knows none.
+export const DEFAULT_FEDERATION_TRUST_ANCHORS = (
+  createRequire(import.meta.url)('@medusa-wallet/config/defaults.json') as {
+    federation: { trustAnchors: FederationTrustAnchor[] }
+  }
+).federation.trustAnchors
 const [defaultAnchor] = DEFAULT_FEDERATION_TRUST_ANCHORS
 const anchorId = defaultAnchor?.entityId ?? ''
 // The issuers the Credimi federation's anchor lists: their chains must come out trusted.

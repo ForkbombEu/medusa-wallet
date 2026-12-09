@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
@@ -8,7 +9,6 @@ import { type ChainResolution, type EntityStatement, resolveTrustChain } from '.
 import { compareMetadata } from '../src/federation/issuer-trust.js'
 import { decodeJws, verifyJws } from '../src/federation/jws.js'
 import {
-  DEFAULT_FEDERATION_TRUST_ANCHORS,
   describeIssuerTrust,
   type FederationJwk,
   type FederationTrustAnchor,
@@ -30,8 +30,11 @@ import {
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
 
-// The default anchor the frontends start from, the Credimi test federation.
-const CREDIMI_TRUST_ANCHOR = DEFAULT_FEDERATION_TRUST_ANCHORS[0] as FederationTrustAnchor
+// The anchor the frontends default to (`@medusa-wallet/config`), the Credimi test federation: core knows none.
+const defaults = createRequire(import.meta.url)('@medusa-wallet/config/defaults.json') as {
+  federation: { trustAnchors: FederationTrustAnchor[] }
+}
+const CREDIMI_TRUST_ANCHOR = defaults.federation.trustAnchors[0] as FederationTrustAnchor
 
 // The Entity Configuration https://federation.credimi.io served on 2026-12-09, the source of the pinned keys.
 const CREDIMI_ANCHOR_CONFIGURATION =

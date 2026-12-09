@@ -1,4 +1,5 @@
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
+import defaults from '@medusa-wallet/config/defaults.json'
+import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
 
 export interface Settings {
   /** CORS proxy every cross-origin request goes through; empty sends requests directly. */
@@ -11,13 +12,14 @@ export interface Settings {
   trustAnchors: readonly FederationTrustAnchor[]
 }
 
-export const DEFAULT_PROXY_URL = 'https://it.proxy.credimi.io/'
+// First-run values and Restore defaults come from `@medusa-wallet/config`, the defaults the CLI starts from too.
+export const DEFAULT_PROXY_URL: string = defaults.web.proxyUrl
 export const SETTINGS_KEY = 'medusa-web:settings'
 export const DEFAULT_SETTINGS: Settings = {
   proxyUrl: DEFAULT_PROXY_URL,
   allowInsecureHttp: false,
-  federation: true,
-  trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+  federation: defaults.federation.enabled,
+  trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
 }
 
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */
@@ -73,7 +75,7 @@ export function proxyUrlProblem(value: string): string | undefined {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'Use an http or https URL.'
     return undefined
   } catch {
-    return 'Enter a full URL, such as https://it.proxy.credimi.io/.'
+    return 'Enter a full URL, such as https://proxy.example/.'
   }
 }
 

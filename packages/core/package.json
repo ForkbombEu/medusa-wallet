@@ -23,6 +23,7 @@
     "@credo-ts/askar": "0.7.5",
     "@credo-ts/node": "0.7.5",
     "@medusa-wallet/browser": "workspace:*",
+    "@medusa-wallet/config": "workspace:*",
     "@medusa-wallet/node": "workspace:*",
     "@openwallet-foundation/askar-nodejs": "0.6.1",
     "fake-indexeddb": "6.2.5"

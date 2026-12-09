@@ -7,7 +7,6 @@
 export type { TrustPolicy } from './agent.js'
 export type { CredentialRepository, DeleteOptions } from './credentials/repository.js'
 export type { Credential, CredentialFormat } from './credentials/types.js'
-export { DEFAULT_FEDERATION_TRUST_ANCHORS } from './defaults.js'
 export {
   CredentialNotFoundError,
   IssuanceError,

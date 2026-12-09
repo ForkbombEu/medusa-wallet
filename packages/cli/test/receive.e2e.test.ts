@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
+import { DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   captureWalletUrl,
@@ -10,6 +10,7 @@ import {
   getSessionRequests,
   type IssuanceSession,
 } from '../../core/test/support/capture-wallet.js'
+import { DEFAULT_CONFIG } from '../src/config.js'
 import { runCli } from './support/run-cli.js'
 
 // What capture-wallet heard from the wallet at its notification endpoint.
@@ -238,7 +239,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
   })
 
   it('pins the anchor keys trust-anchor fetch prints, and skips the check with --no-federation', async () => {
-    const [defaultAnchor] = DEFAULT_FEDERATION_TRUST_ANCHORS
+    const [defaultAnchor] = DEFAULT_CONFIG.federation.trustAnchors
     const fetched = await runCli(['trust-anchor', 'fetch', 'https://federation.credimi.io'], env)
     expect(fetched.code).toBe(0)
     // The default pins the keys the anchor serves today.
