@@ -112,6 +112,42 @@ describe('Receive', () => {
     expect((screen.getByRole('button', { name: 'Receiving…' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('asks core to encrypt when the switch under Advanced is on', async () => {
+    const { stub } = setup()
+    const resolved = offer()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    const encrypt = screen.getByRole('switch', { name: 'Encrypt the credential request and response' })
+    expect((encrypt as HTMLInputElement).checked).toBe(false)
+    await user.click(encrypt)
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { encrypt: true })
+  })
+
+  it('keeps encryption and the proof type with the login session of the authorization code flow', async () => {
+    const { stub, navigate } = setup()
+    const resolved = offer({ grants: { authorizationCode: { issuerState: 'state-1' } } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.startAuthorization.mockResolvedValue({ authorizationUrl: AUTHORIZATION_URL, session: session() })
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    await user.click(screen.getByRole('radio', { name: 'Attestation' }))
+    await user.click(screen.getByRole('switch', { name: 'Encrypt the credential request and response' }))
+    await paste()
+
+    expect(await screen.findByText("Opening the issuer's login…")).toBeTruthy()
+    expect(stub.startAuthorization).toHaveBeenCalledWith(resolved, {
+      redirectUri: `${location.origin}/callback`,
+      proofType: 'attestation',
+      encrypt: true,
+    })
+    expect(navigate).toHaveBeenCalledWith(AUTHORIZATION_URL)
+  })
+
   it('prefers the pre-authorized flow when the offer has both grants', async () => {
     const { stub, navigate } = setup()
     const resolved = offer({

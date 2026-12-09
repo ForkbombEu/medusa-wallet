@@ -152,6 +152,49 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.getByText('The issuer was not notified').count()).toBe(0)
   }, 90_000)
 
+  it('receives an offer encrypted and shows the decrypted credential exchange', async () => {
+    const session = await createSession('pre_authorized_code')
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    await page.getByText('Advanced').click()
+    // The switch's native input is visually hidden: the user clicks its label.
+    await page.getByText('Encrypt the credential request and response').click()
+    expect(await page.getByRole('switch', { name: 'Encrypt the credential request and response' }).isChecked()).toBe(
+      true,
+    )
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+
+    // capture-wallet received a JWE and answered with one.
+    const requests = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}/requests`)).json()) as {
+      requests: Array<{ path: string; headers: Record<string, unknown>; response?: { content_type?: string } }>
+    }
+    const credentialRequest = requests.requests.find((request) => request.path.endsWith('/credential'))
+    expect(credentialRequest?.headers['content-type']).toBe('application/jwt')
+    expect(credentialRequest?.response?.content_type).toMatch(/^application\/jwt/)
+
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    const table = page.getByRole('table', { name: 'Issuances' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table
+      .getByRole('link', { name: /^Log of / })
+      .first()
+      .click()
+    await page.getByRole('heading', { level: 2, name: 'Issuance' }).waitFor()
+    await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
+    await page.getByRole('group', { name: 'Request body before encryption' }).waitFor()
+    expect(await page.getByText('JWE, as sent').count()).toBe(2)
+    expect(await page.getByRole('group', { name: 'Request body before encryption' }).textContent()).toContain(
+      'credential_response_encryption',
+    )
+    expect(await page.getByRole('group', { name: 'Response body, decrypted' }).textContent()).toContain('credentials')
+  }, 90_000)
+
   // capture-wallet's authorization server approves at once and redirects to any redirect_uri, here the preview's.
   it('receives an authorization code offer through the login and back to /callback', async () => {
     const authorizationOffer = await createOffer('authorization_code')

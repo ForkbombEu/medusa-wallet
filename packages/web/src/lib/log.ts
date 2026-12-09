@@ -35,15 +35,19 @@ export type BodyView =
   | { kind: 'none' }
   | { kind: 'json'; text: string }
   | { kind: 'form'; entries: [string, string][]; raw: string }
-  | { kind: 'jwt'; label: 'JWT' | 'SD-JWT'; text: string }
+  | { kind: 'jwt'; label: 'JWT' | 'SD-JWT' | 'JWE'; text: string }
   | { kind: 'base64'; contentType: string | undefined; text: string }
   | { kind: 'text'; text: string }
 
 const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/
 const SD_JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(~[A-Za-z0-9_.-]*)+$/
+// Compact JWE: header, encrypted key (empty for ECDH-ES), IV, ciphertext, tag.
+const JWE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 
 /** How to show a recorded body: pretty JSON, a decoded form, a token as is, or base64 labelled as such. */
-export function describeBody(part: ExchangeRequest | ExchangeResponse): BodyView {
+export function describeBody(
+  part: Pick<ExchangeRequest | ExchangeResponse, 'body' | 'encoding' | 'headers'>,
+): BodyView {
   const { body } = part
   if (body === undefined || body === '') return { kind: 'none' }
   const contentType = part.headers['content-type']
@@ -58,7 +62,19 @@ export function describeBody(part: ExchangeRequest | ExchangeResponse): BodyView
   }
   if (SD_JWT.test(trimmed)) return { kind: 'jwt', label: 'SD-JWT', text: trimmed }
   if (JWT.test(trimmed)) return { kind: 'jwt', label: 'JWT', text: trimmed }
+  if (JWE.test(trimmed)) return { kind: 'jwt', label: 'JWE', text: trimmed }
   return { kind: 'text', text: body }
+}
+
+/**
+ * The plaintext of an encrypted body as a JSON body of its own: what medusa encrypted, or what it decrypted.
+ * Undefined when the body was not encrypted.
+ */
+export function plaintextOf(
+  part: ExchangeRequest | ExchangeResponse,
+): Pick<ExchangeRequest, 'body' | 'headers'> | undefined {
+  if (part.plaintext === undefined) return undefined
+  return { body: part.plaintext, headers: { 'content-type': 'application/json' } }
 }
 
 const two = (value: number) => String(value).padStart(2, '0')

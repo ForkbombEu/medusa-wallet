@@ -57,6 +57,8 @@ let completing = $state(false)
 let noLogin = $state(false)
 let txSpec = $state.raw<TxCodeSpec | undefined>()
 let txCode = $state('')
+/** Encrypt the credential request and ask for an encrypted response. */
+let encrypt = $state(false)
 /** The log of the exchange that just failed. */
 let failedLog = $state<string | undefined>()
 /** The proof type to send; empty leaves it to core: jwt, or attestation when a configuration offers only that. */
@@ -115,6 +117,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
     received = await (await getWallet()).issuance.receivePreAuthorized(resolved, {
       ...(withTxCode !== undefined && { txCode: withTxCode }),
       ...proofOptions,
+      ...(encrypt && { encrypt: true }),
     })
     txSpec = undefined
     txCode = ''
@@ -130,6 +133,7 @@ async function logIn(resolved: ResolvedOffer) {
   const { authorizationUrl, session } = await (await getWallet()).issuance.startAuthorization(resolved, {
     redirectUri: callbackUri(location.origin, import.meta.env.BASE_URL),
     ...proofOptions,
+    ...(encrypt && { encrypt: true }),
   })
   savePendingAuthorization(session, storage)
   leaving = true
@@ -261,6 +265,22 @@ const txHint = $derived.by(() => {
           <p class="muted" id="proof-type-help">
             Default sends a JWT proof, or an attestation proof when the issuer offers only that. Attestation sends a key
             attestation carrying the issuer's nonce, with no proof signed by the holder key.
+          </p>
+          <label class="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              name="encrypt"
+              aria-describedby="encrypt-help"
+              bind:checked={encrypt}
+              disabled={busy || leaving || completing}
+            />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>Encrypt the credential request and response</span>
+          </label>
+          <p class="muted" id="encrypt-help">
+            Sends the credential request as a JWE and asks the issuer for an encrypted response, or fails when the issuer
+            does not support both. An issuer that requires encryption gets it either way.
           </p>
         </div>
       </details>

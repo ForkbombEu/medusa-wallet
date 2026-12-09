@@ -202,6 +202,59 @@ describe('ExchangeLog', () => {
     expect(screen.getByText('No headers')).toBeTruthy()
   })
 
+  it('shows an encrypted request and response as sent, with their plaintext', async () => {
+    setup(
+      exchange({
+        steps: [
+          {
+            name: 'issuance',
+            startedAt: at(0),
+            messages: [
+              message({
+                request: {
+                  method: 'POST',
+                  url: 'https://issuer.example/credential',
+                  headers: { 'content-type': 'application/jwt' },
+                  body: 'eyJhbGciOiJFQ0RILUVTIn0..aXY.cmVx.dGFn',
+                  plaintext: '{"credential_configuration_id":"pid-sd-jwt"}',
+                  at: at(0),
+                },
+                response: {
+                  status: 200,
+                  headers: { 'content-type': 'application/jwt' },
+                  body: 'eyJhbGciOiJFQ0RILUVTIn0..aXY.cmVz.dGFn',
+                  plaintext: '{"credentials":[{"credential":"eyJ.sd.jwt~"}]}',
+                  at: at(10),
+                },
+              }),
+            ],
+          },
+        ],
+      }),
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/credential'))
+
+    expect(screen.getAllByText('JWE, as sent')).toHaveLength(2)
+    expect(screen.getByRole('group', { name: 'Request body' }).textContent).toBe(
+      'eyJhbGciOiJFQ0RILUVTIn0..aXY.cmVx.dGFn',
+    )
+    expect(screen.getByText('Body before encryption')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Request body before encryption' }).textContent).toContain(
+      '"credential_configuration_id": "pid-sd-jwt"',
+    )
+    expect(screen.getByText('Body, decrypted')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Response body, decrypted' }).textContent).toContain('"eyJ.sd.jwt~"')
+  })
+
+  it('shows no plaintext for a body sent in clear', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('https://issuer.example/token'))
+    expect(screen.queryByText('Body before encryption')).toBeNull()
+    expect(screen.queryByText('Body, decrypted')).toBeNull()
+  })
+
   it('labels tokens and base64 bodies as such', async () => {
     setup(
       exchange({

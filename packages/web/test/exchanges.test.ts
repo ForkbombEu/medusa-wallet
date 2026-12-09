@@ -163,6 +163,11 @@ describe('log', () => {
       label: 'JWT',
       text: 'eyJ.eyJ.sig',
     })
+    expect(describeBody(part('eyJ..aXY.Y3Q.dGFn', 'application/jwt'))).toEqual({
+      kind: 'jwt',
+      label: 'JWE',
+      text: 'eyJ..aXY.Y3Q.dGFn',
+    })
     expect(describeBody(part('eyJ.eyJ.sig~WyJ~', 'application/dc+sd-jwt'))).toMatchObject({
       kind: 'jwt',
       label: 'SD-JWT',
