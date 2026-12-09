@@ -1,9 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
-import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   type Credential,
@@ -12,7 +10,7 @@ import {
   type ProofType,
   type ResolvedOffer,
   type Wallet,
-} from '../src/index.js'
+} from '../../src/index.js'
 import {
   captureWalletUrl,
   createIssuanceSession,
@@ -22,23 +20,36 @@ import {
   getSessionRequests,
   type IssuerCase,
   type SessionOptions,
-} from './support/capture-wallet.js'
-import { allowsEs256, expectedType, type Flow } from './support/issuer-matrix.js'
-import { type NegativeScenario, negativeScenarios } from './support/negative-scenarios.js'
-import { representativeCases, type SessionVariant, variantsFor } from './support/session-variants.js'
+} from './capture-wallet.js'
+import { allowsEs256, expectedType, type Flow } from './issuer-matrix.js'
+import { type NegativeScenario, negativeScenarios } from './negative-scenarios.js'
+import { type Format, representativeCases, type SessionVariant, variantsFor } from './session-variants.js'
+
+/**
+ * What the `issuers-*.e2e.test.ts` files share: the combinations capture-wallet publishes and the flows each
+ * test runs against it. Each file is its own Vitest process, so they run in parallel; each test opens its own
+ * wallet and creates its own capture-wallet session, so no state crosses files.
+ */
+
+/** Whether a wallet may talk plain HTTP: only to a local capture-wallet. */
+export const allowInsecureHttp = captureWalletUrl?.startsWith('http://') ?? false
 
 // Discovered at collection time so each combination is its own test: a new capture-wallet issuer or
-// configuration is exercised without touching this file.
-const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
-const issuerIds = [...new Set(cases.map((issuerCase) => issuerCase.issuerId))]
-const representatives = representativeCases(cases)
-const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
+// configuration is exercised without touching the test files.
+export const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
+export const representatives = representativeCases(cases)
+/** The representatives as `[configurationId, representative]` rows, for `describe.each('%s')`. */
+export const representativeRows = representatives.map(
+  (representative) => [representative.configurationId, representative] as const,
+)
+export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
 // Every runnable combination that also offers the attestation proof type, run once more with it.
-const attestationCases = cases.filter(
+export const attestationCases = cases.filter(
   (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
 )
 
-describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
+/** Opens a fresh Node.js wallet in its own temporary directory before each test of the enclosing describe. */
+export function useNodeWallet(): () => Wallet {
   let dir: string
   let wallet: Wallet
 
@@ -46,7 +57,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-e2e-'))
     wallet = await openWallet({
       platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
-      allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
+      allowInsecureHttp,
     })
   })
   afterEach(async () => {
@@ -54,127 +65,37 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  it('publishes at least one combination medusa can run', () => {
-    expect(cases.filter((issuerCase) => !issuerCase.skipReason)).not.toEqual([])
-  })
+  return () => wallet
+}
 
-  describe.each(issuerIds)('%s', (issuerId) => {
-    for (const issuerCase of cases.filter((candidate) => candidate.issuerId === issuerId)) {
+/** One describe per issuer, one test per configuration over `flow`: the per-issuer suite, split by flow across files. */
+export function describeIssuerCases(flow: Flow, wallet: () => Wallet): void {
+  const flowCases = cases.filter((issuerCase) => issuerCase.flow === flow)
+  describe.each([...new Set(flowCases.map((issuerCase) => issuerCase.issuerId))])('%s', (issuerId) => {
+    for (const issuerCase of flowCases.filter((candidate) => candidate.issuerId === issuerId)) {
       const name = `${issuerCase.configurationId} via ${issuerCase.flow}`
       if (issuerCase.skipReason) {
         it.skip(`${name}: ${issuerCase.skipReason}`, () => {})
         continue
       }
-      it(name, () => receivesAndStores(wallet, issuerCase))
+      it(name, () => receivesAndStores(wallet(), issuerCase))
     }
   })
+}
 
-  describe('attestation proof type', () => {
-    it('is offered by at least one combination', () => {
-      expect(attestationCases).not.toEqual([])
-    })
+/** Every session variant of `format` on its representative configuration, split by format across files. */
+export function describeSessionVariants(format: Format, wallet: () => Wallet): void {
+  describe.each(representativeRows.filter(([, representative]) => representative.configuration.format === format))(
+    '%s',
+    (_configurationId, representative) => {
+      for (const variant of variantsFor(representative.configuration.format)) {
+        it(variant.name, () => receivesVariant(wallet(), representative, variant))
+      }
+    },
+  )
+}
 
-    for (const issuerCase of attestationCases) {
-      it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
-        receivesAndStores(wallet, issuerCase, {}, { proofType: 'attestation' }))
-    }
-  })
-
-  describe('session options', () => {
-    it('has a representative configuration for each format', () => {
-      expect(representatives.map((representative) => representative.configuration.format)).toEqual([
-        'dc+sd-jwt',
-        'mso_mdoc',
-      ])
-    })
-
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        for (const variant of variantsFor(representative.configuration.format)) {
-          it(variant.name, () => receivesVariant(wallet, representative, variant))
-        }
-      },
-    )
-  })
-
-  // The browser platform has no proxy here: Node has no CORS, so requests go direct.
-  describe('browser platform', () => {
-    let browserWallet: Wallet
-
-    beforeEach(async () => {
-      browserWallet = await openWallet({
-        platform: browserPlatform({ indexedDB: new IDBFactory() }),
-        allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
-      })
-    })
-    afterEach(async () => {
-      await browserWallet.close()
-    })
-
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        it('receives and stores the credential', () => receivesAndStores(browserWallet, representative))
-        it('tells the issuer when the credential is deleted, if asked to', () =>
-          deletesAndNotifies(browserWallet, representative))
-        it('receives it encrypted', () => receivesEncrypted(browserWallet, representative))
-      },
-    )
-  })
-
-  // capture-wallet's access tokens live 10 minutes and come with no refresh token: delete right after receiving.
-  describe('deleting a received credential', () => {
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        it('tells the issuer only if asked to, and keeps the log of it', () =>
-          deletesAndNotifies(wallet, representative))
-      },
-    )
-  })
-
-  // capture-wallet's issuers advertise credential request and response encryption, optional: medusa encrypts on demand.
-  describe('encryption', () => {
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        for (const flow of ['pre_authorized_code', 'authorization_code'] as const) {
-          it(`encrypts the credential request and response via ${flow}`, () =>
-            receivesEncrypted(wallet, { ...representative, flow }))
-        }
-      },
-    )
-  })
-
-  // capture-wallet grants credential_identifiers when the wallet sends authorization_details (at PAR or the token endpoint).
-  describe('credential identifiers', () => {
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        for (const flow of ['pre_authorized_code', 'authorization_code'] as const) {
-          it(`sends authorization_details and requests the credential_identifier via ${flow}`, () =>
-            receivesByIdentifier(wallet, { ...representative, flow }))
-        }
-      },
-    )
-  })
-
-  describe('misbehaving issuer', () => {
-    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
-      '%s',
-      (_configurationId, representative) => {
-        for (const scenario of negatives.filter((candidate) =>
-          (candidate.formats as string[]).includes(representative.configuration.format),
-        )) {
-          it(`refuses ${scenario.name}`, () => refuses(wallet, representative, scenario))
-        }
-      },
-    )
-  })
-})
-
-async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: NegativeScenario): Promise<void> {
+export async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: NegativeScenario): Promise<void> {
   const flow = scenario.flow ?? 'pre_authorized_code'
   const session = await createIssuanceSession({
     issuer_configuration_id: issuerCase.issuerId,
@@ -214,7 +135,7 @@ async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: Negativ
 }
 
 // By default a delete tells the issuer nothing; with notifyIssuer it sends credential_deleted.
-async function deletesAndNotifies(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+export async function deletesAndNotifies(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
   const quiet = await receivesAndStores(wallet, issuerCase)
   expect(await wallet.credentials.delete(quiet.credential?.id ?? '')).toBeUndefined()
   expect(await wallet.exchanges.list()).toEqual([])
@@ -266,7 +187,7 @@ async function receive(
   return wallet.issuance.receiveWithAuthorization(offer, options)
 }
 
-async function receivesAndStores(
+export async function receivesAndStores(
   wallet: Wallet,
   issuerCase: IssuerCase,
   options: SessionOptions = {},
@@ -339,7 +260,7 @@ async function receivesAndStores(
 
 // The log keeps the JWEs as sent and received with their plaintext; capture-wallet saw an encrypted request asking for
 // an encrypted response, and answered with one.
-async function receivesEncrypted(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+export async function receivesEncrypted(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
   const { credential, exchange, sessionId } = await receivesAndStores(wallet, issuerCase, {}, { encrypt: true })
 
   const [message, ...more] =
@@ -372,7 +293,7 @@ async function receivesEncrypted(wallet: Wallet, issuerCase: IssuerCase): Promis
 
 // The log shows authorization_details as sent and the identifiers the token response granted; capture-wallet received a
 // credential request naming the identifier, not the configuration.
-async function receivesByIdentifier(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+export async function receivesByIdentifier(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
   const { exchange, sessionId } = await receivesAndStores(wallet, issuerCase, {}, { authorizationDetails: true })
 
   const sent = [{ type: 'openid_credential', credential_configuration_id: issuerCase.configurationId }]
