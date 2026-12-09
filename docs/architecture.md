@@ -110,4 +110,5 @@ See `SPECS.md` (Frameworks and dependencies). Record here each Credo gap found b
 - `credential_deleted` is opt-in, and works only while the issuance's access token is valid (capture-wallet: 10 minutes): medusa gets no refresh token, so after that the issuer refuses it and the deletion goes ahead with a warning. It also stretches the spec's meaning of the event (see `STANDARDS.md`). Credentials stored before this kept no notification context, so deleting them tells no issuer.
 - `receive` does not prompt for a tx_code on a TTY; pass `--tx-code`.
 - The authorization code flow sends no `state` and supports neither presentation during issuance nor interactive authorization (see `STANDARDS.md`).
+- `authorization_details` never carries `claims`: medusa requests whole configurations (see `STANDARDS.md`).
 - Only `dc+sd-jwt` and `mso_mdoc` responses are stored; W3C formats raise `UnsupportedCredentialError`.
