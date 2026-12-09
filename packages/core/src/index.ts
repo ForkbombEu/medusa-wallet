@@ -6,12 +6,15 @@
  */
 export type { TrustPolicy } from './agent.js'
 export type { CredentialRepository, DeleteOptions } from './credentials/repository.js'
+export type { CredentialStatus, StatusListSigner } from './credentials/status.js'
+export type { StatusName, StatusReference } from './credentials/status-list.js'
 export type { Credential, CredentialFormat } from './credentials/types.js'
 export {
   CredentialNotFoundError,
   IssuanceError,
   MedusaError,
   OfferResolutionError,
+  StatusCheckError,
   TrustAnchorError,
   TxCodeRequiredError,
   type TxCodeSpec,

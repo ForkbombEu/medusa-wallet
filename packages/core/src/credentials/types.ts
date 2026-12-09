@@ -1,3 +1,5 @@
+import type { StatusReference } from './status-list.js'
+
 export type CredentialFormat = 'dc+sd-jwt' | 'mso_mdoc'
 
 /** A credential held by the wallet, decoded into format-independent fields. */
@@ -19,6 +21,11 @@ export interface Credential {
   expiresAt: Date | undefined
   /** When the wallet stored the credential. */
   storedAt: Date
+  /**
+   * The Token Status List entry the credential points at (SD-JWT VC `status.status_list`), when it carries a
+   * well-formed one; `credentials.checkStatus` reads it. The `status` claim also stays in `claims`, as issued.
+   */
+  statusList?: StatusReference
   /** The credential as issued: compact SD-JWT VC or base64url IssuerSigned. */
   raw: string
 }

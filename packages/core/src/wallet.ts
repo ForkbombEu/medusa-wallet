@@ -1,5 +1,6 @@
 import { type AgentOptions, createAgent } from './agent.js'
 import { type CredentialRepository, createCredentialRepository } from './credentials/repository.js'
+import { createStatusChecker } from './credentials/status.js'
 import { WalletOpenError } from './errors.js'
 import { createExchangeRecorder } from './exchanges/recorder.js'
 import { createExchangeStore } from './exchanges/store.js'
@@ -51,7 +52,10 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const store = createExchangeStore(agent)
   const anchors = options.federationTrustAnchors ?? []
   return {
-    credentials: createCredentialRepository(agent, store, createDeletionNotifier(agent, { recorder, store })),
+    credentials: createCredentialRepository(agent, store, {
+      notifyDeleted: createDeletionNotifier(agent, { recorder, store }),
+      checkStatus: createStatusChecker(agent, { recorder, store }),
+    }),
     issuance: createIssuance(agent, {
       recorder,
       store,

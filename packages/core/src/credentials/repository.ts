@@ -8,6 +8,7 @@ import {
   readNotificationContext,
 } from '../issuance/notification.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from './decode.js'
+import type { CheckStatus, CredentialStatus } from './status.js'
 import type { Credential } from './types.js'
 
 export interface DeleteOptions {
@@ -38,13 +39,19 @@ export interface CredentialRepository {
    * trust, validity and status are NOT checked: medusa is a test instrument.
    */
   import(raw: string): Promise<Credential>
+  /**
+   * Fetches the credential's Status List Token afresh, verifies it with the key material it carries, and reports the
+   * status at the credential's index and who signed the list; logged as a `status` exchange. Reports only: the
+   * credential stays stored whatever its status. Throws StatusCheckError when the status cannot be established.
+   */
+  checkStatus(id: string): Promise<CredentialStatus>
 }
 
 /** Without `notifyDeleted`, deleting tells no issuer. */
 export function createCredentialRepository(
   agent: Agent,
   exchanges: ExchangeLog,
-  notifyDeleted?: NotifyDeleted,
+  { notifyDeleted, checkStatus }: { notifyDeleted?: NotifyDeleted; checkStatus: CheckStatus },
 ): CredentialRepository {
   // Credo keeps each format in its own record type; ids are UUIDs, unique across both.
   async function findRecord(id: string): Promise<SdJwtVcRecord | MdocRecord> {
@@ -97,6 +104,10 @@ export function createCredentialRepository(
       const notifications: IssuerNotification[] = []
       if (notifyDeleted) for (const [id, context] of pending) notifications.push(await notifyDeleted(id, context))
       return notifications
+    },
+
+    async checkStatus(id) {
+      return checkStatus(await findRecord(id))
     },
 
     async import(raw) {

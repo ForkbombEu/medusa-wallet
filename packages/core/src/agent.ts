@@ -3,6 +3,7 @@ import {
   ConsoleLogger,
   type GetTrustedIssuersForVerification,
   LogLevel,
+  SdJwtVcService,
   type VerificationSigner,
 } from '@credo-ts/core'
 import { OpenId4VcModule } from '@credo-ts/openid4vc'
@@ -39,12 +40,25 @@ function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<Ve
   }
 }
 
+/**
+ * Credo 0.7.5 checks an SD-JWT VC's status list whenever it verifies one, receipt included: its OpenID4VCI holder
+ * never passes `verifyCredentialStatus`, so a credential whose status list is signed by another chain than the
+ * issuer's, unreachable, or revoked is refused. medusa checks status only on demand (`credentials.checkStatus`), so
+ * its SD-JWT VC verification skips the status unless a caller asks for it.
+ */
+function skipStatusOnVerify(agent: Agent): void {
+  const service = agent.dependencyManager.resolve(SdJwtVcService)
+  const verify = service.verify.bind(service)
+  service.verify = (agentContext, options) =>
+    verify(agentContext, { ...options, verifyCredentialStatus: options.verifyCredentialStatus ?? false })
+}
+
 /** `fetch` replaces the platform's, e.g. to record exchanges; it should call the platform's in turn. */
 export function createAgent(
   { platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions,
   fetch: typeof globalThis.fetch = platform.dependencies.fetch,
 ) {
-  return new Agent({
+  const agent = new Agent({
     config: {
       logger: new ConsoleLogger(LogLevel.Off),
       allowInsecureHttpUrls: allowInsecureHttp,
@@ -53,6 +67,8 @@ export function createAgent(
     dependencies: { ...platform.dependencies, fetch },
     modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
   })
+  skipStatusOnVerify(agent)
+  return agent
 }
 
 export type MedusaAgent = ReturnType<typeof createAgent>
