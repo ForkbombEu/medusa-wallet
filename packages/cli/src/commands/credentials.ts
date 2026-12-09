@@ -38,6 +38,20 @@ export function warnAggregation(io: Io, checked: CredentialStatus): void {
   }
 }
 
+/**
+ * Without status enforced, a status that is not VALID, and what is wrong with a list the status could still be read
+ * from, are reported and warned about, never a failure: the credential stays in the wallet. With it, core fails the
+ * check instead, and only SHOULD-level warnings get here.
+ */
+export function warnNotValid(io: Io, checked: CredentialStatus): void {
+  if (checked.status !== 'VALID') {
+    io.stderr(
+      `warning: the credential's status is ${checked.status} (0x${checked.value.toString(16).padStart(2, '0')})\n`,
+    )
+  }
+  for (const warning of checked.warnings ?? []) io.stderr(`warning: ${warning}\n`)
+}
+
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
   id,
   format,
@@ -87,6 +101,7 @@ export function registerCredentials(program: Command, io: Io): void {
     .action(async (id: string, options: { aggregation?: boolean }) => {
       const aggregation = Boolean(options.aggregation)
       const checked = await withWallet(io, flags(), (wallet) => wallet.credentials.checkStatus(id, { aggregation }))
+      warnNotValid(io, checked)
       warnUnlinkedSigner(io, checked)
       if (aggregation) warnAggregation(io, checked)
       io.stdout(toJson(checked))

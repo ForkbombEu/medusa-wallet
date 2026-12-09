@@ -164,7 +164,7 @@ describe('issuer trust note', () => {
     expect(trustNote(trust as IssuerTrust, 'e-1')).toBe(line)
   })
 
-  it('comes before the notification warning, from the exchange that stored the credential', async () => {
+  it('comes before the status and notification warnings, from the exchange that stored the credential', async () => {
     let stderr = ''
     const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
     const exchange: Exchange = {
@@ -175,6 +175,12 @@ describe('issuer trust note', () => {
       credentialIds: ['cred-1'],
       issuerTrust: trusted,
       steps: [
+        {
+          name: 'status',
+          startedAt: '2026-05-20T12:00:00.500Z',
+          messages: [],
+          error: { name: 'StatusListWarning', message: "The credential's status is INVALID (0x01)" },
+        },
         {
           name: 'notification',
           startedAt: '2026-05-20T12:00:01.000Z',
@@ -187,7 +193,12 @@ describe('issuer trust note', () => {
       { id: 'cred-1' } as Credential,
     ])
     expect(stderr).toBe(
-      'trust: trusted via https://federation.credimi.io (exchanges show stored)\nwarning: the issuer was not notified: refused (exchanges show stored)\n',
+      [
+        'trust: trusted via https://federation.credimi.io (exchanges show stored)',
+        "warning: status: The credential's status is INVALID (0x01) (exchanges show stored)",
+        'warning: the issuer was not notified: refused (exchanges show stored)',
+        '',
+      ].join('\n'),
     )
   })
 })

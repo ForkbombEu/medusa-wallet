@@ -14,6 +14,8 @@ export interface WalletFlags {
   federation?: boolean
   /** `--config-file <file>`: the user config, over the defaults. */
   configFile?: string
+  /** True with `--enforce-status`, false with `--no-enforce-status`; the config's `status.enforce` otherwise. */
+  enforceStatus?: boolean
 }
 
 export class UsageError extends Error {
@@ -145,6 +147,7 @@ export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wa
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,
     federationTrustAnchors,
+    enforceStatus: flags.enforceStatus ?? config.status.enforce,
   })
   try {
     return await use(wallet)

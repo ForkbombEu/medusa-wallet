@@ -71,55 +71,151 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
   it.each([
     ['an SD-JWT VC', 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof', { format: 'jwt', method: 'x5c' }],
     ['an mdoc', 'urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof', { format: 'cwt', method: 'x5chain' }],
-  ])('checks the status of %s, and again after the issuer revoked it', async (_name, configuration, expected) => {
+  ])(
+    'checks the status of %s on receipt and on demand, and keeps it once the issuer revoked it',
+    async (_name, configuration, expected) => {
+      const session = await createIssuanceSession({
+        issuer_configuration_id: 'eu-pid-jwt-proof-only',
+        credential_configuration_id: configuration,
+        flow: 'pre_authorized_code',
+        status_list_enabled: true,
+      })
+
+      // Receiving checks the status: VALID, from a list that follows the draft, so no warning.
+      const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
+      expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
+      expect(received.code).toBe(0)
+      const [credential] = JSON.parse(received.stdout) as Array<{
+        id: string
+        statusList?: unknown
+        statusOnReceipt?: unknown
+      }>
+      const [reference] = (await getSession(session.session_id)).status_list_references ?? []
+      expect(credential?.statusList).toEqual({ uri: reference?.uri, idx: reference?.idx })
+      // capture-wallet's Status List service signs with a certificate of its own: reported, never a warning on receipt.
+      expect(credential?.statusOnReceipt).toMatchObject({
+        enforced: false,
+        status: 'VALID',
+        signerLinkedToIssuer: false,
+        warnings: [],
+      })
+
+      const check = async (...options: string[]) => {
+        const result = await runCli([...httpFlags, 'credentials', 'status', credential?.id ?? '', ...options], env)
+        expect(result.code).toBe(0)
+        return { stderr: result.stderr, checked: JSON.parse(result.stdout) as Record<string, unknown> }
+      }
+      const unlinked = "warning: the status list is not signed by the credential's issuer key: [^\\n]*\\n"
+      // Its lists carry an aggregation_uri, which lists every list of the service, this one included.
+      const first = await check('--aggregation')
+      expect(first.stderr).toMatch(new RegExp(`^${unlinked}$`))
+      expect(first.checked.aggregation).toMatchObject({
+        source: 'status_list',
+        statusLists: expect.arrayContaining([reference?.uri]),
+      })
+      expect(first.checked).toMatchObject({
+        status: 'VALID',
+        value: 0,
+        idx: reference?.idx,
+        uri: reference?.uri,
+        signer: { method: expected.method, subject: expect.any(String) },
+        signerLinkedToIssuer: false,
+        list: { format: expected.format },
+        warnings: [],
+      })
+
+      await revokeSession(session.session_id)
+      // The service serves the list with a max-age: only a fresh fetch sees the revocation. Without status enforced it
+      // is a warning, and the credential stays stored.
+      const revoked = await check()
+      expect(revoked.checked).toMatchObject({ status: 'INVALID', value: 1 })
+      expect(revoked.stderr).toMatch(
+        new RegExp(`^warning: the credential's status is INVALID \\(0x01\\)\\n${unlinked}$`),
+      )
+      expect((await runCli(['credentials', 'show', credential?.id ?? ''], env)).code).toBe(0)
+
+      // Enforced, the same check fails, as a relying party must refuse a revoked credential; checking never deletes.
+      const enforced = await runCli(
+        [...httpFlags, '--enforce-status', 'credentials', 'status', credential?.id ?? ''],
+        env,
+      )
+      expect(enforced).toMatchObject({ code: 1, stdout: '' })
+      expect(enforced.stderr).toMatch(
+        /^error: StatusNotValidError: Status is enforced, and the credential's status is INVALID \(0x01\) in \S+ at index \d+ \(exchanges show [\w-]+\)\n$/,
+      )
+      expect((await runCli(['credentials', 'show', credential?.id ?? ''], env)).code).toBe(0)
+
+      const checks = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout) as Exchange[]
+      expect(checks.map(({ status, credentialIds }) => ({ status, credentialIds }))).toEqual([
+        { status: 'failed', credentialIds: [credential?.id] },
+        { status: 'succeeded', credentialIds: [credential?.id] },
+        { status: 'succeeded', credentialIds: [credential?.id] },
+      ])
+    },
+  )
+
+  it('with --enforce-status, receives a VALID mdoc, checked on receipt in the issuance log', async () => {
     const session = await createIssuanceSession({
       issuer_configuration_id: 'eu-pid-jwt-proof-only',
-      credential_configuration_id: configuration,
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof',
       flow: 'pre_authorized_code',
       status_list_enabled: true,
     })
 
-    // Receiving does not check the status: the list is signed by another chain than the credential.
+    const received = await runCli([...httpFlags, '--enforce-status', 'receive', session.deeplink], env)
+
+    expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
+    expect(received.code).toBe(0)
+    expect(JSON.parse(received.stdout)).toMatchObject([{ statusOnReceipt: { enforced: true, status: 'VALID' } }])
+    const [issuance] = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'issuance'], env)).stdout) as Exchange[]
+    const shown = JSON.parse((await runCli(['exchanges', 'show', issuance?.id ?? ''], env)).stdout) as Exchange
+    const names = shown.steps.map((step) => step.name)
+    expect(names.indexOf('status')).toBeGreaterThan(names.indexOf('issuance'))
+    expect(names.indexOf('status')).toBeLessThan(names.indexOf('storage'))
+    const statusStep = shown.steps.find((step) => step.name === 'status')
+    expect(statusStep?.messages[0]?.request.headers.accept).toBe('application/statuslist+cwt')
+    expect(statusStep?.messages[0]?.response?.status).toBe(200)
+    expect(statusStep?.error).toBeUndefined()
+    await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+  })
+
+  // capture-wallet's `negative_index` issues a credential whose reference has idx -1, which the draft forbids (§6.2).
+  const malformed = () =>
+    createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'pre_authorized_code',
+      status_list_enabled: true,
+      status_reference: 'negative_index',
+    })
+
+  it('stores a credential whose status reference is malformed, and warns', async () => {
+    const session = await malformed()
+
     const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
-    expect(received).toMatchObject({ code: 0, stderr: '' })
-    const [credential] = JSON.parse(received.stdout) as Array<{ id: string; statusList?: unknown }>
-    const [reference] = (await getSession(session.session_id)).status_list_references ?? []
-    expect(credential?.statusList).toEqual({ uri: reference?.uri, idx: reference?.idx })
 
-    const check = async (...options: string[]) => {
-      const result = await runCli([...httpFlags, 'credentials', 'status', credential?.id ?? '', ...options], env)
-      expect(result.code).toBe(0)
-      // capture-wallet's Status List service signs with a certificate of its own.
-      expect(result.stderr).toMatch(/^warning: the status list is not signed by the credential's issuer key: [^\n]*\n$/)
-      return JSON.parse(result.stdout) as Record<string, unknown>
-    }
-    // Its lists carry an aggregation_uri, which lists every list of the service, this one included.
-    const first = await check('--aggregation')
-    expect(first.aggregation).toMatchObject({
-      source: 'status_list',
-      statusLists: expect.arrayContaining([reference?.uri]),
-    })
-    expect(first).toMatchObject({
-      status: 'VALID',
-      value: 0,
-      idx: reference?.idx,
-      uri: reference?.uri,
-      signer: { method: expected.method, subject: expect.any(String) },
-      signerLinkedToIssuer: false,
-      list: { format: expected.format },
-    })
+    expect(received.code).toBe(0)
+    expect(received.stderr).toMatch(
+      /^trust: [^\n]+\nwarning: status: The credential's status list reference is malformed: [^\n]* \(exchanges show [\w-]+\)\n$/,
+    )
+    expect(JSON.parse((await runCli(['credentials', 'list'], env)).stdout)).toHaveLength(1)
+    await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+  })
 
-    await revokeSession(session.session_id)
-    // The service serves the list with a max-age: only a fresh fetch sees the revocation.
-    expect(await check()).toMatchObject({ status: 'INVALID', value: 1 })
+  it('with --enforce-status, refuses a credential whose status reference is malformed and stores nothing', async () => {
+    const session = await malformed()
 
-    const checks = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout) as Exchange[]
-    expect(checks.map(({ status, credentialIds }) => ({ status, credentialIds }))).toEqual([
-      { status: 'succeeded', credentialIds: [credential?.id] },
-      { status: 'succeeded', credentialIds: [credential?.id] },
-    ])
-    // Still stored, revoked or not.
-    expect((await runCli(['credentials', 'show', credential?.id ?? ''], env)).code).toBe(0)
+    const received = await runCli([...httpFlags, '--enforce-status', 'receive', session.deeplink], env)
+
+    // A receive that fails prints its error alone; its exchange still holds the issuer trust.
+    expect(received).toMatchObject({ code: 1, stdout: '' })
+    expect(received.stderr).toMatch(
+      /^error: IssuanceError: Status is enforced, and nothing was stored: The credential's status list reference is malformed: [^\n]*\n$/,
+    )
+    expect((await runCli(['credentials', 'list'], env)).stdout).toBe('[]\n')
+    const [issuance] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
+    expect(issuance).toMatchObject({ kind: 'issuance', status: 'failed', error: { name: 'IssuanceError' } })
+    await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_failure'])
   })
 
   // The credential request and response as sent: the log shows each JWE with its plaintext.

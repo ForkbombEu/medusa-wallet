@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { IssuanceError, MedusaError, StatusCheckError } from '@medusa-wallet/core'
+import { IssuanceError, MedusaError, StatusCheckError, StatusNotValidError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
@@ -31,6 +31,11 @@ export function createProgram(io: Io = processIo): Command {
     )
     .option('--no-federation', 'skip the issuer federation trust check')
     .option(
+      '--enforce-status',
+      'enforce credential status as the Token Status List draft has a relying party do: refuse a credential whose status is not VALID or whose status list breaks a MUST, on receipt and on check (default: config status.enforce, else off: warn only)',
+    )
+    .option('--no-enforce-status', 'only warn about credential status, whatever the config says')
+    .option(
       '--config-file <file>',
       'the one JSON config file over the defaults (else env MEDUSA_WALLET_CONFIG, else <wallet-dir>/config.json; flags win over it)',
     )
@@ -57,7 +62,9 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
     }
     if (error instanceof MedusaError) {
       const logged =
-        error instanceof StatusCheckError && error.exchangeId ? ` (exchanges show ${error.exchangeId})` : ''
+        (error instanceof StatusCheckError || error instanceof StatusNotValidError) && error.exchangeId
+          ? ` (exchanges show ${error.exchangeId})`
+          : ''
       io.stderr(`error: ${error.name}: ${error.message}${logged}\n`)
       if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
