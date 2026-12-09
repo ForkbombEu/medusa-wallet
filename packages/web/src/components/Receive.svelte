@@ -86,6 +86,8 @@ const proofOptions = $derived(proofType === '' ? {} : { proofType })
 let unnotified = $state.raw<Warning | undefined>()
 /** What the issuer's federation trust chain said of it, with the log of the issuance that stored the credentials. */
 let issuerTrust = $state.raw<{ trust: IssuerTrustResult; log: string } | undefined>()
+/** What the status check on receipt found wrong, with the log of the issuance: the credentials are stored anyway. */
+let statusWarning = $state.raw<Warning | undefined>()
 
 function reset() {
   offer = undefined
@@ -101,6 +103,7 @@ function reset() {
   failedLog = undefined
   unnotified = undefined
   issuerTrust = undefined
+  statusWarning = undefined
 }
 
 // core runs exchanges one at a time and stores each before the flow returns, so the newest one is the one that failed.
@@ -129,6 +132,11 @@ async function checkNotification(credentials: Credential[]) {
     const failed = stored?.steps.find((step) => step.name === 'notification')?.error
     if (stored && failed && received === credentials) {
       unnotified = { message: failed.message, log: links.log(stored.kind, stored.id) }
+    }
+    // Nor does a status problem found on receipt without status enforced: core leaves it on the `status` step.
+    const status = stored?.steps.find((step) => step.name === 'status')?.error
+    if (stored && status && received === credentials) {
+      statusWarning = { message: status.message, log: links.log(stored.kind, stored.id) }
     }
   } catch {
     // No warning, then: the credentials are stored either way.
@@ -447,6 +455,12 @@ const txHint = $derived.by(() => {
         <a href={links.issuances}>See all issuances ↗</a>
       </Alert>
       {#if issuerTrust}<IssuerTrust trust={issuerTrust.trust} log={issuerTrust.log} />{/if}
+      {#if statusWarning}
+        <Alert variant="warning" title="The status check on receipt warned">
+          <span class="error-message">{statusWarning.message}</span>
+          <a href={statusWarning.log}>See the exchange log ↗</a>
+        </Alert>
+      {/if}
       <NotificationWarning warnings={unnotified ? [unnotified] : []} />
     {/if}
   </div>

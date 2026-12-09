@@ -10,6 +10,11 @@ export interface Settings {
   federation: boolean
   /** The federation's trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
   trustAnchors: readonly FederationTrustAnchor[]
+  /**
+   * Enforce credential status (core `enforceStatus`): refuse a credential whose status is not Valid or whose status
+   * list breaks a MUST of the Token Status List draft, on receipt and on check. Off, the wallet only warns.
+   */
+  enforceStatus: boolean
 }
 
 // First-run values and Restore defaults come from `@medusa-wallet/config`, the defaults the CLI starts from too.
@@ -20,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInsecureHttp: false,
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
+  enforceStatus: defaults.status.enforce,
 }
 
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */
@@ -42,13 +48,14 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, federation, trustAnchors } = stored as Record<string, unknown>
+    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, enforceStatus } = stored as Record<string, unknown>
     const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
       allowInsecureHttp: insecure,
       federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
+      enforceStatus: typeof enforceStatus === 'boolean' ? enforceStatus : DEFAULT_SETTINGS.enforceStatus,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

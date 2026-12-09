@@ -1,4 +1,4 @@
-import { type CredentialStatus, StatusCheckError, WalletOpenError } from '@medusa-wallet/core'
+import { type CredentialStatus, StatusCheckError, StatusNotValidError, WalletOpenError } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,11 @@ describe('CredentialDetail', () => {
     wallet.stub.get.mockResolvedValue(found)
     wallet.stub.exchanges.list.mockResolvedValue(logged)
     const deleted: string[] = []
-    render(CredentialDetail, { id: found.id, getWallet: wallet.getWallet, ondeleted: () => deleted.push(found.id) })
+    render(CredentialDetail, {
+      id: found.id,
+      getWallet: wallet.getWallet,
+      ondeleted: () => deleted.push(found.id),
+    })
     return { ...wallet, deleted }
   }
 
@@ -198,10 +202,12 @@ describe('CredentialDetail', () => {
 
       expect(stub.checkStatus).toHaveBeenCalledWith('cred-1', { aggregation: false })
       const section = statusSection()
-      expect(await within(section).findByText('Invalid (revoked)', { exact: false })).toBeTruthy()
+      expect(await within(section).findByText('Invalid (revoked)', { exact: false, selector: 'dd' })).toBeTruthy()
       expect(within(section).getByText('0x01')).toBeTruthy()
       expect(within(section).getAllByText('CN=Status List', { exact: false }).length).toBeGreaterThan(0)
       expect(within(section).getByText("The status list is not signed by the issuer's key")).toBeTruthy()
+      // Reported and warned about, never a failure.
+      expect(within(section).getByText('The credential is not Valid')).toBeTruthy()
       expect(within(section).getByText('22 May 2026, 10:01')).toBeTruthy()
       const log = within(section).getByRole('link', { name: 'See the exchange log ↗' })
       expect(log.getAttribute('href')).toBe('#/statuses/st-1/log')
@@ -215,9 +221,22 @@ describe('CredentialDetail', () => {
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Check status' }))
 
-      expect(await within(statusSection()).findByText('Valid', { exact: false })).toBeTruthy()
+      expect(await within(statusSection()).findByText('Valid', { exact: false, selector: 'dd' })).toBeTruthy()
       expect(within(statusSection()).getByText('0x00')).toBeTruthy()
       expect(screen.queryByText("The status list is not signed by the issuer's key")).toBeNull()
+      expect(screen.queryByText('The credential is not Valid')).toBeNull()
+    })
+
+    it('lists what is wrong with a list the status was read from', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockResolvedValue(
+        checked({ warnings: ['the Status List Token expired at 2026-05-22T09:00:00.000Z'] }),
+      )
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      const title = await within(statusSection()).findByText('The status list does not follow the draft')
+      expect(title.closest('.alert')?.textContent).toContain('expired at 2026-05-22T09:00:00.000Z')
     })
 
     it('shows why a check failed, with the answer and the log of the attempt', async () => {
@@ -236,6 +255,40 @@ describe('CredentialDetail', () => {
         '#/statuses/st-2/log',
       )
     })
+    it('fails a check with status enforced when the status is not Valid, with the log of the check', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockRejectedValue(new StatusNotValidError(checked({ exchangeId: 'st-3' })))
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      const alert = await within(statusSection()).findByRole('alert')
+      expect(alert.textContent).toContain('StatusNotValidError')
+      expect(alert.textContent).toContain("Status is enforced, and the credential's status is INVALID (0x01)")
+      expect(within(statusSection()).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+        '#/statuses/st-3/log',
+      )
+    })
+
+    it('shows what the check on receipt found, and its warnings', async () => {
+      const statusOnReceipt = {
+        checkedAt: new Date(2026, 4, 22, 9, 30),
+        enforced: false,
+        status: 'INVALID' as const,
+        value: 1,
+        signerLinkedToIssuer: false,
+        warnings: ["The credential's status is INVALID (0x01) in https://status.example/lists/1 at index 7"],
+      }
+      setup(credential({ statusList, statusOnReceipt }))
+      await screen.findByRole('button', { name: 'Check status' })
+
+      const section = statusSection()
+      expect(within(section).getByText('On receipt').nextElementSibling?.textContent).toMatch(
+        /^\s*Invalid \(revoked\),\s*22 May 2026, 09:30\s*$/,
+      )
+      const title = within(section).getByText('The status check on receipt warned')
+      expect(title.closest('.alert')?.textContent).toContain('status is INVALID (0x01)')
+    })
+
     it("lists the issuer's status lists when asked for the aggregation", async () => {
       const { stub } = setup(credential({ statusList }))
       const aggregationUri = 'https://status.example/aggregation'

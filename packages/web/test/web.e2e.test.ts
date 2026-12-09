@@ -409,10 +409,11 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
   }, 90_000)
 
   // The status list is fetched through the proxy, afresh on each check: the revocation shows at once.
-  it('checks the status of a received credential, and again after the issuer revoked it', async () => {
+  it('checks the status of a received credential on receipt and on demand, warning or, enforced, failing', async () => {
     const session = await createSession('pre_authorized_code', SESSION, { status_list_enabled: true })
     await page.goto(`${appUrl}#/receive`)
     await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    // Checked on receipt, always, through the proxy: Valid, so no warning.
     await page.getByRole('button', { name: 'Receive', exact: true }).click()
     const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
     await outcome.first().waitFor({ timeout: 60_000 })
@@ -420,6 +421,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     if (await alert.count()) {
       expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
     }
+    expect(await page.getByText('The status check on receipt warned').count()).toBe(0)
 
     await page.getByRole('link', { name: 'See all issuances ↗' }).click()
     const table = page.getByRole('table', { name: 'Issuances' })
@@ -427,6 +429,8 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await table.locator('tbody tr').first().getByRole('link', { name: 'urn:eudi:pid:1', exact: true }).click()
     const status = page.getByRole('region', { name: 'Status' })
     const check = status.getByRole('button', { name: 'Check status' })
+    await check.waitFor()
+    expect(await status.locator('dt', { hasText: 'On receipt' }).locator('xpath=..').textContent()).toContain('Valid')
     // The service's lists carry an aggregation_uri, fetched through the proxy too.
     // The switch's input is visually hidden (DESIGN.md): the label toggles it.
     await status.locator('label.switch', { hasText: "Also list the issuer's status lists (aggregation)" }).click()
@@ -448,9 +452,32 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     })
     expect(revoked.ok).toBe(true)
     await check.click()
-    await status.getByText('0x01').waitFor({ timeout: 30_000 })
+    await status.getByText('0x01', { exact: true }).waitFor({ timeout: 30_000 })
     expect(await status.textContent()).toContain('Invalid (revoked)')
+    // Reported and warned about, never a failure, while status is not enforced.
     expect(await status.getByRole('alert').count()).toBe(0)
+    expect(await status.getByText('The credential is not Valid').count()).toBe(1)
+    const credentialPage = page.url()
+
+    // Enforced from Settings, the same check fails, as a relying party must refuse a revoked credential.
+    await page.goto(`${appUrl}#/settings`)
+    await page.locator('label.switch', { hasText: 'Enforce credential status' }).click()
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByText('Settings saved').waitFor()
+    await page.goto(credentialPage)
+    await check.click()
+    await status.getByRole('alert').waitFor({ timeout: 30_000 })
+    const refused = await status.getByRole('alert').textContent()
+    expect(refused).toContain('StatusNotValidError')
+    expect(refused).toContain("Status is enforced, and the credential's status is INVALID (0x01)")
+    await page.goto(`${appUrl}#/settings`)
+    await page.locator('label.switch', { hasText: 'Enforce credential status' }).click()
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByText('Settings saved').waitFor()
+    await page.goto(credentialPage)
+    await status.locator('label.switch', { hasText: "Also list the issuer's status lists (aggregation)" }).click()
+    await check.click()
+    await status.getByText('0x01', { exact: true }).waitFor({ timeout: 30_000 })
 
     await status.getByRole('link', { name: 'See the exchange log ↗' }).click()
     await page.getByRole('heading', { level: 2, name: 'Status list' }).waitFor()
@@ -459,5 +486,5 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.locator('summary', { hasText: /GET .*token_status_list\/aggregation/ }).textContent()).toMatch(
       /200/,
     )
-  }, 90_000)
+  }, 120_000)
 })

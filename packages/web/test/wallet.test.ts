@@ -25,6 +25,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   allowInsecureHttp: false,
   federation: true,
   trustAnchors: [anchor],
+  enforceStatus: false,
   ...more,
 })
 
@@ -49,7 +50,14 @@ describe('createWalletSource', () => {
       platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' }, dependencies: { fetch: platformFetch } },
       allowInsecureHttp: true,
       federationTrustAnchors: [anchor],
+      enforceStatus: false,
     })
+  })
+
+  it('opens the wallet with credential status enforced when the setting is on', async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    await createWalletSource(() => settings('', { enforceStatus: true })).get()
+    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ enforceStatus: true }))
   })
 
   it('gives the wallet no trust anchor when the federation check is off', async () => {

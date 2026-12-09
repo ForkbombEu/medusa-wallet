@@ -5,6 +5,7 @@ import {
   type Exchange,
   type IssuerNotification,
   StatusCheckError,
+  StatusNotValidError,
 } from '@medusa-wallet/core'
 import { exchangesOf, issuerNotice } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
@@ -46,7 +47,10 @@ let askedAggregation = $state(false)
 /** The log of the last check, failed ones included when a request went out. */
 const statusLog = $derived.by(() => {
   const exchangeId =
-    checked?.exchangeId ?? (statusError instanceof StatusCheckError ? statusError.exchangeId : undefined)
+    checked?.exchangeId ??
+    (statusError instanceof StatusCheckError || statusError instanceof StatusNotValidError
+      ? statusError.exchangeId
+      : undefined)
   return exchangeId === undefined ? undefined : links.log('status', exchangeId)
 })
 
@@ -186,14 +190,29 @@ async function remove() {
         </div>
         <div class="section-intro-description">
           <p>
-            What the credential's Token Status List says right now, fetched afresh on each check. The wallet only
-            reports it: the credential stays here whatever its status.
+            What the credential's Token Status List says right now, fetched afresh on each check. The wallet warns when
+            it is not Valid; with credential status enforced (Settings), such a status, or a status list that breaks a
+            MUST of the draft, fails the check. The credential stays here whatever its status.
           </p>
         </div>
       </header>
 
       {#if statusError}
         <ErrorAlert error={statusError} ondismiss={() => (statusError = undefined)} />
+      {/if}
+      {#if checked && checked.status !== 'VALID'}
+        <Alert variant="warning" title="The credential is not Valid">
+          Its status list says {STATUS_NAME_LABELS[checked.status]} ({formatStatusValue(checked.value)}). It stays in
+          the wallet.
+        </Alert>
+      {/if}
+      {#if checked && checked.warnings.length > 0}
+        <Alert variant="warning" title="The status list does not follow the draft">
+          {#each checked.warnings as warning (warning)}
+            <span class="error-message">{warning}</span>
+          {/each}
+          The status above was read from it all the same.
+        </Alert>
       {/if}
       {#if checked?.aggregation?.error}
         <Alert variant="warning" title="The status list aggregation could not be fetched">
@@ -206,8 +225,29 @@ async function remove() {
         </Alert>
       {/if}
 
+      {#if credential.statusOnReceipt && credential.statusOnReceipt.warnings.length > 0}
+        <Alert variant="warning" title="The status check on receipt warned">
+          {#each credential.statusOnReceipt.warnings as warning (warning)}
+            <span class="error-message">{warning}</span>
+          {/each}
+          The credential was stored all the same.
+        </Alert>
+      {/if}
+
       {#if credential.statusList}
         <dl class="kv">
+          {#if credential.statusOnReceipt}
+            <div>
+              <dt>On receipt</dt>
+              <dd>
+                {credential.statusOnReceipt.status ? STATUS_NAME_LABELS[credential.statusOnReceipt.status] : 'Unknown'},
+                <span class="data">{formatDateTime(credential.statusOnReceipt.checkedAt)}</span>{credential
+                  .statusOnReceipt.enforced
+                  ? ', enforced'
+                  : ''}
+              </dd>
+            </div>
+          {/if}
           {#if checked}
             <div>
               <dt>Status</dt>

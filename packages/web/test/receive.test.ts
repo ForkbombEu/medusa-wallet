@@ -478,6 +478,41 @@ describe('Receive', () => {
     )
   })
 
+  it('warns about what the status check on receipt found, the credential stored', async () => {
+    const { stub } = setup()
+    const resolved = offer()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({
+        id: 'stored',
+        credentialIds: ['new id'],
+        steps: [
+          {
+            name: 'status',
+            startedAt: '2026-05-20T12:32:01.000Z',
+            messages: [],
+            error: {
+              name: 'StatusListWarning',
+              message: "The credential's status is INVALID (0x01) in https://status.example/1 at index 3",
+            },
+          },
+        ],
+      }),
+    ])
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    // Core checks on every receipt: there is no option to ask for it.
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
+    const warning = (await screen.findByText('The status check on receipt warned')).closest('.alert') as HTMLElement
+    expect(warning.textContent).toContain('status is INVALID (0x01)')
+    expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/issuances/stored/log',
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('warns when the issuer was not notified, linking to the log of the issuance that stored the credential', async () => {
     const { stub } = setup()
     stub.resolveOffer.mockResolvedValue(offer())

@@ -34,6 +34,8 @@ let allowInsecureHttp = $state(settings.allowInsecureHttp)
 let federation = $state(settings.federation)
 // svelte-ignore state_referenced_locally
 let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAnchors)
+// svelte-ignore state_referenced_locally
+let enforceStatus = $state(settings.enforceStatus)
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 // The add form: an entity identifier and its JWKS, pasted or fetched.
@@ -71,7 +73,9 @@ function edited() {
 function save(event: SubmitEvent) {
   event.preventDefault()
   if (problem || anchorsProblem) return
-  status = onsave({ proxyUrl: proxyUrl.trim(), allowInsecureHttp, federation, trustAnchors }) ? 'saved' : 'unsaved'
+  status = onsave({ proxyUrl: proxyUrl.trim(), allowInsecureHttp, federation, trustAnchors, enforceStatus })
+    ? 'saved'
+    : 'unsaved'
 }
 
 function restoreFederation() {
@@ -83,6 +87,7 @@ function restoreFederation() {
 function restoreDefaults() {
   proxyUrl = DEFAULT_PROXY_URL
   allowInsecureHttp = DEFAULT_SETTINGS.allowInsecureHttp
+  enforceStatus = DEFAULT_SETTINGS.enforceStatus
   restoreFederation()
 }
 
@@ -128,7 +133,10 @@ function onAnchorIdKey(event: KeyboardEvent) {
 }
 </script>
 
-<PageHero title="Settings" description="How this browser reaches issuers and which federation it trusts. Settings stay in this browser." />
+<PageHero
+  title="Settings"
+  description="How this browser reaches issuers, which federation it trusts, and what it does with a credential's status. Settings stay in this browser."
+/>
 
 <form onsubmit={save}>
   <section class="page-section" aria-labelledby="network-title">
@@ -306,6 +314,35 @@ function onAnchorIdKey(event: KeyboardEvent) {
         {#if inputStarted}
           <button class="btn btn-lg btn-ghost" type="button" onclick={clearAddForm}>Clear</button>
         {/if}
+      </div>
+    </div>
+  </section>
+
+  <section class="page-section" aria-labelledby="credential-status-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="credential-status-title">Credential status</h2>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            On every issuance the wallet checks the Token Status List of each credential that points at one, before
+            storing it, and again whenever you check a credential's status.
+          </p>
+        </div>
+      </header>
+
+      <div class="featured-option">
+        <label class="switch">
+          <input type="checkbox" role="switch" name="enforceStatus" bind:checked={enforceStatus} onchange={edited} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="featured-option-label">Enforce credential status</span>
+        </label>
+        <p class="featured-option-hint">
+          {enforceStatus
+            ? 'On: a credential whose status is not Valid, or whose status list breaks a MUST of the draft or cannot be read, is refused and nothing is stored; a check fails the same way. Other problems stay warnings.'
+            : 'Off: every status problem is a warning, and the credential is stored all the same.'}
+        </p>
       </div>
     </div>
   </section>

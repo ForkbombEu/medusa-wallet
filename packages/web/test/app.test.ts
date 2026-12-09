@@ -176,6 +176,11 @@ describe('Settings', () => {
     await user.clear(proxy)
     await user.type(proxy, ' http://localhost:8787/ ')
     await user.click(screen.getByRole('switch', { name: 'Allow insecure http' }))
+    const enforce = within(screen.getByRole('region', { name: 'Credential status' })).getByRole('switch', {
+      name: 'Enforce credential status',
+    })
+    expect((enforce as HTMLInputElement).checked).toBe(false)
+    await user.click(enforce)
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
@@ -184,6 +189,7 @@ describe('Settings', () => {
       allowInsecureHttp: true,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      enforceStatus: true,
     }
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual(saved)
     expect(close).toHaveBeenCalledTimes(1)
@@ -198,6 +204,7 @@ describe('Settings', () => {
     render(App, { source: fakeSource().source })
     expect(((await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement).value).toBe('http://localhost:8787/')
     expect((screen.getByRole('switch', { name: 'Allow insecure http' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('switch', { name: 'Enforce credential status' }) as HTMLInputElement).checked).toBe(true)
     expect(loadSettings().allowInsecureHttp).toBe(true)
   })
 
@@ -338,8 +345,13 @@ describe('Settings', () => {
     const proxy = (await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement
     await user.clear(proxy)
     await user.type(proxy, 'https://other.example/')
+    const enforce = screen.getByRole('switch', { name: 'Enforce credential status' }) as HTMLInputElement
+    await user.click(enforce)
+    expect(screen.getByText(/^On: a credential whose status is not Valid/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(proxy.value).toBe(DEFAULT_PROXY_URL)
+    expect(enforce.checked).toBe(false)
+    expect(screen.getByText(/^Off: every status problem is a warning/)).toBeTruthy()
   })
 
   it('says so when the browser refuses to store the settings', async () => {
