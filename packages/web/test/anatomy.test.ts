@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { condense, describeEncoded, shorten } from '../src/lib/anatomy.js'
 import { base64UrlEncode } from '../src/lib/bytes.js'
-import { sdJwtAnatomy, splitSdJwt } from '../src/lib/sdjwt.js'
+import { sdJwtAnatomy, splitSdJwt, walkDigests } from '../src/lib/sdjwt.js'
 
 const encoder = new TextEncoder()
 const b64 = (value: unknown) => base64UrlEncode(encoder.encode(JSON.stringify(value)))
@@ -157,6 +157,54 @@ describe('sdJwtAnatomy', () => {
       'array element',
       'undecodable',
     ])
+  })
+
+  it('matches a disclosure whose digest sits inside another disclosure the payload reveals', async () => {
+    const street = b64(['salt-s', 'street_address', 'Via Europa'])
+    const address = b64(['salt-a', 'address', { locality: 'Roma', _sd: [await sha256(street)] }])
+    const italy = b64(['salt-i', 'IT'])
+    const nationalities = b64(['salt-n', 'nationalities', [{ '...': await sha256(italy) }]])
+    const payload = { _sd_alg: 'sha-256', _sd: [await sha256(address), await sha256(nationalities)] }
+    const jwt = `${b64({ alg: 'ES256' })}.${b64(payload)}.c2ln`
+    const anatomy = await sdJwtAnatomy(`${jwt}~${address}~${street}~${nationalities}~${italy}~`)
+    expect(anatomy.disclosures.map((section) => [section.name, section.match])).toEqual([
+      ['address', 'matched'],
+      ['street_address', 'matched'],
+      ['nationalities', 'matched'],
+      ['nationalities[0]', 'matched'],
+    ])
+  })
+
+  it('still flags a disclosure referenced only by a disclosure the payload never reaches', async () => {
+    const street = b64(['salt-s', 'street_address', 'Via Europa'])
+    const orphan = b64(['salt-o', 'address', { _sd: [await sha256(street)] }])
+    const element = b64(['salt-e', 'FR'])
+    const orphanList = b64(['salt-l', 'nationalities', [{ '...': await sha256(element) }]])
+    const given = b64(['salt-g', 'given_name', 'Mario'])
+    const payload = { _sd_alg: 'sha-256', _sd: [await sha256(given)] }
+    const jwt = `${b64({ alg: 'ES256' })}.${b64(payload)}.c2ln`
+    const anatomy = await sdJwtAnatomy(`${jwt}~${given}~${orphan}~${street}~${orphanList}~${element}~`)
+    expect(anatomy.disclosures.map((section) => section.match)).toEqual([
+      'matched',
+      'unmatched',
+      'unmatched',
+      'unmatched',
+      'unmatched',
+    ])
+    // Not reached from the payload, the orphan's element has no known position either.
+    expect(anatomy.disclosures[4]?.name).toBe('array element')
+  })
+
+  it('reveals each disclosure once, so digests that reference each other end the walk', () => {
+    const byDigest = new Map<string, unknown[]>([
+      ['a', ['s', 'first', { _sd: ['b'] }]],
+      ['b', ['s', 'second', [{ '...': 'c' }, { _sd: ['a'] }]]],
+      ['c', ['s', { _sd: ['b', 'c'] }]],
+    ])
+    const { signed, elements } = walkDigests({ _sd: ['a'] }, byDigest)
+    expect([...signed].sort()).toEqual(['a', 'b', 'c'])
+    expect(elements.get('c')).toBe('first.second[0]')
+    expect(walkDigests({ _sd: ['x'] }, byDigest).signed).toEqual(new Set(['x']))
   })
 
   it('flags a disclosure whose digest is not in the signed part', async () => {
