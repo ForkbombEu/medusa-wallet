@@ -1,5 +1,11 @@
 <script lang="ts">
-import { type Credential, type ResolvedOffer, TxCodeRequiredError, type TxCodeSpec } from '@medusa-wallet/core'
+import {
+  type Credential,
+  type ProofType,
+  type ResolvedOffer,
+  TxCodeRequiredError,
+  type TxCodeSpec,
+} from '@medusa-wallet/core'
 import {
   callbackUri,
   chooseFlow,
@@ -51,6 +57,14 @@ let txSpec = $state.raw<TxCodeSpec | undefined>()
 let txCode = $state('')
 /** The log of the exchange that just failed. */
 let failedLog = $state<string | undefined>()
+/** The proof type to send; empty leaves it to core: jwt, or attestation when a configuration offers only that. */
+let proofType = $state<ProofType | ''>('')
+const PROOF_CHOICES: { value: ProofType | ''; label: string }[] = [
+  { value: '', label: 'Default' },
+  { value: 'jwt', label: 'JWT' },
+  { value: 'attestation', label: 'Attestation' },
+]
+const proofOptions = $derived(proofType === '' ? {} : { proofType })
 
 function reset() {
   offer = undefined
@@ -79,6 +93,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
   try {
     received = await (await getWallet()).issuance.receivePreAuthorized(resolved, {
       ...(withTxCode !== undefined && { txCode: withTxCode }),
+      ...proofOptions,
     })
     txSpec = undefined
     txCode = ''
@@ -92,6 +107,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
 async function logIn(resolved: ResolvedOffer) {
   const { authorizationUrl, session } = await (await getWallet()).issuance.startAuthorization(resolved, {
     redirectUri: callbackUri(location.origin, import.meta.env.BASE_URL),
+    ...proofOptions,
   })
   savePendingAuthorization(session, storage)
   leaving = true
@@ -205,6 +221,26 @@ const txHint = $derived.by(() => {
           oninput={reset}
         ></textarea>
       </label>
+      <details class="disclosure">
+        <summary>Advanced</summary>
+        <div class="disclosure-body stack">
+          <div class="form-field">
+            <span class="subsection-heading" id="proof-type-label">Proof type</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="proof-type-label" aria-describedby="proof-type-help">
+              {#each PROOF_CHOICES as choice (choice.value)}
+                <label>
+                  <input type="radio" name="proofType" value={choice.value} bind:group={proofType} />
+                  <span>{choice.label}</span>
+                </label>
+              {/each}
+            </div>
+          </div>
+          <p class="muted" id="proof-type-help">
+            Default sends a JWT proof, or an attestation proof when the issuer offers only that. Attestation sends a key
+            attestation carrying the issuer's nonce, with no proof signed by the holder key.
+          </p>
+        </div>
+      </details>
       <div class="action-row">
         <button
           class="btn btn-lg btn-primary"

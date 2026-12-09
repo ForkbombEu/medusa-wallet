@@ -30,17 +30,17 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 
 ## Core modules (target shape)
 
-| Module          | Responsibility                                                                                                                                                                         |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wallet.ts`     | `openWallet({ platform })`: opens the platform's persistent store; owns the Credo agent lifecycle                                                                                      |
-| `platform.ts`   | the `WalletPlatform` contract platform packages implement                                                                                                                              |
-| `agent.ts`      | Credo agent factory (platform modules + OpenID4VC holder). Internal; also the hook point for attestation providers                                                                     |
-| `keys/`         | holder binding keys (fresh P-256 JWK per credential, per HAIP); a self-signed key attester, persisted per wallet, that attests the holder key when the issuer requires key attestation |
-| `issuance/`     | offer resolution (`openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://`); pre-authorized and authorization-code (PAR + PKCE S256 + DPoP) flows                                |
-| `presentation/` | OpenID4VP request resolution, DCQL matching, response submission (`direct_post`, `direct_post.jwt`)                                                                                    |
-| `credentials/`  | domain `Credential` type, decoding of SD-JWT VC and mdoc records, repository (list/get/delete/deleteAll/import)                                                                        |
-| `exchanges/`    | the exchange log: a recorder around the platform's fetch that groups requests and answers in steps, and their storage (`wallet.exchanges`: list/get/delete/deleteAll)                  |
-| `errors.ts`     | typed errors carrying the counterparty's HTTP status and body                                                                                                                          |
+| Module          | Responsibility                                                                                                                                                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wallet.ts`     | `openWallet({ platform })`: opens the platform's persistent store; owns the Credo agent lifecycle                                                                                                                                                     |
+| `platform.ts`   | the `WalletPlatform` contract platform packages implement                                                                                                                                                                                             |
+| `agent.ts`      | Credo agent factory (platform modules + OpenID4VC holder). Internal; also the hook point for attestation providers                                                                                                                                    |
+| `keys/`         | holder binding keys (fresh P-256 JWK per credential, per HAIP); a self-signed key attester, persisted per wallet, that attests the holder key when the issuer requires key attestation or the `attestation` proof type is sent; the proof type choice |
+| `issuance/`     | offer resolution (`openid-credential-offer://`, `eu-eaa-offer://`, `haip-vci://`); pre-authorized and authorization-code (PAR + PKCE S256 + DPoP) flows                                                                                               |
+| `presentation/` | OpenID4VP request resolution, DCQL matching, response submission (`direct_post`, `direct_post.jwt`)                                                                                                                                                   |
+| `credentials/`  | domain `Credential` type, decoding of SD-JWT VC and mdoc records, repository (list/get/delete/deleteAll/import)                                                                                                                                       |
+| `exchanges/`    | the exchange log: a recorder around the platform's fetch that groups requests and answers in steps, and their storage (`wallet.exchanges`: list/get/delete/deleteAll)                                                                                 |
+| `errors.ts`     | typed errors carrying the counterparty's HTTP status and body                                                                                                                                                                                         |
 
 `credentials.import` stores a credential obtained outside an issuance flow **without** verifying its signature, issuer trust, validity or status.
 
@@ -51,6 +51,12 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 `issuance.receiveWithAuthorization(offer)` does both steps headless. When the authorization server auto-approves, as capture-wallet's does, core follows the redirects itself (https only, unless `allowInsecureHttp`), stops at the first one pointing at the wallet's `redirect_uri` without requesting it, and reads the code from it. A server that answers anything but a redirect, such as a login page, fails with `IssuanceError` carrying its answer.
 
 The defaults are `client_id` `medusa-wallet` and `redirect_uri` `https://medusa-wallet.invalid/callback`; `.invalid` never resolves, so the code reaches no server. The default is a fallback for frontends that cannot receive the redirect, such as the CLI: a frontend that can, such as a web app, passes its own (`${location.origin}/callback`).
+
+### Proof types
+
+Each credential request carries one proof of the holder key, of the type the issuer lists in the configuration's `proof_types_supported`. medusa sends `jwt` (OpenID4VCI 1.0 Appendix F.1) by default and `attestation` (Appendix F.3) when the caller passes `proofType: 'attestation'` to `receivePreAuthorized`, `startAuthorization` or `receiveWithAuthorization`, or when a configuration offers only `attestation`. The choice travels in the `AuthorizationSession` (`proofType`), so `completeAuthorization` sends what `startAuthorization` was asked for. A requested proof type that a configuration does not offer with ES256 fails with `IssuanceError` before the token request (before the login, for the authorization code flow), rather than being swapped for the other.
+
+Both go through Credo's credential binding resolver (`keys/holder-binding.ts`). The `jwt` proof is signed by the fresh holder key; when its proof type sets `key_attestations_required`, the resolver attests the key and Credo puts the attestation in the proof's `key_attestation` header. The `attestation` proof is the key attestation alone, with the `c_nonce` Credo got from the nonce endpoint as its `nonce`. Credo 0.7.5 sends `proofs.attestation` for a key attestation exactly when the configuration offers `attestation` and the attestation has a `nonce`, and otherwise falls back to a `jwt` proof carrying it; so the resolver leaves the nonce out of a `jwt` proof's attestation, and refuses to build an `attestation` proof without a `c_nonce` instead of letting Credo send a `jwt` one. Credo takes the `c_nonce` for a second configuration of the same offer from the previous credential response, where OpenID4VCI 1.0 no longer defines one: when it is missing, the attestation proof of that configuration fails with that error.
 
 ## Exchange log
 

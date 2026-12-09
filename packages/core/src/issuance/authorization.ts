@@ -1,6 +1,7 @@
 import { Kms } from '@credo-ts/core'
 import type { OpenId4VciDpopRequestOptions, OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
 import { IssuanceError } from '../errors.js'
+import type { ProofType } from '../keys/holder-binding.js'
 
 /** medusa is a public OAuth client: no registration, no client authentication (`none`). */
 export const DEFAULT_CLIENT_ID = 'medusa-wallet'
@@ -24,6 +25,8 @@ export interface AuthorizationOptions {
   redirectUri?: string
   /** Subset of the offered configurations to request; defaults to all of them. */
   credentialConfigurationIds?: string[]
+  /** Proof type to send; defaults to `jwt`, or `attestation` for a configuration that offers only that. */
+  proofType?: ProofType
 }
 
 /**
@@ -36,6 +39,8 @@ export interface AuthorizationSession {
   clientId: string
   redirectUri: string
   credentialConfigurationIds: string[] | undefined
+  /** The proof type `startAuthorization` was asked for; absent means the default. */
+  proofType?: ProofType
   /** PKCE (RFC 7636) code verifier, sent with the token request. */
   codeVerifier: string | undefined
   /** DPoP (RFC 9449) public key and algorithm; the token request must be signed with the same key. */
@@ -63,6 +68,7 @@ export function toAuthorizationSession(
     clientId: options.clientId,
     redirectUri: options.redirectUri,
     credentialConfigurationIds: options.credentialConfigurationIds,
+    ...(options.proofType !== undefined && { proofType: options.proofType }),
     codeVerifier,
     dpop: dpop && { alg: dpop.alg, jwk: { ...dpop.jwk.toJson({ includeKid: true }) } },
     // A JSON round trip drops anything a frontend could not persist anyway.

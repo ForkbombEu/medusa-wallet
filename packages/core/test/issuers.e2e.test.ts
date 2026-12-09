@@ -5,7 +5,14 @@ import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Credential, type IssuanceError, openWallet, type ResolvedOffer, type Wallet } from '../src/index.js'
+import {
+  type Credential,
+  type IssuanceError,
+  openWallet,
+  type ProofType,
+  type ResolvedOffer,
+  type Wallet,
+} from '../src/index.js'
 import {
   captureWalletUrl,
   createIssuanceSession,
@@ -15,7 +22,7 @@ import {
   type IssuerCase,
   type SessionOptions,
 } from './support/capture-wallet.js'
-import { expectedType, type Flow } from './support/issuer-matrix.js'
+import { allowsEs256, expectedType, type Flow } from './support/issuer-matrix.js'
 import { type NegativeScenario, negativeScenarios } from './support/negative-scenarios.js'
 import { representativeCases, type SessionVariant, variantsFor } from './support/session-variants.js'
 
@@ -25,6 +32,10 @@ const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
 const issuerIds = [...new Set(cases.map((issuerCase) => issuerCase.issuerId))]
 const representatives = representativeCases(cases)
 const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
+// Every runnable combination that also offers the attestation proof type, run once more with it.
+const attestationCases = cases.filter(
+  (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
+)
 
 describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
   let dir: string
@@ -54,6 +65,17 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
         continue
       }
       it(name, () => receivesAndStores(wallet, issuerCase))
+    }
+  })
+
+  describe('attestation proof type', () => {
+    it('is offered by at least one combination', () => {
+      expect(attestationCases).not.toEqual([])
+    })
+
+    for (const issuerCase of attestationCases) {
+      it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
+        receivesAndStores(wallet, issuerCase, {}, 'attestation'))
     }
   })
 
@@ -158,16 +180,22 @@ async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: 
 
 // The pre-authorized flow, or the authorization code flow headless: capture-wallet's authorization server
 // approves without a login.
-async function receive(wallet: Wallet, offer: ResolvedOffer, flow: Flow): Promise<Credential[]> {
+async function receive(wallet: Wallet, offer: ResolvedOffer, flow: Flow, proofType?: ProofType): Promise<Credential[]> {
+  const options = proofType ? { proofType } : {}
   if (flow === 'pre_authorized_code') {
     expect(offer.grants.preAuthorizedCode).toBeDefined()
-    return wallet.issuance.receivePreAuthorized(offer)
+    return wallet.issuance.receivePreAuthorized(offer, options)
   }
   expect(offer.grants.authorizationCode).toBeDefined()
-  return wallet.issuance.receiveWithAuthorization(offer)
+  return wallet.issuance.receiveWithAuthorization(offer, options)
 }
 
-async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options: SessionOptions = {}) {
+async function receivesAndStores(
+  wallet: Wallet,
+  issuerCase: IssuerCase,
+  options: SessionOptions = {},
+  proofType?: ProofType,
+) {
   const { format } = issuerCase.configuration
   const type = expectedType(issuerCase.configuration)
   const session = await createIssuanceSession({
@@ -181,7 +209,7 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
   expect(offer.credentialConfigurations).toEqual([{ id: issuerCase.configurationId, format, type }])
-  const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow)
+  const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow, proofType)
 
   expect(rest).toEqual([])
   expect(credential).toMatchObject({ format, type })
@@ -199,7 +227,19 @@ async function receivesAndStores(wallet: Wallet, issuerCase: IssuerCase, options
     expect(exchange?.steps.find((step) => step.name === name)?.messages, name).not.toEqual([])
   }
 
-  expect((await getSession(session.session_id)).status).toBe('credential_issued')
+  const issued = await getSession(session.session_id)
+  expect(issued.status).toBe('credential_issued')
+  // What the issuer checked of the proof medusa sent.
+  expect(issued.checks).toMatchObject(
+    proofType === 'attestation'
+      ? {
+          proof_attestation_present: true,
+          proof_jwt_present: false,
+          key_attestation_verified: true,
+          nonce_verified: true,
+        }
+      : { proof_attestation_present: false, proof_jwt_present: true },
+  )
   const issuerStates = (await getSessionEvents(session.session_id))
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)

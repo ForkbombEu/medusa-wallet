@@ -17,15 +17,29 @@ const SESSION = {
   credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
 }
 
-/** A capture-wallet session for `flow`, returning its offer deeplink. */
-async function createOffer(flow: 'pre_authorized_code' | 'authorization_code'): Promise<string> {
+// Offers both the jwt and the attestation proof type, each requiring key attestations.
+const DEVICE_BOUND_SESSION = {
+  issuer_configuration_id: 'eu-pid-device-bound',
+  credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required',
+}
+
+/** A capture-wallet session for `flow`, returning its id and offer deeplink. */
+async function createSession(
+  flow: 'pre_authorized_code' | 'authorization_code',
+  session: Record<string, string> = SESSION,
+): Promise<{ session_id: string; deeplink: string }> {
   const response = await fetch(`${captureWalletUrl}/sessions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...SESSION, flow }),
+    body: JSON.stringify({ ...session, flow }),
   })
   expect(response.ok).toBe(true)
-  return ((await response.json()) as { deeplink: string }).deeplink
+  return (await response.json()) as { session_id: string; deeplink: string }
+}
+
+/** A capture-wallet session for `flow`, returning its offer deeplink. */
+async function createOffer(flow: 'pre_authorized_code' | 'authorization_code'): Promise<string> {
+  return (await createSession(flow)).deeplink
 }
 
 describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
@@ -143,5 +157,47 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .getByText('authorization_code')
       .first()
       .waitFor()
+  }, 90_000)
+
+  // The key attester runs on WebCrypto here, and the attestation carries the nonce the issuer handed out.
+  it('sends the attestation proof type chosen under Advanced', async () => {
+    const session = await createSession('pre_authorized_code', DEVICE_BOUND_SESSION)
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    await page.getByText('Advanced').click()
+    // The segmented control hides the radio itself: the user clicks its label.
+    const proofType = page.getByRole('radiogroup', { name: 'Proof type' })
+    await proofType.getByText('Attestation', { exact: true }).click()
+    expect(await proofType.getByRole('radio', { name: 'Attestation' }).isChecked()).toBe(true)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+
+    const issued = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}`)).json()) as {
+      status: string
+      checks: Record<string, unknown>
+    }
+    expect(issued.status).toBe('credential_issued')
+    expect(issued.checks).toMatchObject({
+      proof_attestation_present: true,
+      proof_jwt_present: false,
+      key_attestation_verified: true,
+      nonce_verified: true,
+    })
+
+    // The log shows the credential request with its attestation proof.
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    const table = page.getByRole('table', { name: 'Issuances' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table
+      .getByRole('link', { name: /^Log of / })
+      .first()
+      .click()
+    await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
+    expect(await page.getByRole('group', { name: 'Request body' }).first().textContent()).toContain('"attestation": [')
   }, 90_000)
 })

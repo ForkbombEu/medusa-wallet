@@ -64,6 +64,7 @@ describe('receive modes', () => {
     ['--complete with an offer', uri, { complete: redirect }, /not an offer/],
     ['--complete with --redirect-uri', undefined, { complete: redirect, redirectUri: 'https://x.test' }, /--start/],
     ['--complete with --config', undefined, { complete: redirect, config: ['pid'] }, /--start/],
+    ['--complete with --proof-type', undefined, { complete: redirect, proofType: 'attestation' }, /--start/],
     ['no offer', undefined, {}, /missing the offer/],
   ])('refuses %s', (_name, offer, flags, message) => {
     expect(() => receiveMode(offer, flags)).toThrow(UsageError)

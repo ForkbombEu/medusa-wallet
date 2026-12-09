@@ -40,14 +40,16 @@ curl -s "$CAPTURE_WALLET_URL/sessions/<session_id>/events"   # what medusa sent
 
 ## Issuers and what they demand
 
-| `issuer_configuration_id`       | Proof                                     | Notes                                                                         |
-| ------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------- |
-| `eu-pid-jwt-proof-only`         | `jwt` with `header.jwk`                   | Start here: no key attestation needed                                         |
-| `eu-pid-jwt-key-attestation`    | `jwt` + `header.key_attestation`          | Needs key attestation; medusa sends `jwt` + `key_attestation`                 |
-| `eu-pid-device-bound` (default) | `jwt` + key attestation, or `attestation` | Needs key attestation; medusa sends `jwt` + `key_attestation`                 |
-| `attestbook-experimental`       | `jwt` + key attestation, or `attestation` | Experimental; the hosted instance lists no configurations for it (2026-11-27) |
+| `issuer_configuration_id`       | Proof                                     | Notes                                                                                      |
+| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `eu-pid-jwt-proof-only`         | `jwt` with `header.jwk`                   | Start here: no key attestation needed                                                      |
+| `eu-pid-jwt-key-attestation`    | `jwt` + `header.key_attestation`          | Needs key attestation; medusa sends `jwt` + `key_attestation`                              |
+| `eu-pid-device-bound` (default) | `jwt` + key attestation, or `attestation` | Needs key attestation; medusa sends `jwt` + `key_attestation`, or `attestation` when asked |
+| `attestbook-experimental`       | `jwt` + key attestation, or `attestation` | Experimental; the hosted instance lists no configurations for it (2026-11-27)              |
 
 Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous pre-authorized token requests are accepted. The service trusts the last certificate in an attestation's `x5c` chain, so self-signed test attesters work. medusa's key attester is one: a P-256 key with a self-signed certificate, created once per wallet (`packages/core/src/keys/key-attestation.ts`). capture-wallet records `checks.key_attestation_verified: true` for it.
+
+With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof-type attestation`, the web wallet's **Advanced** panel) medusa sends the key attestation alone in `proofs.attestation`, its `nonce` the `c_nonce` from the nonce endpoint. capture-wallet's session (`GET /sessions/<id>`) then records `checks.proof_attestation_present: true`, `proof_jwt_present: false`, `key_attestation_verified: true` and `nonce_verified: true`; with `evidence_mode: "full"`, `raw.credential_request_proofs.attestation` holds the attestation as received.
 
 ## Automatic per-issuer suite
 
@@ -69,7 +71,9 @@ CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm vitest run --project e
 # ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via authorization_code
 ```
 
-Both flows run every configuration the rules accept: no format, proof type or algorithm rule depends on the flow today. A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability, relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
+Both flows run every configuration the rules accept: no format, proof type or algorithm rule depends on the flow today. A configuration needs the proof type medusa sends by default (`jwt`, or `attestation` when it offers only that) with ES256. Each case asserts what capture-wallet checked of the proof (`checks.proof_jwt_present`, or `checks.proof_attestation_present` and `nonce_verified`).
+
+The **attestation proof type** block runs every runnable combination that also offers `attestation` with ES256 once more, with `proofType: 'attestation'`, over its flow: today the six `eu-pid-device-bound` configurations and the `attestbook-experimental` ones, over both flows. The CLI suite (`packages/cli/test/receive.e2e.test.ts`) sends `--proof-type attestation` over the pre-authorized flow and across `--start`/`--complete`, and checks that a configuration offering only `jwt` is refused; the web suite sends it from the **Advanced** panel in Chromium, through the proxy, with the key attester on WebCrypto. A new issuer or configuration on capture-wallet is covered with no test changes. When medusa gains a capability, relax the matching rule in `unsupportedReason` and its unit test, and the suite starts running those combinations.
 
 `attestbook-experimental` now lists configurations. Its French mobile driving licence (`urn:attestbook:french-mobile-driving-licence:mso_mdoc`) fails over both flows (2026-12-04): Credo refuses the mdoc because its `issuing_country` (FR) does not match the issuer certificate's `countryName` (IT). That is an issuer defect medusa is right to refuse.
 

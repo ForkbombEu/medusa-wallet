@@ -40,5 +40,6 @@ export {
 } from './issuance/authorization.js'
 export type { Issuance, ReceivePreAuthorizedOptions } from './issuance/issuance.js'
 export type { OfferedCredentialConfiguration, ResolvedOffer } from './issuance/offer.js'
+export { PROOF_TYPES, type ProofType } from './keys/holder-binding.js'
 export type { WalletPlatform } from './platform.js'
 export { openWallet, type Wallet, type WalletOptions } from './wallet.js'

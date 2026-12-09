@@ -39,15 +39,16 @@ Offers are accepted by value or by reference, with the schemes `openid-credentia
 
 `receive` picks the flow from the offer's grants: the pre-authorized code flow when the offer has that grant, otherwise the authorization code flow (PAR, PKCE `S256`, DPoP). Any authorization option below selects the authorization code flow even when the offer has both grants.
 
-| Option                 | Flow               | Effect                                                                                    |
-| ---------------------- | ------------------ | ----------------------------------------------------------------------------------------- |
-| `--tx-code <code>`     | pre-authorized     | transaction code, when the offer requires one                                             |
-| `--config <id...>`     | both               | request only these credential configuration ids                                           |
-| `--manual-login`       | authorization code | print the login URL to stderr, then read the URL the browser was redirected to from stdin |
-| `--start`              | authorization code | print `{ "authorizationUrl": … }` on stdout and keep the session for `--complete`         |
-| `--complete <url>`     | authorization code | finish the pending `--start` with the URL the browser was redirected to; takes no offer   |
-| `--redirect-uri <uri>` | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                    |
-| `--client-id <id>`     | authorization code | OAuth `client_id`, default `medusa-wallet`                                                |
+| Option                 | Flow               | Effect                                                                                                                |
+| ---------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `--tx-code <code>`     | pre-authorized     | transaction code, when the offer requires one                                                                         |
+| `--config <id...>`     | both               | request only these credential configuration ids                                                                       |
+| `--proof-type <type>`  | both               | `jwt` or `attestation` (see Proof types below); default `jwt`, or `attestation` when a configuration offers only that |
+| `--manual-login`       | authorization code | print the login URL to stderr, then read the URL the browser was redirected to from stdin                             |
+| `--start`              | authorization code | print `{ "authorizationUrl": … }` on stdout and keep the session for `--complete`                                     |
+| `--complete <url>`     | authorization code | finish the pending `--start` with the URL the browser was redirected to; takes no offer                               |
+| `--redirect-uri <uri>` | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                                                |
+| `--client-id <id>`     | authorization code | OAuth `client_id`, default `medusa-wallet`                                                                            |
 
 Without `--manual-login` or `--start`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` or `--start` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it.
 
@@ -57,6 +58,14 @@ task run -- receive "$OFFER" --manual-login
 #         https://issuer.example/authorize?client_id=medusa-wallet&request_uri=…
 #         then paste the URL you were redirected to (https://medusa-wallet.invalid/callback...):
 # stdin:  https://medusa-wallet.invalid/callback?iss=…&code=…
+```
+
+### Proof types
+
+Each credential request proves the holder key with one of the proof types the configuration lists in `proof_types_supported`. `--proof-type jwt` sends a JWT signed by the holder key, carrying a key attestation in its `key_attestation` header when the issuer requires one. `--proof-type attestation` sends the key attestation alone (`proofs.attestation`), carrying the issuer's `c_nonce` as `nonce`. Without the option medusa sends `jwt`, or `attestation` to a configuration that offers only that. A proof type a requested configuration does not offer with ES256 exits with `1` and `IssuanceError` before the token request; with `--start` before the login, and `--complete` sends what `--start` was given. `exchanges show` prints the credential request with its proof.
+
+```sh
+task run -- receive "$OFFER" --proof-type attestation
 ```
 
 ### Logging in between two commands

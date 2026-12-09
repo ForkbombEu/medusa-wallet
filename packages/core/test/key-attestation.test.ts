@@ -6,6 +6,7 @@ import type { OpenId4VciCredentialBindingOptions } from '@credo-ts/openid4vc'
 import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAgent, type MedusaAgent } from '../src/agent.js'
+import { IssuanceError } from '../src/index.js'
 import { p256JwkBinding } from '../src/keys/holder-binding.js'
 import { loadKeyAttester } from '../src/keys/key-attestation.js'
 
@@ -21,12 +22,28 @@ describe('key attestation', () => {
     return opened
   }
 
-  // Just enough of Credo's binding options for medusa's resolver.
-  function bindingOptions(keyAttestationsRequired?: object): OpenId4VciCredentialBindingOptions {
+  // Just enough of Credo's binding options for medusa's resolver: the jwt proof type alone, unless `proofTypes` says.
+  function bindingOptions(
+    keyAttestationsRequired?: object,
+    proofTypes: { jwt?: boolean; attestation?: boolean } = { jwt: true },
+  ): OpenId4VciCredentialBindingOptions {
+    const proofType = { supportedSignatureAlgorithms: ['ES256'], keyAttestationsRequired }
     return {
       agentContext: agent.context,
-      proofTypes: { jwt: { supportedSignatureAlgorithms: ['ES256'], keyAttestationsRequired } },
+      credentialConfigurationId: 'pid',
+      cNonce: 'c-nonce-1',
+      proofTypes: {
+        jwt: proofTypes.jwt ? proofType : undefined,
+        attestation: proofTypes.attestation ? proofType : undefined,
+      },
     } as unknown as OpenId4VciCredentialBindingOptions
+  }
+
+  async function attestationClaims(binding: Awaited<ReturnType<ReturnType<typeof p256JwkBinding>>>) {
+    expect(binding.method).toBe('attestation')
+    const [header, payload] = (binding.method === 'attestation' ? binding.keyAttestationJwt : '').split('.')
+    expect(decodePart(header)).toMatchObject({ typ: 'key-attestation+jwt' })
+    return decodePart(payload)
   }
 
   beforeEach(async () => {
@@ -80,5 +97,49 @@ describe('key attestation', () => {
       Buffer.from(signature ?? '', 'base64url'),
     )
     expect(signed).toBe(true)
+  })
+
+  it('leaves the nonce out of the attestation of a jwt proof, so Credo sends the jwt proof type', async () => {
+    const binding = await p256JwkBinding(() => loadKeyAttester(agent))(
+      bindingOptions({}, { jwt: true, attestation: true }),
+    )
+
+    expect((await attestationClaims(binding)).nonce).toBeUndefined()
+  })
+
+  it('puts the c_nonce in the attestation when the attestation proof type is asked for', async () => {
+    const binding = await p256JwkBinding(
+      () => loadKeyAttester(agent),
+      'attestation',
+    )(bindingOptions(undefined, { jwt: true, attestation: true }))
+
+    const claims = await attestationClaims(binding)
+    expect(claims.nonce).toBe('c-nonce-1')
+    expect(claims.attested_keys).toEqual([
+      expect.objectContaining({ kty: 'EC', crv: 'P-256', kid: expect.any(String) }),
+    ])
+  })
+
+  it('sends the attestation proof type to a configuration that offers only that', async () => {
+    const binding = await p256JwkBinding(() => loadKeyAttester(agent))(bindingOptions(undefined, { attestation: true }))
+
+    expect((await attestationClaims(binding)).nonce).toBe('c-nonce-1')
+  })
+
+  it('refuses an attestation proof with no c_nonce to put in it, rather than letting Credo send a jwt proof', async () => {
+    const options = { ...bindingOptions(undefined, { jwt: true, attestation: true }), cNonce: undefined }
+    const binding = p256JwkBinding(
+      () => loadKeyAttester(agent),
+      'attestation',
+    )(options as unknown as OpenId4VciCredentialBindingOptions)
+
+    await expect(binding).rejects.toThrow('No c_nonce for the attestation proof of credential configuration pid')
+  })
+
+  it('refuses a proof type the configuration does not offer', async () => {
+    const binding = p256JwkBinding(() => loadKeyAttester(agent), 'attestation')(bindingOptions())
+
+    await expect(binding).rejects.toThrow(IssuanceError)
+    await expect(binding).rejects.toThrow('pid does not offer the attestation proof type')
   })
 })

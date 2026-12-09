@@ -47,12 +47,14 @@ export async function loadKeyAttester(agent: MedusaAgent): Promise<KeyAttester> 
 
 /**
  * Signs a `key-attestation+jwt` listing `attestedKey`. The key's `kid` must be its KMS key id:
- * Credo signs the proof with the first attested key and looks it up by `kid`.
+ * Credo signs the proof with the first attested key and looks it up by `kid`. `nonce`, the issuer's
+ * `c_nonce`, makes the attestation a proof on its own (the `attestation` proof type).
  */
 export async function createKeyAttestation(
   agentContext: AgentContext,
   attester: KeyAttester,
   attestedKey: Kms.PublicJwk,
+  nonce?: string,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
   return agentContext.resolve(JwsService).createJwsCompact(agentContext, {
@@ -64,6 +66,7 @@ export async function createKeyAttestation(
         attested_keys: [attestedKey.toJson({ includeKid: true })],
         key_storage: CLAIMED_RESISTANCE,
         user_authentication: CLAIMED_RESISTANCE,
+        ...(nonce !== undefined && { nonce }),
       },
     }),
     protectedHeaderOptions: { alg: 'ES256', typ: 'key-attestation+jwt', x5c: [attester.certificate] },

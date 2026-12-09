@@ -4,6 +4,8 @@
  * cannot handle yet is reported with the reason, which doubles as the feature backlog.
  */
 
+import { PROOF_TYPES, type ProofType } from '../../src/index.js'
+
 export type Flow = 'pre_authorized_code' | 'authorization_code'
 
 export interface CredentialConfigurationMetadata {
@@ -26,12 +28,22 @@ const STORABLE_FORMATS = ['dc+sd-jwt', 'mso_mdoc']
 /** Returns why medusa cannot run this configuration yet, over either flow, or undefined when it can. */
 export function unsupportedReason(configuration: CredentialConfigurationMetadata): string | undefined {
   if (!STORABLE_FORMATS.includes(configuration.format)) return `format ${configuration.format} not supported`
-  const jwtProof = configuration.proof_types_supported?.jwt
-  if (!jwtProof) return 'no jwt proof type offered'
-  if (jwtProof.proof_signing_alg_values_supported && !jwtProof.proof_signing_alg_values_supported.includes('ES256')) {
-    return 'jwt proof does not allow ES256'
-  }
+  const proofType = defaultProofType(configuration)
+  if (!proofType) return 'no jwt or attestation proof type offered'
+  if (!allowsEs256(configuration, proofType)) return `${proofType} proof does not allow ES256`
   return undefined
+}
+
+/** The proof type medusa sends unless asked for another: `jwt`, or `attestation` when it is the only one offered. */
+export function defaultProofType(configuration: CredentialConfigurationMetadata): ProofType | undefined {
+  return PROOF_TYPES.find((type) => configuration.proof_types_supported?.[type])
+}
+
+/** Whether the configuration offers `proofType` with ES256, the algorithm medusa signs with. */
+export function allowsEs256(configuration: CredentialConfigurationMetadata, proofType: ProofType): boolean {
+  const proof = configuration.proof_types_supported?.[proofType]
+  if (!proof) return false
+  return !proof.proof_signing_alg_values_supported || proof.proof_signing_alg_values_supported.includes('ES256')
 }
 
 /** The `Credential.type` medusa reports: the SD-JWT VC `vct` or the mdoc `doctype`. */
