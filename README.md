@@ -56,7 +56,7 @@ docker run --rm -p 8080:8080 medusa-web   # http://localhost:8080
 
 Deploying it on Coolify, and the redirect URI and CORS proxy it depends on: [docs/deploy-coolify.md](docs/deploy-coolify.md).
 
-GitHub Actions (`.github/workflows/ci.yml`) runs lint, unit tests and e2e on every pull request and on every push to `main`.
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, the build, unit tests and e2e on every pull request and on every push to `main`.
 
 ## Quick GUI guide
 
