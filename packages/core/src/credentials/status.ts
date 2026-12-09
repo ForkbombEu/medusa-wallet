@@ -73,13 +73,63 @@ export interface CredentialStatus {
     bits: number
     aggregationUri?: string
   }
+  /** With `aggregation`: the Status List Aggregation, when the token or the issuer metadata advertises one. */
+  aggregation?: StatusListAggregation
   checkedAt: Date
   /** The `status` exchange holding the request for the token and its answer. */
   exchangeId: string
 }
 
+/**
+ * A Status List Aggregation (draft-ietf-oauth-status-list, Section 9): the URIs of every Status List Token of an
+ * issuer, found in the token's `aggregation_uri` or in the issuer metadata's `status_list_aggregation_endpoint`.
+ */
+export interface StatusListAggregation {
+  /** `status_list`: the token's `aggregation_uri`; `issuer_metadata`: `status_list_aggregation_endpoint`. */
+  source: 'status_list' | 'issuer_metadata'
+  uri: string
+  /** The `status_lists` it answered with; absent when it could not be fetched or read. */
+  statusLists?: string[]
+  /** Why it could not be fetched or read. It does not fail the check: the status is established already. */
+  error?: { name: string; message: string }
+}
+
+export interface CheckStatusOptions {
+  /**
+   * Also fetch the Status List Aggregation, in the same `status` exchange. The result carries it as `aggregation`,
+   * or leaves it out when neither the token nor the issuer metadata advertises one.
+   */
+  aggregation?: boolean
+}
+
 /** Checks the status of a stored credential. */
-export type CheckStatus = (record: SdJwtVcRecord | MdocRecord) => Promise<CredentialStatus>
+export type CheckStatus = (
+  record: SdJwtVcRecord | MdocRecord,
+  options?: CheckStatusOptions,
+) => Promise<CredentialStatus>
+
+/**
+ * The credential record metadata key under which the wallet keeps the `status_list_aggregation_endpoint` the issuer
+ * metadata advertised when the credential was received: `{ endpoint }`.
+ */
+export const AGGREGATION_METADATA_KEY = 'medusa:status-list-aggregation'
+
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
+/**
+ * The `status_list_aggregation_endpoint` of the issuer metadata: the authorization server's (RFC 8414 metadata, where
+ * the draft recommends it), else the credential issuer's own.
+ */
+export function aggregationEndpointOf(metadata: {
+  credentialIssuer: unknown
+  authorizationServers?: unknown[]
+}): string | undefined {
+  for (const candidate of [...(metadata.authorizationServers ?? []), metadata.credentialIssuer]) {
+    const endpoint = isRecord(candidate) ? candidate.status_list_aggregation_endpoint : undefined
+    if (isNonEmptyString(endpoint)) return endpoint
+  }
+  return undefined
+}
 
 // Accepted clock skew for `exp` and `iat`, as Credo's default.
 const SKEW_SECONDS = 30
@@ -317,6 +367,59 @@ function referenceOf(record: SdJwtVcRecord | MdocRecord): StatusReference {
   return read.reference
 }
 
+/** The aggregation advertised for `record`: by its Status List Token first, else by the issuer metadata it kept. */
+function aggregationFor(
+  record: SdJwtVcRecord | MdocRecord,
+  aggregationUri: string | undefined,
+): Pick<StatusListAggregation, 'source' | 'uri'> | undefined {
+  if (aggregationUri !== undefined) return { source: 'status_list', uri: aggregationUri }
+  const kept: unknown = record.metadata.get(AGGREGATION_METADATA_KEY)
+  const endpoint = isRecord(kept) ? kept.endpoint : undefined
+  return isNonEmptyString(endpoint) ? { source: 'issuer_metadata', uri: endpoint } : undefined
+}
+
+/** Fetches a Status List Aggregation: `application/json` holding `status_lists`, an array of URIs. */
+async function fetchAggregation(agent: MedusaAgent, uri: string): Promise<string[]> {
+  if (!URL.canParse(uri)) throw new StatusCheckError(`The status list aggregation uri is not a URL: ${uri}`)
+  const { protocol } = new URL(uri)
+  if (protocol !== 'https:' && !(protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
+    throw new StatusCheckError(`The status list aggregation uri is not https: ${uri}`)
+  }
+  let response: Response
+  try {
+    response = await agent.config.agentDependencies.fetch(uri, {
+      headers: { accept: 'application/json' },
+      cache: 'no-store',
+    })
+  } catch (cause) {
+    throw new StatusCheckError(`The status list aggregation could not be fetched: ${errorMessage(cause)}`, { cause })
+  }
+  const body = await response.text()
+  if (!response.ok) {
+    throw new StatusCheckError(`The status list aggregation answered HTTP ${response.status}`, { response: body })
+  }
+  const type = response.headers.get('content-type')
+  if (mediaType(type) !== 'application/json') {
+    throw new StatusCheckError(
+      `The status list aggregation's content type is ${JSON.stringify(type)}, not application/json`,
+      { response: body },
+    )
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch (cause) {
+    throw new StatusCheckError('The status list aggregation is not JSON', { cause, response: body })
+  }
+  const lists = isRecord(parsed) ? parsed.status_lists : undefined
+  if (!Array.isArray(lists) || !lists.every((entry) => typeof entry === 'string' && URL.canParse(entry))) {
+    throw new StatusCheckError('The status list aggregation has no `status_lists` array of URIs', {
+      response: parsed,
+    })
+  }
+  return lists as string[]
+}
+
 /** The key that signed the credential: the leaf of its SD-JWT VC `x5c`, or of its mdoc issuer certificate chain. */
 function credentialKey(record: SdJwtVcRecord | MdocRecord): Kms.PublicJwk | undefined {
   try {
@@ -341,7 +444,7 @@ export function createStatusChecker(
   agent: MedusaAgent,
   { recorder, store }: { recorder: ExchangeRecorder; store: ExchangeStore },
 ): CheckStatus {
-  return async (record) => {
+  return async (record, { aggregation: withAggregation = false } = {}) => {
     const reference = referenceOf(record)
     const url = new URL(reference.uri)
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
@@ -352,10 +455,11 @@ export function createStatusChecker(
     const exchange = newExchange('status', { counterparty: reference.uri, credentialIds: [record.id] })
     const checkedAt = new Date()
     let result: ReturnType<typeof assess> | undefined
+    let aggregation: StatusListAggregation | undefined
     let failure: unknown
     try {
-      result = await recorder.record(exchange, () =>
-        recorder.step('status', async () => {
+      result = await recorder.record(exchange, async () => {
+        const established = await recorder.step('status', async () => {
           let response: Response
           try {
             // Always fresh: a cached list could hide a revocation for as long as its max-age. An mdoc asks for the
@@ -377,8 +481,22 @@ export function createStatusChecker(
           } catch (cause) {
             throw new StatusCheckError(`The status list could not be verified: ${errorMessage(cause)}`, { cause })
           }
-        }),
-      )
+        })
+        const advertised = withAggregation ? aggregationFor(record, established.list.aggregationUri) : undefined
+        if (advertised) {
+          // Its failure stays on the step, not on the check: the status is established already.
+          aggregation = await recorder
+            .step('status', () => fetchAggregation(agent, advertised.uri))
+            .then(
+              (statusLists) => ({ ...advertised, statusLists }),
+              (error: unknown) => ({
+                ...advertised,
+                error: { name: error instanceof Error ? error.name : 'Error', message: errorMessage(error) },
+              }),
+            )
+        }
+        return established
+      })
       settle(exchange)
     } catch (error) {
       failure = error
@@ -406,6 +524,7 @@ export function createStatusChecker(
       signer: result.signer,
       signerLinkedToIssuer: issuerKey !== undefined && thumbprint(issuerKey) === thumbprint(result.key),
       list: result.list,
+      ...(aggregation && { aggregation }),
       checkedAt,
       exchangeId: exchange.id,
     }

@@ -1,6 +1,7 @@
 import { MdocRecord, SdJwtVcRecord } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from '../credentials/decode.js'
+import { AGGREGATION_METADATA_KEY, aggregationEndpointOf } from '../credentials/status.js'
 import type { Credential } from '../credentials/types.js'
 import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCredentialError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
@@ -257,12 +258,15 @@ export function createIssuance(
     })
 
     const credentials: Credential[] = []
+    // Kept with each credential, so a status check can find the issuer's Status List Aggregation later.
+    const aggregationEndpoint = aggregationEndpointOf(resolvedCredentialOffer.metadata)
     try {
       await recorder.step('storage', async () => {
         for (const { record, notificationId } of response.credentials) {
           // Kept with the credential, so deleting it later can tell the issuer.
           const context = toNotificationContext(resolvedCredentialOffer.metadata, notificationId, token)
           if (context) record.metadata.set(NOTIFICATION_METADATA_KEY, context)
+          if (aggregationEndpoint) record.metadata.set(AGGREGATION_METADATA_KEY, { endpoint: aggregationEndpoint })
           const credential = await store(record)
           credentials.push(credential)
           exchange.credentialIds.push(credential.id)

@@ -479,4 +479,128 @@ describe('checkStatus', () => {
       expect((await wallet.credentials.checkStatus(credential?.id ?? '')).status).toBe('INVALID')
     })
   })
+  describe('status list aggregation', () => {
+    const AGGREGATION_URI = 'https://status.medusa.test/aggregation'
+    const LISTS = [STATUS_URI, 'https://status.medusa.test/lists/2']
+    const aggregationRequests = () => issuer.requests.filter((request) => request.url === AGGREGATION_URI)
+    const serveAggregation = (response: () => Response = () => Response.json({ status_lists: LISTS })) => {
+      issuer.routes[AGGREGATION_URI] = response
+    }
+
+    it("fetches the list's aggregation_uri on request, in the same status exchange", async () => {
+      const credential = await credentialAt(0)
+      await serve([0], {
+        payload: { status_list: { bits: 1, lst: await encodeStatusList([0]), aggregation_uri: AGGREGATION_URI } },
+      })
+      serveAggregation()
+
+      const plain = await wallet.credentials.checkStatus(credential.id)
+      expect(plain.list.aggregationUri).toBe(AGGREGATION_URI)
+      expect(plain.aggregation).toBeUndefined()
+      expect(aggregationRequests()).toEqual([])
+
+      const checked = await wallet.credentials.checkStatus(credential.id, { aggregation: true })
+
+      expect(checked.aggregation).toEqual({ source: 'status_list', uri: AGGREGATION_URI, statusLists: LISTS })
+      const [request] = aggregationRequests()
+      expect(request?.headers.get('accept')).toBe('application/json')
+      expect(request?.cache).toBe('no-store')
+      const exchange = await wallet.exchanges.get(checked.exchangeId)
+      expect(exchange).toMatchObject({ kind: 'status', status: 'succeeded' })
+      expect(exchange?.steps).toHaveLength(1)
+      expect(exchange?.steps[0]?.messages.map((message) => message.request.url)).toEqual([STATUS_URI, AGGREGATION_URI])
+    })
+
+    it("reads an mdoc's CWT list aggregation_uri too", async () => {
+      const credential = await wallet.credentials.import(
+        await testIssuer.mdoc(undefined, { status: { uri: STATUS_URI, idx: 0 } }),
+      )
+      const cwt = await testIssuer.statusListCwt({
+        subject: STATUS_URI,
+        statuses: [0],
+        aggregationUri: AGGREGATION_URI,
+      })
+      issuer.routes[STATUS_URI] = () =>
+        new Response(cwt as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/statuslist+cwt' } })
+      serveAggregation()
+
+      expect((await wallet.credentials.checkStatus(credential.id, { aggregation: true })).aggregation).toEqual({
+        source: 'status_list',
+        uri: AGGREGATION_URI,
+        statusLists: LISTS,
+      })
+    })
+
+    it('leaves the aggregation out when nothing advertises one', async () => {
+      const credential = await credentialAt(0)
+      await serve([0])
+
+      const checked = await wallet.credentials.checkStatus(credential.id, { aggregation: true })
+
+      expect(checked.aggregation).toBeUndefined()
+      expect(issuer.requests.map((request) => request.url)).toEqual([STATUS_URI])
+    })
+
+    it.each([
+      ['an HTTP error', () => new Response('down', { status: 503 }), 'answered HTTP 503'],
+      [
+        'another content type',
+        () => new Response('{}', { headers: { 'content-type': 'text/html' } }),
+        'not application/json',
+      ],
+      ['no status_lists', () => Response.json({ lists: [] }), 'no `status_lists` array of URIs'],
+      ['an entry that is no URI', () => Response.json({ status_lists: ['not a uri'] }), 'no `status_lists` array'],
+    ])('reports %s of the aggregation without failing the check', async (_name, answer, message) => {
+      const credential = await credentialAt(0)
+      await serve([1], {
+        payload: { status_list: { bits: 1, lst: await encodeStatusList([1]), aggregation_uri: AGGREGATION_URI } },
+      })
+      serveAggregation(answer)
+
+      const checked = await wallet.credentials.checkStatus(credential.id, { aggregation: true })
+
+      expect(checked.status).toBe('INVALID')
+      expect(checked.aggregation).toMatchObject({
+        source: 'status_list',
+        uri: AGGREGATION_URI,
+        error: { name: 'StatusCheckError', message: expect.stringContaining(message) },
+      })
+      expect(checked.aggregation?.statusLists).toBeUndefined()
+      const exchange = await wallet.exchanges.get(checked.exchangeId)
+      expect(exchange).toMatchObject({
+        status: 'succeeded',
+        steps: [{ name: 'status', error: { name: 'StatusCheckError' } }],
+      })
+    })
+
+    it("falls back on the issuer metadata's status_list_aggregation_endpoint, kept on receipt", async () => {
+      await serve([0])
+      serveAggregation()
+      const server = issuer.routes[`${FAKE_ISSUER}/.well-known/oauth-authorization-server`]
+      const asMetadata = await (await server?.(new Request(FAKE_ISSUER)))?.json()
+      issuer.routes[`${FAKE_ISSUER}/.well-known/oauth-authorization-server`] = () =>
+        Response.json({ ...asMetadata, status_list_aggregation_endpoint: AGGREGATION_URI })
+      issuer.routes[`${FAKE_ISSUER}/token`] = () =>
+        Response.json({ access_token: 'access-token', token_type: 'Bearer', expires_in: 60 })
+      issuer.routes[`${FAKE_ISSUER}/nonce`] = () => Response.json({ c_nonce: 'nonce-1' })
+      issuer.routes[`${FAKE_ISSUER}/credential`] = async (request) => {
+        const body = (await request.json()) as { proofs: { jwt: string[] } }
+        const [header] = (body.proofs.jwt[0] ?? '').split('.')
+        const { jwk } = JSON.parse(Buffer.from(header ?? '', 'base64url').toString()) as { jwk: unknown }
+        const status = { status_list: { uri: STATUS_URI, idx: 0 } }
+        return Response.json({
+          credentials: [
+            { credential: await testIssuer.sdJwtVc(undefined, Kms.PublicJwk.fromUnknown(jwk), { status }) },
+          ],
+        })
+      }
+      const [credential] = await wallet.issuance.receivePreAuthorized(
+        await wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code')),
+      )
+
+      const checked = await wallet.credentials.checkStatus(credential?.id ?? '', { aggregation: true })
+
+      expect(checked.aggregation).toEqual({ source: 'issuer_metadata', uri: AGGREGATION_URI, statusLists: LISTS })
+    })
+  })
 })
