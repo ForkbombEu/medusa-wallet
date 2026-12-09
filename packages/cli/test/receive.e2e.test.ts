@@ -86,14 +86,20 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const [reference] = (await getSession(session.session_id)).status_list_references ?? []
     expect(credential?.statusList).toEqual({ uri: reference?.uri, idx: reference?.idx })
 
-    const check = async () => {
-      const result = await runCli([...httpFlags, 'credentials', 'status', credential?.id ?? ''], env)
+    const check = async (...options: string[]) => {
+      const result = await runCli([...httpFlags, 'credentials', 'status', credential?.id ?? '', ...options], env)
       expect(result.code).toBe(0)
       // capture-wallet's Status List service signs with a certificate of its own.
-      expect(result.stderr).toMatch(/^warning: the status list is not signed by the credential's issuer key: /)
+      expect(result.stderr).toMatch(/^warning: the status list is not signed by the credential's issuer key: [^\n]*\n$/)
       return JSON.parse(result.stdout) as Record<string, unknown>
     }
-    expect(await check()).toMatchObject({
+    // Its lists carry an aggregation_uri, which lists every list of the service, this one included.
+    const first = await check('--aggregation')
+    expect(first.aggregation).toMatchObject({
+      source: 'status_list',
+      statusLists: expect.arrayContaining([reference?.uri]),
+    })
+    expect(first).toMatchObject({
       status: 'VALID',
       value: 0,
       idx: reference?.idx,

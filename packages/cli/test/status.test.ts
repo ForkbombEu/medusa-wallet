@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CredentialStatus } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { warnUnlinkedSigner } from '../src/commands/credentials.js'
+import { warnAggregation, warnUnlinkedSigner } from '../src/commands/credentials.js'
 import type { Io } from '../src/io.js'
 import { runCli } from './support/run-cli.js'
 
@@ -30,7 +30,7 @@ async function lst(statuses: number[]): Promise<string> {
 }
 
 // A Status List Token signed with a fresh P-256 key, carried in its `jwk` header.
-async function statusListToken(uri: string, statuses: number[]): Promise<string> {
+async function statusListToken(uri: string, statuses: number[], aggregationUri?: string): Promise<string> {
   const { privateKey, publicKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
     'sign',
     'verify',
@@ -41,7 +41,7 @@ async function statusListToken(uri: string, statuses: number[]): Promise<string>
     sub: uri,
     iat: now,
     exp: now + 600,
-    status_list: { bits: 1, lst: await lst(statuses) },
+    status_list: { bits: 1, lst: await lst(statuses), ...(aggregationUri && { aggregation_uri: aggregationUri }) },
   })}`
   const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, Buffer.from(signed))
   return `${signed}.${Buffer.from(signature).toString('base64url')}`
@@ -57,7 +57,11 @@ describe('credentials status', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-status-test-'))
     env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
-    server = createServer((_request, response) => {
+    server = createServer((request, response) => {
+      if (request.url === '/aggregation') {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status_lists: [uri] }))
+        return
+      }
       const { status, body } = answer()
       response.writeHead(status, { 'content-type': 'application/statuslist+jwt' }).end(body)
     })
@@ -96,6 +100,30 @@ describe('credentials status', () => {
     const shown = JSON.parse((await runCli(['exchanges', 'show', String(printed.exchangeId)], env)).stdout)
     expect(shown).toMatchObject({ kind: 'status', status: 'succeeded', credentialIds: [id] })
     expect(JSON.parse((await runCli(['credentials', 'show', id], env)).stdout).statusList).toEqual({ uri, idx: 1 })
+  })
+
+  it('lists the Status List URIs of the aggregation with --aggregation, and warns when none is advertised', async () => {
+    const id = await imported({ status_list: { uri, idx: 0 } })
+    const aggregationUri = new URL('/aggregation', uri).href
+    const token = await statusListToken(uri, [0], aggregationUri)
+    answer = () => ({ status: 200, body: token })
+
+    const result = await runCli(['--insecure-http', 'credentials', 'status', id, '--aggregation'], env)
+
+    expect(result.code).toBe(0)
+    expect(result.stderr).not.toContain('aggregation')
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: 'VALID',
+      list: { aggregationUri },
+      aggregation: { source: 'status_list', uri: aggregationUri, statusLists: [uri] },
+    })
+
+    const plain = await statusListToken(uri, [0])
+    answer = () => ({ status: 200, body: plain })
+    const none = await runCli(['--insecure-http', 'credentials', 'status', id, '--aggregation'], env)
+    expect(none.code).toBe(0)
+    expect(none.stderr).toContain('warning: no status list aggregation is advertised')
+    expect(JSON.parse(none.stdout).aggregation).toBeUndefined()
   })
 
   it('fails naming the exchange and printing the answer when the list cannot be fetched', async () => {
@@ -150,5 +178,25 @@ describe('warnUnlinkedSigner', () => {
     const linked = capture()
     warnUnlinkedSigner(linked.io, checked(true))
     expect(linked.lines).toEqual([])
+  })
+})
+
+describe('warnAggregation', () => {
+  it('warns when the aggregation could not be fetched, naming the exchange', () => {
+    const lines: string[] = []
+    const io = { stderr: (text: string) => lines.push(text) } as unknown as Io
+    warnAggregation(io, {
+      exchangeId: 'ex-1',
+      aggregation: {
+        source: 'status_list',
+        uri: 'https://a.test/',
+        error: { name: 'StatusCheckError', message: 'down' },
+      },
+    } as CredentialStatus)
+    warnAggregation(io, {
+      exchangeId: 'ex-2',
+      aggregation: { source: 'status_list', uri: 'https://a.test/', statusLists: [] },
+    } as unknown as CredentialStatus)
+    expect(lines).toEqual(['warning: the status list aggregation could not be fetched: down (exchanges show ex-1)\n'])
   })
 })
