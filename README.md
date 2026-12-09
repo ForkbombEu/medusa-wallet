@@ -106,6 +106,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | See the issuer's federation trust    | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)   |
 | List credentials                     | `task run -- credentials list`                                                            |
 | Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
+| Check a credential's status          | `task run -- credentials status <id>`                                                     |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
 | Delete a credential and its logs     | `task run -- credentials delete <id>`, or every one with `credentials delete --all`       |
 | Read the exchange log                | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |

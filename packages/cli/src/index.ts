@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { IssuanceError, MedusaError } from '@medusa-wallet/core'
+import { IssuanceError, MedusaError, StatusCheckError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
@@ -56,8 +56,10 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
       return 2
     }
     if (error instanceof MedusaError) {
-      io.stderr(`error: ${error.name}: ${error.message}\n`)
-      if (error instanceof IssuanceError && error.response !== undefined)
+      const logged =
+        error instanceof StatusCheckError && error.exchangeId ? ` (exchanges show ${error.exchangeId})` : ''
+      io.stderr(`error: ${error.name}: ${error.message}${logged}\n`)
+      if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
       return 1
     }

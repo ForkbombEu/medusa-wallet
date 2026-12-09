@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { Credential, ExchangeLog, IssuerNotification } from '@medusa-wallet/core'
+import type { Credential, CredentialStatus, ExchangeLog, IssuerNotification } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
 import { toJson, unnotified } from '../output.js'
@@ -10,6 +10,15 @@ export function warnUndeleted(io: Io, notifications: Array<IssuerNotification | 
   for (const notification of notifications) {
     if (notification?.error) io.stderr(unnotified(notification.error.message, notification.exchangeId))
   }
+}
+
+/** The signer of a status list that is not the credential's own key is a warning, never a failure. */
+export function warnUnlinkedSigner(io: Io, checked: CredentialStatus): void {
+  if (checked.signerLinkedToIssuer) return
+  const { signer } = checked
+  io.stderr(
+    `warning: the status list is not signed by the credential's issuer key: ${signer.subject ?? signer.thumbprint}\n`,
+  )
 }
 
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
@@ -51,6 +60,16 @@ export function registerCredentials(program: Command, io: Io): void {
         return toJson({ ...credential, exchangeIds: await exchangeIdsOf(wallet.exchanges, id) })
       })
       io.stdout(output)
+    })
+
+  credentials
+    .command('status')
+    .description("fetch the credential's Token Status List afresh and report its status and who signed the list")
+    .argument('<id>', 'credential id')
+    .action(async (id: string) => {
+      const checked = await withWallet(io, flags(), (wallet) => wallet.credentials.checkStatus(id))
+      warnUnlinkedSigner(io, checked)
+      io.stdout(toJson(checked))
     })
 
   credentials

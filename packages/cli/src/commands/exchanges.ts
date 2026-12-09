@@ -13,7 +13,7 @@ export class ExchangeNotFoundError extends MedusaError {
   }
 }
 
-const KINDS: ExchangeKind[] = ['issuance', 'notification', 'verification']
+const KINDS: ExchangeKind[] = ['issuance', 'notification', 'status', 'verification']
 
 // The list leaves the messages out: they hold every header and body, so `show` prints them one exchange at a time.
 const summary = ({ steps, error, ...exchange }: Exchange) => ({

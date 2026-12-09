@@ -93,7 +93,15 @@ capture-wallet's start page has an "Advanced" section: `POST /sessions` options 
 | `document_number`                        | `MEDUSA-42`                                                                                                                         | the stored `document_number`                                            |
 | `evidence_mode`                          | `full`                                                                                                                              | base assertions; the session page shows unredacted evidence             |
 
-Not run yet: `status_list_enabled` and `status_reference`. medusa does not trust the status list signer, which uses a different chain from the issuer.
+`status_list_enabled` and `status_reference` are not run by the per-issuer suite; see Token Status List below.
+
+### Token Status List
+
+With `status_list_enabled: true` capture-wallet allocates an entry of a status list at its Status List Service (`https://tsl.credimi.io` for the hosted instance) for each credential and puts the reference in it (`status.status_list`, `uri` and `idx`); `GET /sessions/<id>` lists them in `status_list_references`. The service signs its lists with a self-signed certificate of its own (`CN=Mock EUDI Status List`), not the issuer's chain, so medusa reports `signerLinkedToIssuer: false` and the CLI warns. It answers `application/statuslist+jwt` or `application/statuslist+cwt` by `Accept`, with `Cache-Control: max-age` and an `ETag`; medusa always asks afresh (`cache: 'no-store'`).
+
+`POST /sessions/<id>/status` with `{ "status": "revoked" }` sets every reference the session allocated to `1` (INVALID) at the service, for a test to revoke after medusa stored the credential (`revokeSession` in the support module). It is test-only: the deployment must set `FCAF_SCENARIOS_ENABLED`, which the hosted instance does; each call is recorded in `status_list_updates`.
+
+`packages/cli/test/receive.e2e.test.ts` receives an SD-JWT VC PID with `status_list_enabled`, checks it (`credentials status`, VALID, signer not linked), revokes it, and checks it again: INVALID, which only a fresh fetch shows, with two `status` exchanges in the log. Not run: mdoc with `status_list_enabled` (its list is a CWT; Credo 0.7.5 refuses it on receipt, see `docs/architecture.md`, Known gaps) and the malformed `status_reference` values.
 
 ### Encryption
 
