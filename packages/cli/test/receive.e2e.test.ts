@@ -7,6 +7,7 @@ import {
   captureWalletUrl,
   createIssuanceSession,
   getSession,
+  getSessionRequests,
   type IssuanceSession,
 } from '../../core/test/support/capture-wallet.js'
 import { runCli } from './support/run-cli.js'
@@ -61,6 +62,38 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
     expect((await runCli(['exchanges', 'list'], env)).stdout).toBe('[]\n')
   })
+  // The credential request and response as sent: the log shows each JWE with its plaintext.
+  const credentialMessage = async (exchangeId: string) => {
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchangeId], env)).stdout) as Exchange
+    return shown.steps
+      .flatMap((step) => step.messages)
+      .find((message) => new URL(message.request.url).pathname.endsWith('/credential'))
+  }
+
+  it('receives with --encrypt and shows the decrypted exchange', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'pre_authorized_code',
+    })
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink, '--encrypt'], env)
+    expect(received.stderr).toBe('')
+    expect(received.code).toBe(0)
+    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    const [request] = (await getSessionRequests(session.session_id)).filter((candidate) =>
+      candidate.path.endsWith('/credential'),
+    )
+    expect(request?.headers['content-type']).toBe('application/jwt')
+    expect(request?.response?.content_type).toMatch(/^application\/jwt/)
+
+    const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
+    const message = await credentialMessage(exchange?.id ?? '')
+    expect(message?.request.headers['content-type']).toBe('application/jwt')
+    expect(message?.request.plaintext).toContain('credential_response_encryption')
+    expect(message?.response?.plaintext).toContain('"credentials"')
+  })
+
   it('receives over the authorization code flow, headless', async () => {
     const session = await createIssuanceSession({
       issuer_configuration_id: 'eu-pid-jwt-proof-only',
@@ -120,7 +153,8 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       flow: 'authorization_code',
     })
 
-    const started = await runCli([...httpFlags, 'receive', session.deeplink, '--start'], env)
+    // --encrypt is kept with the pending session, so --complete sends the credential request encrypted.
+    const started = await runCli([...httpFlags, 'receive', session.deeplink, '--start', '--encrypt'], env)
     expect(started.stderr).toBe('')
     expect(started.code).toBe(0)
     const { authorizationUrl } = JSON.parse(started.stdout) as { authorizationUrl: string }
@@ -150,6 +184,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
     const stepsWithMessages = shown.steps.filter((step) => step.messages.length > 0).map((step) => step.name)
     expect(stepsWithMessages).toEqual(expect.arrayContaining(['offer', 'authorization', 'issuance', 'notification']))
+    expect((await credentialMessage(exchange?.id ?? ''))?.response?.plaintext).toContain('"credentials"')
   })
 
   // eu-pid-device-bound offers both the jwt and the attestation proof type, each requiring key attestations.
