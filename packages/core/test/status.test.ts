@@ -6,7 +6,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { decodeStatusList, readStatusReference, statusAt } from '../src/credentials/status-list.js'
 import { openWallet, StatusCheckError, type Wallet } from '../src/index.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
-import { encodeStatusList, type StatusListTokenOptions, TestIssuer } from './support/test-issuer.js'
+import {
+  encodeStatusList,
+  PID_DOCTYPE,
+  type StatusListCwtOptions,
+  type StatusListTokenOptions,
+  TestIssuer,
+} from './support/test-issuer.js'
 
 const STATUS_URI = 'https://status.medusa.test/lists/1'
 const NOW = () => Math.floor(Date.now() / 1000)
@@ -124,7 +130,7 @@ describe('checkStatus', () => {
         thumbprint: expect.any(String),
       },
       signerLinkedToIssuer: false,
-      list: { bits: 1, ttl: 43_200, issuedAt: expect.any(Date), expiresAt: expect.any(Date) },
+      list: { format: 'jwt', bits: 1, ttl: 43_200, issuedAt: expect.any(Date), expiresAt: expect.any(Date) },
       checkedAt: expect.any(Date),
     })
     const exchange = await wallet.exchanges.get(checked.exchangeId)
@@ -213,7 +219,8 @@ describe('checkStatus', () => {
         { index: 5, status: 2 },
       ],
     })
-    issuer.routes[STATUS_URI] = () => new Response(String(updated.statusList))
+    issuer.routes[STATUS_URI] = () =>
+      new Response(String(updated.statusList), { headers: { 'content-type': 'application/statuslist+jwt' } })
 
     expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({ status: 'SUSPENDED', value: 2 })
   })
@@ -242,7 +249,8 @@ describe('checkStatus', () => {
     if (tamper) {
       const [header, payload] = jwt.split('.')
       const forged = `${header}.${payload}.${Buffer.from(new Uint8Array(64)).toString('base64url')}`
-      issuer.routes[STATUS_URI] = () => new Response(forged)
+      issuer.routes[STATUS_URI] = () =>
+        new Response(forged, { headers: { 'content-type': 'application/statuslist+jwt' } })
     }
 
     const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
@@ -272,7 +280,8 @@ describe('checkStatus', () => {
     await expect(wallet.credentials.checkStatus(plain.id)).rejects.toThrow('carries no status list reference')
 
     const mdoc = await wallet.credentials.import(await testIssuer.mdoc())
-    await expect(wallet.credentials.checkStatus(mdoc.id)).rejects.toThrow('mdoc credential is not implemented')
+    expect(mdoc.statusList).toBeUndefined()
+    await expect(wallet.credentials.checkStatus(mdoc.id)).rejects.toThrow('carries no status list reference')
     expect(await wallet.exchanges.list({ kind: 'status' })).toEqual([])
   })
 
@@ -298,5 +307,176 @@ describe('checkStatus', () => {
     expect(credential?.statusList).toEqual({ uri: STATUS_URI, idx: 0 })
     expect(statusRequests()).toEqual([])
     expect((await wallet.credentials.checkStatus(credential?.id ?? '')).status).toBe('INVALID')
+  })
+  describe('mdoc and CWT status lists', () => {
+    const CWT = 'application/statuslist+cwt'
+
+    // An mdoc whose MSO points at entry `idx` of the list at STATUS_URI, stored as is.
+    const mdocAt = async (idx: number) =>
+      wallet.credentials.import(await testIssuer.mdoc(undefined, { status: { uri: STATUS_URI, idx } }))
+
+    // Serves a Status List Token in CWT format at STATUS_URI holding `statuses`.
+    async function serveCwt(
+      statuses: number[],
+      options: Partial<StatusListCwtOptions> & { tamper?: boolean; contentType?: string } = {},
+    ) {
+      const { tamper, contentType = CWT, ...token } = options
+      const cwt = await testIssuer.statusListCwt({
+        subject: STATUS_URI,
+        statuses,
+        expiresAt: new Date(Date.now() + 600_000),
+        ttl: 43_200,
+        ...token,
+      })
+      if (tamper) cwt[cwt.length - 1] = (cwt.at(-1) ?? 0) ^ 0xff
+      issuer.routes[STATUS_URI] = () =>
+        new Response(cwt as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType } })
+      return cwt
+    }
+
+    it('reads the reference in the MSO, asks for a CWT and reports the status and who signed it', async () => {
+      const credential = await mdocAt(2)
+      expect(credential.statusList).toEqual({ uri: STATUS_URI, idx: 2 })
+      await serveCwt([0, 0, 1, 0], { aggregationUri: 'https://status.medusa.test/aggregation' })
+
+      const checked = await wallet.credentials.checkStatus(credential.id)
+
+      expect(checked).toMatchObject({
+        status: 'INVALID',
+        value: 1,
+        idx: 2,
+        uri: STATUS_URI,
+        signer: { method: 'x5chain', subject: 'CN=Medusa Test Status List', thumbprint: expect.any(String) },
+        signerLinkedToIssuer: false,
+        list: {
+          format: 'cwt',
+          bits: 1,
+          ttl: 43_200,
+          issuedAt: expect.any(Date),
+          expiresAt: expect.any(Date),
+          aggregationUri: 'https://status.medusa.test/aggregation',
+        },
+      })
+      const [request] = statusRequests()
+      expect(request?.headers.get('accept')).toBe(CWT)
+      expect(request?.cache).toBe('no-store')
+      const exchange = await wallet.exchanges.get(checked.exchangeId)
+      expect(exchange?.steps[0]?.messages[0]?.response).toMatchObject({
+        status: 200,
+        headers: { 'content-type': CWT },
+        encoding: 'base64',
+      })
+    })
+
+    it('links a list the mdoc issuer signed itself, and reads two-bit statuses', async () => {
+      const credential = await mdocAt(1)
+      await serveCwt([0, 2], { signer: 'issuer', bits: 2 })
+
+      expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({
+        status: 'SUSPENDED',
+        value: 2,
+        signer: { method: 'x5chain', subject: expect.stringContaining('Medusa Test Issuer') },
+        signerLinkedToIssuer: true,
+        list: { format: 'cwt', bits: 2 },
+      })
+    })
+
+    it('verifies a CWT list for an SD-JWT VC too, but refuses a JWT list for an mdoc', async () => {
+      const sdJwtVc = await credentialAt(0)
+      await serveCwt([0])
+      expect(await wallet.credentials.checkStatus(sdJwtVc.id)).toMatchObject({
+        status: 'VALID',
+        list: { format: 'cwt' },
+      })
+
+      const mdoc = await mdocAt(0)
+      await serve([0])
+      await expect(wallet.credentials.checkStatus(mdoc.id)).rejects.toThrow(
+        "an mdoc's status list must be a CWT (ISO/IEC 18013-5), and this one is a JWT",
+      )
+    })
+
+    it.each([
+      ['a signature that does not verify', { tamper: true }, 'signature does not verify with its x5chain'],
+      ['a sub that is not the uri', { subject: `${STATUS_URI}/other` }, '`sub`'],
+      ['an expired list', { expiresAt: new Date(Date.now() - 3_600_000) }, 'expired at'],
+      ['a kid alone', { withoutX5chain: true }, 'carries no x5chain to verify it with (kid alone is not resolved)'],
+      ['an index beyond the list', { statuses: [0], idx: 8 }, 'beyond the end of the list'],
+      ['another content type', { contentType: 'application/cbor' }, 'content type is "application/cbor"'],
+      ['bytes that are no CWT', { garbage: true }, 'is not a status list CWT'],
+    ])('fails with StatusCheckError for %s, and logs the attempt', async (_name, options, message) => {
+      const {
+        statuses = [0, 0, 0, 0],
+        idx = 3,
+        garbage,
+        ...token
+      } = options as Partial<StatusListCwtOptions> & {
+        tamper?: boolean
+        contentType?: string
+        garbage?: boolean
+        idx?: number
+      }
+      const credential = await mdocAt(idx)
+      await serveCwt(statuses, token)
+      if (garbage) {
+        issuer.routes[STATUS_URI] = () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': CWT } })
+      }
+
+      const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(StatusCheckError)
+      expect((error as StatusCheckError).message).toContain(message)
+      const exchange = await wallet.exchanges.get((error as StatusCheckError).exchangeId ?? '')
+      expect(exchange).toMatchObject({ kind: 'status', status: 'failed', error: { name: 'StatusCheckError' } })
+    })
+
+    it('receives an mdoc whose list is revoked and signed by another key, without fetching the list', async () => {
+      await serveCwt([1])
+      const metadata = await (
+        await issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`]?.(new Request(FAKE_ISSUER))
+      )?.json()
+      issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`] = () =>
+        Response.json({
+          ...metadata,
+          credential_configurations_supported: {
+            'pid-mdoc': {
+              format: 'mso_mdoc',
+              doctype: PID_DOCTYPE,
+              cryptographic_binding_methods_supported: ['cose_key'],
+              credential_signing_alg_values_supported: [-7],
+              proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
+            },
+          },
+        })
+      issuer.routes[`${FAKE_ISSUER}/token`] = () =>
+        Response.json({ access_token: 'access-token', token_type: 'Bearer', expires_in: 60 })
+      issuer.routes[`${FAKE_ISSUER}/nonce`] = () => Response.json({ c_nonce: 'nonce-1' })
+      issuer.routes[`${FAKE_ISSUER}/credential`] = async (request) => {
+        const body = (await request.json()) as { proofs: { jwt: string[] } }
+        const [header] = (body.proofs.jwt[0] ?? '').split('.')
+        const { jwk } = JSON.parse(Buffer.from(header ?? '', 'base64url').toString()) as { jwk: unknown }
+        const holder = Kms.PublicJwk.fromUnknown(jwk)
+        return Response.json({
+          credentials: [
+            {
+              credential: await testIssuer.mdoc(undefined, {
+                holder,
+                status: { uri: STATUS_URI, idx: 0 },
+                signedAt: new Date(),
+              }),
+            },
+          ],
+        })
+      }
+      const offer = issuer
+        .offer('pre-authorized_code')
+        .replace(encodeURIComponent('pid-sd-jwt'), encodeURIComponent('pid-mdoc'))
+
+      const [credential] = await wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(offer))
+
+      expect(credential).toMatchObject({ format: 'mso_mdoc', statusList: { uri: STATUS_URI, idx: 0 } })
+      expect(statusRequests()).toEqual([])
+      expect((await wallet.credentials.checkStatus(credential?.id ?? '')).status).toBe('INVALID')
+    })
   })
 })

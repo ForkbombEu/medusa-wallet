@@ -170,7 +170,7 @@ describe('CredentialDetail', () => {
       uri: statusList.uri,
       signer: { method: 'x5c', subject: 'CN=Status List', issuer: 'CN=Status List', thumbprint: 'thumb' },
       signerLinkedToIssuer: false,
-      list: { issuedAt: new Date(2026, 4, 22, 10, 0), bits: 1 },
+      list: { format: 'jwt', issuedAt: new Date(2026, 4, 22, 10, 0), bits: 1 },
       checkedAt: new Date(2026, 4, 22, 10, 1),
       exchangeId: 'st-1',
       ...overrides,

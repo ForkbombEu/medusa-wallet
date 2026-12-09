@@ -2,10 +2,12 @@ import {
   JsonEncoder,
   JwsService,
   Kms,
-  type MdocRecord,
+  MdocRecord,
   SdJwtVcRecord,
+  StatusListCwt,
   TypedArrayEncoder,
   X509Certificate,
+  X509Service,
 } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
 import { StatusCheckError } from '../errors.js'
@@ -13,7 +15,9 @@ import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorde
 import type { ExchangeStore } from '../exchanges/store.js'
 import {
   decodeStatusList,
+  inflateStatusList,
   readStatusReference,
+  type StatusList,
   type StatusName,
   type StatusReference,
   statusAt,
@@ -22,12 +26,20 @@ import {
 
 /** The media type of a Status List Token in JWT format. */
 export const STATUS_LIST_JWT = 'application/statuslist+jwt'
+/** The media type of a Status List Token in CWT format. */
+export const STATUS_LIST_CWT = 'application/statuslist+cwt'
+
+/** The format of a Status List Token: JWT (`application/statuslist+jwt`) or CWT (`application/statuslist+cwt`). */
+export type StatusListFormat = 'jwt' | 'cwt'
 
 /** Who signed a Status List Token, from the key material the token carries. */
 export interface StatusListSigner {
-  /** `x5c`: the leaf of the certificate chain in the token header; `jwk`: the key in the header. */
-  method: 'x5c' | 'jwk'
-  /** Subject and issuer of the leaf certificate, for `x5c`. */
+  /**
+   * `x5c`: the leaf of the certificate chain in the JWT header; `x5chain`: the leaf of the certificate chain in the
+   * CWT's COSE header; `jwk`: the key in the JWT header.
+   */
+  method: 'x5c' | 'x5chain' | 'jwk'
+  /** Subject and issuer of the leaf certificate, for `x5c` and `x5chain`. */
   subject?: string
   issuer?: string
   /** RFC 7638 JWK thumbprint (SHA-256, base64url) of the signing key. */
@@ -44,12 +56,23 @@ export interface CredentialStatus {
   uri: string
   signer: StatusListSigner
   /**
-   * Whether the Status List Token is signed by the key that signed the credential. False when another key signed it,
-   * even one certified by the same CA, or when the credential names no key medusa can compare (no `x5c`).
+   * Whether the Status List Token is signed by the key that signed the credential (the leaf of the SD-JWT VC's
+   * `x5c`, or of the mdoc's issuer certificate chain). False when another key signed it, even one certified by the
+   * same CA, or when the credential names no key medusa can compare.
    */
   signerLinkedToIssuer: boolean
-  /** What the token says about itself: `iat`, `exp` and `ttl` (seconds) when present, and `bits` per entry. */
-  list: { issuedAt: Date; expiresAt?: Date; ttl?: number; bits: number }
+  /**
+   * What the token says about itself: its `format`, `iat`, `exp` and `ttl` (seconds) when present, `bits` per entry,
+   * and the `aggregation_uri` of its list when it has one.
+   */
+  list: {
+    format: StatusListFormat
+    issuedAt: Date
+    expiresAt?: Date
+    ttl?: number
+    bits: number
+    aggregationUri?: string
+  }
   checkedAt: Date
   /** The `status` exchange holding the request for the token and its answer. */
   exchangeId: string
@@ -81,8 +104,22 @@ function decodeJwtPart(part: string | undefined, name: string): Record<string, u
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string')
 
+/** What a verified Status List Token says, in either format; its claims are checked by `assess`. */
+interface VerifiedToken {
+  format: StatusListFormat
+  signer: StatusListSigner
+  key: Kms.PublicJwk
+  subject: unknown
+  /** Seconds since the epoch, as the token has them. */
+  iat: unknown
+  exp: unknown
+  ttl: unknown
+  list: StatusList
+  aggregationUri: string | undefined
+}
+
 /** The key that signed the token, from its own `x5c` chain or `jwk`; the chain is checked against its own root. */
-async function verifySignature(
+async function verifyJwtSignature(
   agent: MedusaAgent,
   token: string,
   header: Record<string, unknown>,
@@ -116,15 +153,85 @@ async function verifySignature(
   )
 }
 
-/** The key that signed the credential, from the `x5c` chain of its SD-JWT VC header. */
-function credentialKey(record: SdJwtVcRecord): Kms.PublicJwk | undefined {
-  const x5c = (record.firstCredential.header as Record<string, unknown>).x5c
-  if (!isStringArray(x5c)) return undefined
+/** A Status List Token in JWT format: `typ` `statuslist+jwt`, signed with the key its header carries. */
+async function readJwt(agent: MedusaAgent, token: string): Promise<VerifiedToken> {
+  const [header64, payload64] = token.split('.')
+  const header = decodeJwtPart(header64, 'header')
+  const payload = decodeJwtPart(payload64, 'payload')
+  if (header.typ !== 'statuslist+jwt') {
+    throw new Error(`the Status List Token \`typ\` is ${JSON.stringify(header.typ)}, not "statuslist+jwt"`)
+  }
+  const { signer, key } = await verifyJwtSignature(agent, token, header)
+  const { aggregationUri, ...list } = await decodeStatusList(payload.status_list)
+  return {
+    format: 'jwt',
+    signer,
+    key,
+    subject: payload.sub,
+    iat: payload.iat,
+    exp: payload.exp,
+    ttl: payload.ttl,
+    list,
+    aggregationUri,
+  }
+}
+
+const toSeconds = (date: Date | undefined) => (date === undefined ? undefined : date.getTime() / 1000)
+
+/**
+ * A Status List Token in CWT format: a COSE_Sign1 whose protected header has `typ` (16)
+ * `application/statuslist+cwt`, signed by the leaf of the `x5chain` (33) it carries, which is checked against its own
+ * root. Decoding and the claims set come from `@owf/token-status-list` (Credo's `StatusListCwt`); the signature is
+ * verified here, with Credo's KMS, as Credo's own COSE context does.
+ */
+async function readCwt(agent: MedusaAgent, token: Uint8Array): Promise<VerifiedToken> {
+  let cwt: StatusListCwt
   try {
-    return X509Certificate.fromEncodedCertificate(x5c[0] as string).publicJwk
-  } catch {
-    // An imported credential is not verified: its x5c may not be a certificate, and then nothing links to it.
-    return undefined
+    cwt = StatusListCwt.fromToken(token)
+  } catch (cause) {
+    throw new Error(`the Status List Token is not a status list CWT: ${errorMessage(cause)}`, { cause })
+  }
+  if (cwt.typ !== STATUS_LIST_CWT) {
+    throw new Error(`the Status List Token \`typ\` (16) is ${JSON.stringify(cwt.typ)}, not "${STATUS_LIST_CWT}"`)
+  }
+  if (cwt.signature === undefined) {
+    throw new Error('the Status List Token is not a COSE_Sign1: a MAC (COSE_Mac0) cannot be verified by a holder')
+  }
+  const sign1 = cwt.asSign1
+  const x5chain = sign1.x5chain
+  if (!x5chain) {
+    throw new Error(
+      `the Status List Token carries no x5chain to verify it with${cwt.keyId === undefined ? '' : ' (kid alone is not resolved)'}`,
+    )
+  }
+  const chain = x5chain.map((certificate) => X509Certificate.fromRawCertificate(certificate))
+  const leaf = chain[0] as X509Certificate
+  // As the `presented-chain` trust policy: the anchor is the root of the chain the token carries.
+  await X509Service.validateCertificateChain(agent.context, {
+    certificateChain: chain.map((certificate) => certificate.toString('base64')),
+    trustedCertificates: [(chain.at(-1) as X509Certificate).toString('base64')],
+  })
+  const algorithm = sign1.jwaAlgorithm
+  if (algorithm === undefined) throw new Error('the Status List Token has no `alg` (1) in its protected header')
+  const { verified } = await agent.kms.verify({
+    key: { publicJwk: leaf.publicJwk.toJson() },
+    algorithm: algorithm as Kms.KnownJwaSignatureAlgorithm,
+    data: sign1.toBeSigned(),
+    signature: sign1.signature,
+  })
+  if (!verified) throw new Error('the Status List Token signature does not verify with its x5chain certificate')
+  const { payload } = cwt
+  const statusList = payload.getClaim(65533)
+  return {
+    format: 'cwt',
+    signer: { method: 'x5chain', subject: leaf.subject, issuer: leaf.issuer, thumbprint: thumbprint(leaf.publicJwk) },
+    key: leaf.publicJwk,
+    subject: payload.subject,
+    iat: toSeconds(payload.issuedAt),
+    exp: toSeconds(payload.expirationTime),
+    ttl: payload.timeToLive,
+    list: await inflateStatusList(statusList.bits, statusList.compressedStatusList),
+    aggregationUri: statusList.aggregationUri,
   }
 }
 
@@ -135,52 +242,94 @@ const seconds = (value: unknown, name: string): number | undefined => {
   return value
 }
 
-/** Verifies a Status List Token in JWT format for `reference` and reads the credential's status from it. */
-async function readToken(agent: MedusaAgent, token: string, reference: StatusReference, now: Date) {
-  const [header64, payload64] = token.split('.')
-  const header = decodeJwtPart(header64, 'header')
-  const payload = decodeJwtPart(payload64, 'payload')
-  if (header.typ !== 'statuslist+jwt') {
-    throw new Error(`the Status List Token \`typ\` is ${JSON.stringify(header.typ)}, not "statuslist+jwt"`)
+/** The claims every Status List Token must satisfy for `reference`, then the value at its index. */
+function assess(token: VerifiedToken, reference: StatusReference, now: Date) {
+  if (token.subject !== reference.uri) {
+    throw new Error(`the Status List Token \`sub\` ${JSON.stringify(token.subject)} is not the credential's uri`)
   }
-  const { signer, key } = await verifySignature(agent, token, header)
-  if (payload.sub !== reference.uri) {
-    throw new Error(`the Status List Token \`sub\` ${JSON.stringify(payload.sub)} is not the credential's uri`)
-  }
-  const iat = seconds(payload.iat, 'iat')
+  const iat = seconds(token.iat, 'iat')
   if (iat === undefined) throw new Error('the Status List Token has no `iat`')
-  const exp = seconds(payload.exp, 'exp')
-  const nowSeconds = now.getTime() / 1000
-  if (exp !== undefined && exp + SKEW_SECONDS < nowSeconds) {
+  const exp = seconds(token.exp, 'exp')
+  if (exp !== undefined && exp + SKEW_SECONDS < now.getTime() / 1000) {
     throw new Error(`the Status List Token expired at ${new Date(exp * 1000).toISOString()}`)
   }
-  const ttl = seconds(payload.ttl, 'ttl')
+  const ttl = seconds(token.ttl, 'ttl')
   if (ttl !== undefined && ttl <= 0) throw new Error('the Status List Token `ttl` is not positive')
-  const list = await decodeStatusList(payload.status_list)
-  const value = statusAt(list, reference.idx)
   return {
-    signer,
-    key,
-    value,
+    signer: token.signer,
+    key: token.key,
+    value: statusAt(token.list, reference.idx),
     list: {
+      format: token.format,
       issuedAt: new Date(iat * 1000),
       ...(exp !== undefined && { expiresAt: new Date(exp * 1000) }),
       ...(ttl !== undefined && { ttl }),
-      bits: list.bits,
+      bits: token.list.bits,
+      ...(token.aggregationUri !== undefined && { aggregationUri: token.aggregationUri }),
     },
+  }
+}
+
+/** The media type of a response, lowercase and without parameters. */
+const mediaType = (contentType: string | null) => contentType?.split(';')[0]?.trim().toLowerCase()
+
+/**
+ * Verifies the answer of the status list `uri` by its content type, the media type the draft has the server answer
+ * with. ISO/IEC 18013-5 requires a list in CWT format for an mdoc, so a JWT is refused there.
+ */
+async function readAnswer(agent: MedusaAgent, response: Response, mdoc: boolean): Promise<VerifiedToken> {
+  const type = mediaType(response.headers.get('content-type'))
+  if (type === STATUS_LIST_CWT) return readCwt(agent, new Uint8Array(await response.arrayBuffer()))
+  if (type === STATUS_LIST_JWT) {
+    if (mdoc) throw new Error(`an mdoc's status list must be a CWT (ISO/IEC 18013-5), and this one is a JWT`)
+    return readJwt(agent, (await response.text()).trim())
+  }
+  throw new Error(
+    `the answer's content type is ${JSON.stringify(response.headers.get('content-type'))}, not ${mdoc ? STATUS_LIST_CWT : `${STATUS_LIST_JWT} or ${STATUS_LIST_CWT}`}`,
+  )
+}
+
+/** The `status` of an mdoc's MSO, as the plain object `readStatusReference` reads; undefined when it has none. */
+function mdocStatus(record: MdocRecord): unknown {
+  const statusList = record.firstCredential.issuerSigned.issuerAuth.mobileSecurityObject.status?.statusList
+  return statusList === undefined ? undefined : { status_list: { uri: statusList.uri, idx: statusList.idx } }
+}
+
+/** The status list reference a credential carries: in its SD-JWT VC payload, or in its mdoc MSO. */
+export function statusReferenceOf(record: SdJwtVcRecord | MdocRecord): ReturnType<typeof readStatusReference> {
+  try {
+    return readStatusReference(
+      record instanceof SdJwtVcRecord
+        ? (record.firstCredential.payload as Record<string, unknown>).status
+        : mdocStatus(record),
+    )
+  } catch (cause) {
+    return { problem: `the MSO \`status\` could not be read: ${errorMessage(cause)}` }
   }
 }
 
 /** The credential's reference, or StatusCheckError when it has none medusa can check. */
 function referenceOf(record: SdJwtVcRecord | MdocRecord): StatusReference {
-  if (!(record instanceof SdJwtVcRecord)) {
-    throw new StatusCheckError('Checking the status of an mdoc credential is not implemented')
-  }
-  const read = readStatusReference((record.firstCredential.payload as Record<string, unknown>).status)
+  const read = statusReferenceOf(record)
   if (read === undefined) throw new StatusCheckError('The credential carries no status list reference')
   if ('problem' in read)
     throw new StatusCheckError(`The credential's status list reference is malformed: ${read.problem}`)
   return read.reference
+}
+
+/** The key that signed the credential: the leaf of its SD-JWT VC `x5c`, or of its mdoc issuer certificate chain. */
+function credentialKey(record: SdJwtVcRecord | MdocRecord): Kms.PublicJwk | undefined {
+  try {
+    if (record instanceof MdocRecord) {
+      return X509Certificate.fromRawCertificate(record.firstCredential.signingCertificate).publicJwk
+    }
+    const x5c = (record.firstCredential.header as Record<string, unknown>).x5c
+    if (!isStringArray(x5c)) return undefined
+    return X509Certificate.fromEncodedCertificate(x5c[0] as string).publicJwk
+  } catch {
+    // An imported credential is not verified: its certificate may not be one, and then nothing links to it.
+    return undefined
+  }
 }
 
 /**
@@ -198,26 +347,33 @@ export function createStatusChecker(
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
       throw new StatusCheckError(`The status list uri is not https: ${reference.uri}`)
     }
+    const mdoc = record instanceof MdocRecord
     const fetch = agent.config.agentDependencies.fetch
     const exchange = newExchange('status', { counterparty: reference.uri, credentialIds: [record.id] })
     const checkedAt = new Date()
-    let result: Awaited<ReturnType<typeof readToken>> | undefined
+    let result: ReturnType<typeof assess> | undefined
     let failure: unknown
     try {
       result = await recorder.record(exchange, () =>
         recorder.step('status', async () => {
           let response: Response
           try {
-            // Always fresh: a cached list could hide a revocation for as long as its max-age.
-            response = await fetch(reference.uri, { headers: { accept: STATUS_LIST_JWT }, cache: 'no-store' })
+            // Always fresh: a cached list could hide a revocation for as long as its max-age. An mdoc asks for the
+            // CWT ISO/IEC 18013-5 requires; an SD-JWT VC for a JWT.
+            response = await fetch(reference.uri, {
+              headers: { accept: mdoc ? STATUS_LIST_CWT : STATUS_LIST_JWT },
+              cache: 'no-store',
+            })
           } catch (cause) {
             throw new StatusCheckError(`The status list could not be fetched: ${errorMessage(cause)}`, { cause })
           }
-          const body = await response.text()
-          if (!response.ok)
-            throw new StatusCheckError(`The status list answered HTTP ${response.status}`, { response: body })
+          if (!response.ok) {
+            throw new StatusCheckError(`The status list answered HTTP ${response.status}`, {
+              response: await response.text(),
+            })
+          }
           try {
-            return await readToken(agent, body.trim(), reference, checkedAt)
+            return assess(await readAnswer(agent, response, mdoc), reference, checkedAt)
           } catch (cause) {
             throw new StatusCheckError(`The status list could not be verified: ${errorMessage(cause)}`, { cause })
           }
@@ -240,7 +396,7 @@ export function createStatusChecker(
         cause: failure,
       })
     }
-    const issuerKey = credentialKey(record as SdJwtVcRecord)
+    const issuerKey = credentialKey(record)
     return {
       credentialId: record.id,
       status: statusName(result.value),

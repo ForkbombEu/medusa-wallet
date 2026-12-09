@@ -23,8 +23,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * The `status.status_list` member of a credential's payload: absent when the credential has none; `problem` names
- * what is wrong with one that is malformed.
+ * The `status.status_list` member of a credential's payload (SD-JWT VC) or of its MSO (mdoc, read as an object):
+ * absent when the credential has none; `problem` names what is wrong with one that is malformed.
  */
 export function readStatusReference(status: unknown): { reference: StatusReference } | { problem: string } | undefined {
   if (!isRecord(status) || !('status_list' in status)) return undefined
@@ -58,13 +58,9 @@ export interface StatusList {
   bytes: Uint8Array
 }
 
-/** Decodes the `status_list` claim of a Status List Token: `lst` is base64url of the ZLIB (RFC 1950) compressed list. */
-export async function decodeStatusList(claim: unknown): Promise<StatusList> {
-  if (!isRecord(claim)) throw new Error('the token has no `status_list` object')
-  const { bits, lst } = claim
+/** Inflates a ZLIB (RFC 1950) compressed list of `bits` per entry, as both token formats carry it in `lst`. */
+export async function inflateStatusList(bits: unknown, compressed: Uint8Array): Promise<StatusList> {
   if (!STATUS_BITS.includes(bits as StatusList['bits'])) throw new Error(`\`status_list.bits\` is not 1, 2, 4 or 8`)
-  if (typeof lst !== 'string') throw new Error('`status_list.lst` is not a string')
-  const compressed = fromBase64Url(lst)
   let bytes: Uint8Array
   try {
     // `deflate` is the ZLIB format, header and checksum included.
@@ -76,6 +72,21 @@ export async function decodeStatusList(claim: unknown): Promise<StatusList> {
     throw new Error('`status_list.lst` is not ZLIB compressed', { cause })
   }
   return { bits: bits as StatusList['bits'], bytes }
+}
+
+/**
+ * Decodes the `status_list` claim of a Status List Token in JWT format: `lst` is base64url of the ZLIB compressed
+ * list; `aggregation_uri`, when present, says where the issuer lists all its Status List Tokens.
+ */
+export async function decodeStatusList(claim: unknown): Promise<StatusList & { aggregationUri?: string }> {
+  if (!isRecord(claim)) throw new Error('the token has no `status_list` object')
+  const { bits, lst, aggregation_uri: aggregationUri } = claim
+  if (typeof lst !== 'string') throw new Error('`status_list.lst` is not a string')
+  if (aggregationUri !== undefined && typeof aggregationUri !== 'string') {
+    throw new Error('`status_list.aggregation_uri` is not a string')
+  }
+  const list = await inflateStatusList(bits, fromBase64Url(lst))
+  return aggregationUri === undefined ? list : { ...list, aggregationUri }
 }
 
 /** The status at `idx`; throws when the list is shorter. */

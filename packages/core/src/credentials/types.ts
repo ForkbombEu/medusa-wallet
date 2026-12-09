@@ -22,8 +22,9 @@ export interface Credential {
   /** When the wallet stored the credential. */
   storedAt: Date
   /**
-   * The Token Status List entry the credential points at (SD-JWT VC `status.status_list`), when it carries a
-   * well-formed one; `credentials.checkStatus` reads it. The `status` claim also stays in `claims`, as issued.
+   * The Token Status List entry the credential points at (SD-JWT VC `status.status_list`, or the mdoc MSO's
+   * `status.status_list`), when it carries a well-formed one; `credentials.checkStatus` reads it. An SD-JWT VC's
+   * `status` claim also stays in `claims`, as issued.
    */
   statusList?: StatusReference
   /** The credential as issued: compact SD-JWT VC or base64url IssuerSigned. */
