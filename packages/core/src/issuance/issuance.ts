@@ -1,7 +1,12 @@
 import { MdocRecord, SdJwtVcRecord } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from '../credentials/decode.js'
-import { AGGREGATION_METADATA_KEY, aggregationEndpointOf } from '../credentials/status.js'
+import {
+  AGGREGATION_METADATA_KEY,
+  aggregationEndpointOf,
+  STATUS_ON_RECEIPT_METADATA_KEY,
+  type StatusChecker,
+} from '../credentials/status.js'
 import type { Credential } from '../credentials/types.js'
 import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCredentialError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
@@ -94,6 +99,11 @@ export interface IssuanceExchanges {
   /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. Absent
    * when the wallet has no trust anchors: no check. */
   issuerTrust?: IssuerTrustCheck
+  /**
+   * Checks the status of the received credentials that point at a status list before any is stored, as the `status`
+   * step of the issuance exchange; throws IssuanceError only with status enforced.
+   */
+  checkStatusOnReceipt: StatusChecker['checkOnReceipt']
 }
 
 /**
@@ -103,7 +113,14 @@ export interface IssuanceExchanges {
  */
 export function createIssuance(
   agent: MedusaAgent,
-  { recorder, store: exchanges, encryption, authorizationDetails: details, issuerTrust }: IssuanceExchanges,
+  {
+    recorder,
+    store: exchanges,
+    encryption,
+    authorizationDetails: details,
+    issuerTrust,
+    checkStatusOnReceipt,
+  }: IssuanceExchanges,
 ): Issuance {
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
@@ -261,8 +278,18 @@ export function createIssuance(
     // Kept with each credential, so a status check can find the issuer's Status List Aggregation later.
     const aggregationEndpoint = aggregationEndpointOf(resolvedCredentialOffer.metadata)
     try {
+      // Every credential before the first is stored: with status enforced, one refused leaves the wallet as it was.
+      const statusOnReceipt = await checkStatusOnReceipt(
+        response.credentials
+          .map(({ record }) => record)
+          .filter((record) => record instanceof SdJwtVcRecord || record instanceof MdocRecord),
+      )
       await recorder.step('storage', async () => {
         for (const { record, notificationId } of response.credentials) {
+          const found = (record instanceof SdJwtVcRecord || record instanceof MdocRecord) && statusOnReceipt.get(record)
+          if (found) {
+            record.metadata.set(STATUS_ON_RECEIPT_METADATA_KEY, { ...found, checkedAt: found.checkedAt.toISOString() })
+          }
           // Kept with the credential, so deleting it later can tell the issuer.
           const context = toNotificationContext(resolvedCredentialOffer.metadata, notificationId, token)
           if (context) record.metadata.set(NOTIFICATION_METADATA_KEY, context)

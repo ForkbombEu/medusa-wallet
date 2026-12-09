@@ -209,7 +209,13 @@ describe('notification of a credential the wallet could not store', () => {
     const store = createExchangeStore(agent)
     vi.spyOn(agent.sdJwtVc, 'store').mockRejectedValue(new Error('disk full'))
     try {
-      const issuance = createIssuance(agent, { recorder, store, encryption, authorizationDetails })
+      const issuance = createIssuance(agent, {
+        recorder,
+        store,
+        encryption,
+        authorizationDetails,
+        checkStatusOnReceipt: async () => new Map(),
+      })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
 
       await expect(issuance.receivePreAuthorized(offer)).rejects.toThrow('disk full')

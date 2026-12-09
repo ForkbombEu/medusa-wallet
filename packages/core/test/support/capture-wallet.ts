@@ -19,6 +19,8 @@ export interface SessionOptions {
   evidence_mode?: 'redacted' | 'full'
   /** Embed a Token Status List reference in each issued credential. */
   status_list_enabled?: boolean
+  /** Test-only: a malformed shape for the status structure of the issued credential, e.g. `negative_index`. */
+  status_reference?: string
   /** Test-only: RFC 6901 JSON Pointer edits to the by-value offer. */
   offer_mutation?: { set?: Record<string, unknown>; unset?: string[] }
   /** Test-only: replaces what the wallet receives from the PAR or Credential Endpoint. */

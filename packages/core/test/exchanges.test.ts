@@ -373,7 +373,13 @@ describe('exchange log storage failure', () => {
       },
     } as unknown as ExchangeStore
     try {
-      const issuance = createIssuance(agent, { recorder, store, encryption, authorizationDetails })
+      const issuance = createIssuance(agent, {
+        recorder,
+        store,
+        encryption,
+        authorizationDetails,
+        checkStatusOnReceipt: async () => new Map(),
+      })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
       await expect(issuance.receivePreAuthorized(offer)).rejects.toThrow(/^Token request failed/)
 

@@ -1,5 +1,5 @@
 import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
-import { statusReferenceOf } from './status.js'
+import { statusOnReceiptOf, statusReferenceOf } from './status.js'
 import { readStatusReference } from './status-list.js'
 import type { Credential } from './types.js'
 
@@ -8,6 +8,11 @@ const SD_JWT_METADATA_CLAIMS = new Set(['iss', 'iat', 'nbf', 'exp', 'vct', 'vct#
 
 const fromEpochSeconds = (value: unknown): Date | undefined =>
   typeof value === 'number' ? new Date(value * 1000) : undefined
+
+function statusOnReceipt(record: SdJwtVcRecord | MdocRecord): Pick<Credential, 'statusOnReceipt'> {
+  const found = statusOnReceiptOf(record)
+  return found ? { statusOnReceipt: found } : {}
+}
 
 export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
   const sdJwtVc = record.firstCredential
@@ -25,6 +30,7 @@ export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
     storedAt: record.createdAt,
     raw: sdJwtVc.compact,
     ...(status && 'reference' in status && { statusList: status.reference }),
+    ...statusOnReceipt(record),
   }
 }
 
@@ -57,5 +63,6 @@ export function decodeMdocRecord(record: MdocRecord): Credential {
     storedAt: record.createdAt,
     raw: mdoc.base64Url,
     ...(status && 'reference' in status && { statusList: status.reference }),
+    ...statusOnReceipt(record),
   }
 }

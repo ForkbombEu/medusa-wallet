@@ -44,8 +44,9 @@ function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<Ve
 /**
  * Credo 0.7.5 checks an SD-JWT VC's status list whenever it verifies one, receipt included: its OpenID4VCI holder
  * never passes `verifyCredentialStatus`, so a credential whose status list is signed by another chain than the
- * issuer's, unreachable, or revoked is refused. medusa checks status only on demand (`credentials.checkStatus`), so
- * its SD-JWT VC verification skips the status unless a caller asks for it.
+ * issuer's, unreachable, or revoked is refused. medusa checks status with its own checker, the same for both formats
+ * and logged (`credentials.checkStatus`, and on every receipt), so its SD-JWT VC verification skips
+ * Credo's status check unless a caller asks for it.
  */
 function skipStatusOnVerify(agent: Agent): void {
   const service = agent.dependencyManager.resolve(SdJwtVcService)

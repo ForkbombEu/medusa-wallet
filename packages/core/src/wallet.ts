@@ -20,6 +20,16 @@ export interface WalletOptions extends AgentOptions {
    * step and no `Exchange.issuerTrust`. Report only: an issuer outside every federation is still received from.
    */
   federationTrustAnchors?: readonly FederationTrustAnchor[]
+  /**
+   * Enforce credential status as draft-ietf-oauth-status-list has a relying party do (see `STANDARDS.md` for the
+   * rules). Off (the default), receiving checks the status of every credential that points at a status list and
+   * stores it whatever it finds, every problem a warning on the issuance's `status` step and in
+   * `Credential.statusOnReceipt`; `credentials.checkStatus` reports the status with its warnings. On, a credential
+   * whose status is not VALID, or whose Status List Token breaks a MUST or cannot be read, fails the issuance with
+   * IssuanceError and nothing is stored; `credentials.checkStatus` fails with StatusNotValidError, or StatusCheckError.
+   * SHOULD-level problems stay warnings, and a list signed by another key than the credential's is only reported.
+   */
+  enforceStatus?: boolean
 }
 
 export interface Wallet {
@@ -51,16 +61,18 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   }
   const store = createExchangeStore(agent)
   const anchors = options.federationTrustAnchors ?? []
+  const status = createStatusChecker(agent, { recorder, store, enforce: options.enforceStatus ?? false })
   return {
     credentials: createCredentialRepository(agent, store, {
       notifyDeleted: createDeletionNotifier(agent, { recorder, store }),
-      checkStatus: createStatusChecker(agent, { recorder, store }),
+      checkStatus: status.check,
     }),
     issuance: createIssuance(agent, {
       recorder,
       store,
       encryption,
       authorizationDetails,
+      checkStatusOnReceipt: status.checkOnReceipt,
       ...(anchors.length > 0 && {
         issuerTrust: createIssuerTrustCheck({
           recorder,
