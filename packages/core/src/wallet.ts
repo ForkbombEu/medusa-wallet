@@ -14,11 +14,11 @@ import { createDeletionNotifier } from './issuance/notification.js'
 
 export interface WalletOptions extends AgentOptions {
   /**
-   * OpenID Federation trust anchors to resolve issuer trust chains to, besides the built-in
-   * `https://federation.credimi.io`; one with the same `entityId` replaces its pinned keys. Report only: an issuer
-   * outside every federation is still received from (see `Exchange.issuerTrust`).
+   * The OpenID Federation trust anchors issuer trust chains are resolved to, and the only ones: core knows no
+   * federation of its own. None (the default, or an empty list) skips the check, so an issuance has no `federation`
+   * step and no `Exchange.issuerTrust`. Report only: an issuer outside every federation is still received from.
    */
-  federationTrustAnchors?: FederationTrustAnchor[]
+  federationTrustAnchors?: readonly FederationTrustAnchor[]
 }
 
 export interface Wallet {
@@ -49,6 +49,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     throw new WalletOpenError('Could not open the wallet store: is the key correct?', { cause })
   }
   const store = createExchangeStore(agent)
+  const anchors = options.federationTrustAnchors ?? []
   return {
     credentials: createCredentialRepository(agent, store, createDeletionNotifier(agent, { recorder, store })),
     issuance: createIssuance(agent, {
@@ -56,11 +57,13 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       store,
       encryption,
       authorizationDetails,
-      issuerTrust: createIssuerTrustCheck({
-        recorder,
-        fetch: agent.config.agentDependencies.fetch,
-        ...(options.federationTrustAnchors && { anchors: options.federationTrustAnchors }),
-        allowInsecureHttp: options.allowInsecureHttp ?? false,
+      ...(anchors.length > 0 && {
+        issuerTrust: createIssuerTrustCheck({
+          recorder,
+          fetch: agent.config.agentDependencies.fetch,
+          anchors,
+          allowInsecureHttp: options.allowInsecureHttp ?? false,
+        }),
       }),
     }),
     exchanges: {

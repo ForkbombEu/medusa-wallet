@@ -1,5 +1,5 @@
 import { browserPlatform } from '@medusa-wallet/browser'
-import { openWallet, type Wallet } from '@medusa-wallet/core'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS, openWallet, type Wallet } from '@medusa-wallet/core'
 import { parseTrustAnchors, type Settings } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
@@ -25,7 +25,10 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
           openWallet({
             platform: browserPlatform(trimmed === '' ? {} : { proxyUrl: trimmed }),
             allowInsecureHttp,
-            federationTrustAnchors: parseTrustAnchors(trustAnchors, { allowInsecureHttp }),
+            federationTrustAnchors: [
+              ...DEFAULT_FEDERATION_TRUST_ANCHORS,
+              ...parseTrustAnchors(trustAnchors, { allowInsecureHttp }),
+            ],
           }),
         )
         .catch((error: unknown) => {

@@ -7,11 +7,13 @@
 export type { TrustPolicy } from './agent.js'
 export type { CredentialRepository, DeleteOptions } from './credentials/repository.js'
 export type { Credential, CredentialFormat } from './credentials/types.js'
+export { DEFAULT_FEDERATION_TRUST_ANCHORS } from './defaults.js'
 export {
   CredentialNotFoundError,
   IssuanceError,
   MedusaError,
   OfferResolutionError,
+  TrustAnchorError,
   TxCodeRequiredError,
   type TxCodeSpec,
   UnsupportedCredentialError,
@@ -30,7 +32,12 @@ export type {
   ExchangeStep,
   ExchangeStepName,
 } from './exchanges/types.js'
-export { CREDIMI_TRUST_ANCHOR, trustAnchorProblem } from './federation/anchors.js'
+export {
+  type FetchedTrustAnchor,
+  fetchTrustAnchor,
+  jwkThumbprint,
+  trustAnchorProblem,
+} from './federation/anchors.js'
 export {
   describeIssuerTrust,
   type FederationJwk,

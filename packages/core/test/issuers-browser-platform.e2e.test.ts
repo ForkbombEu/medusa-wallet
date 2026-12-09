@@ -1,7 +1,7 @@
 import { browserPlatform } from '@medusa-wallet/browser'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, it } from 'vitest'
-import { openWallet, type Wallet } from '../src/index.js'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS, openWallet, type Wallet } from '../src/index.js'
 import { captureWalletUrl } from './support/capture-wallet.js'
 import {
   allowInsecureHttp,
@@ -20,6 +20,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       browserWallet = await openWallet({
         platform: browserPlatform({ indexedDB: new IDBFactory() }),
         allowInsecureHttp,
+        federationTrustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       })
     })
     afterEach(async () => {

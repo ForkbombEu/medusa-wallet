@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type AuthorizationSession,
-  CREDIMI_TRUST_ANCHOR,
   type Credential,
+  DEFAULT_FEDERATION_TRUST_ANCHORS,
   DEFAULT_REDIRECT_URI,
   type Exchange,
+  type FederationTrustAnchor,
   type IssuerTrust,
   type ResolvedOffer,
   type Wallet,
@@ -23,6 +24,8 @@ import {
 } from '../src/pending-authorization.js'
 import { trustAnchorsFrom, UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
+
+const CREDIMI_TRUST_ANCHOR = DEFAULT_FEDERATION_TRUST_ANCHORS[0] as FederationTrustAnchor
 
 const offer = (grants: ResolvedOffer['grants']): ResolvedOffer => ({
   credentialIssuer: 'https://issuer.medusa.test',

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CREDIMI_TRUST_ANCHOR } from '@medusa-wallet/core'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS } from '@medusa-wallet/core'
 import { DEFAULT_PROXY_URL, proxyUrlProblem, type Settings, trustAnchorsProblem } from '../lib/settings.js'
 import Alert from './Alert.svelte'
 import PageHero from './PageHero.svelte'
@@ -83,7 +83,7 @@ function restoreDefaults() {
       <h3 class="subsection-heading">Issuer trust</h3>
       <p class="muted">
         On every issuance the wallet resolves the issuer's OpenID Federation trust chain and reports what it finds,
-        without ever refusing the issuer. It trusts <span class="data">{CREDIMI_TRUST_ANCHOR.entityId}</span>, whose
+        without ever refusing the issuer. It trusts <span class="data">{DEFAULT_FEDERATION_TRUST_ANCHORS[0]?.entityId}</span>, whose
         keys it pins, and the anchors below.
       </p>
       <label class="form-field form-field-grow">
