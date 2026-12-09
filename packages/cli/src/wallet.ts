@@ -73,37 +73,73 @@ export async function federationAnchorsFrom(
   return config.federation.enabled ? config.federation.trustAnchors : []
 }
 
-/** The user config file selected by `--config-file` or `MEDUSA_WALLET_CONFIG`, if any. */
-export const configFile = (io: Io, flags: WalletFlags): string | undefined =>
-  flags.configFile ?? (io.env.MEDUSA_WALLET_CONFIG || undefined)
+/** Where a user config file may be, the first set winning. Only one file is ever read. */
+export type ConfigSource =
+  | { file: string; optional: false }
+  /** `<wallet-dir>/config.json`, read only when it exists. */
+  | { file: string; optional: true }
 
 /**
- * The config the CLI runs with: the user config file, each section it gives replacing the default's as a whole, or the
- * defaults (`@medusa-wallet/config`) without one. A file that cannot be read or is not a config is a UsageError.
+ * The one user config file to read: `--config-file`, else `MEDUSA_WALLET_CONFIG`, else `<wallet-dir>/config.json` when
+ * it exists. Files are never merged with each other, only with the defaults.
  */
-export async function loadConfig(io: Io, flags: WalletFlags, { allowInsecureHttp = false } = {}): Promise<Config> {
-  const file = configFile(io, flags)
-  if (file === undefined) return DEFAULT_CONFIG
+export const configSource = (io: Io, flags: WalletFlags): ConfigSource => {
+  const named = flags.configFile ?? (io.env.MEDUSA_WALLET_CONFIG || undefined)
+  return named !== undefined
+    ? { file: named, optional: false }
+    : { file: join(walletDir(io, flags), 'config.json'), optional: true }
+}
+
+/** The config the CLI runs with, and the user config file it came from, if any. */
+export interface LoadedConfig {
+  config: Config
+  file?: string
+}
+
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+
+/**
+ * The config the CLI runs with: the user config file (`configSource`), each section it gives replacing the default's
+ * as a whole, or the defaults (`@medusa-wallet/config`) without one. A file that cannot be read or is not a config is
+ * a UsageError, `<wallet-dir>/config.json` included once it exists.
+ */
+export async function loadConfig(
+  io: Io,
+  flags: WalletFlags,
+  { allowInsecureHttp = false } = {},
+): Promise<LoadedConfig> {
+  const { file, optional } = configSource(io, flags)
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (cause) {
+    if (optional && isMissing(cause)) return { config: DEFAULT_CONFIG }
+    throw new UsageError(`config ${file}: cannot read a JSON config: ${errorMessage(cause)}`)
+  }
   let value: unknown
   try {
-    value = JSON.parse(await readFile(file, 'utf8'))
+    value = JSON.parse(text)
   } catch (cause) {
     throw new UsageError(`config ${file}: cannot read a JSON config: ${errorMessage(cause)}`)
   }
   try {
-    return parseConfig(value, DEFAULT_CONFIG, { allowInsecureHttp })
+    return { config: parseConfig(value, DEFAULT_CONFIG, { allowInsecureHttp }), file }
   } catch (error) {
     if (error instanceof ConfigError) throw new UsageError(`config ${file}: ${error.message}`)
     throw error
   }
 }
 
+/** The stderr line naming the user config file the CLI read; none when only the defaults apply. */
+export const configNote = (file: string): string => `config: ${file}\n`
+
 /** Opens the wallet selected by flags and environment, runs `use`, and always closes it. */
 export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wallet) => Promise<T>): Promise<T> {
   const key = io.env.MEDUSA_WALLET_KEY
   if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const allowInsecureHttp = flags.insecureHttp ?? false
-  const config = await loadConfig(io, flags, { allowInsecureHttp })
+  const { config, file } = await loadConfig(io, flags, { allowInsecureHttp })
+  if (file !== undefined) io.stderr(configNote(file))
   const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp, config })
   const wallet = await openWallet({
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),

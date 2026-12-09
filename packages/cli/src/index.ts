@@ -32,7 +32,7 @@ export function createProgram(io: Io = processIo): Command {
     .option('--no-federation', 'skip the issuer federation trust check')
     .option(
       '--config-file <file>',
-      'JSON config file over the defaults, e.g. its federation section (env MEDUSA_WALLET_CONFIG; flags win over it)',
+      'the one JSON config file over the defaults (else env MEDUSA_WALLET_CONFIG, else <wallet-dir>/config.json; flags win over it)',
     )
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
     .exitOverride()

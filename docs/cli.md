@@ -15,7 +15,7 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Wallet key         | `MEDUSA_WALLET_KEY` (environment only)                                                 | required                                |
 | Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`                                            | `~/.medusa-wallet`                      |
 | Plain-http issuers | `--insecure-http`                                                                      | off                                     |
-| Config file        | `--config-file <file>` or `MEDUSA_WALLET_CONFIG`                                       | none: `packages/config/defaults.json`   |
+| Config file        | `--config-file <file>`, `MEDUSA_WALLET_CONFIG` or `<wallet-dir>/config.json`           | none: `packages/config/defaults.json`   |
 | Issuer trust check | `--no-federation` turns it off; config `federation.enabled`                            | on                                      |
 | Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable; config `federation.trustAnchors` | `https://federation.credimi.io`, pinned |
 
@@ -23,7 +23,13 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 
 ### Config file
 
-The federation comes from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. A user config file, named by `--config-file <file>` or else `MEDUSA_WALLET_CONFIG`, has the same format:
+The federation comes from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. The CLI reads at most **one** user config file, the first of:
+
+1. `--config-file <file>`;
+2. `MEDUSA_WALLET_CONFIG` (empty counts as unset);
+3. `<wallet-dir>/config.json`, when it exists (the wallet directory of `--wallet-dir` or `MEDUSA_WALLET_DIR`).
+
+The file chosen is the only one read: files are never merged with each other, only laid over the defaults. When it reads one, every command that opens the wallet says so on stderr first, `config: <file>`; with the defaults only there is no line. The format is the defaults' own, one shared format for both apps, so the same file can configure the CLI and hold the web app's settings:
 
 ```json
 {
@@ -43,10 +49,10 @@ The federation comes from three places, the first that decides winning: the flag
 - Every section is optional. A section the file gives replaces the default's **as a whole**: a `federation` section with one anchor trusts that anchor only, and nothing of the default federation is kept.
 - `federation.trustAnchors` (required in the section): the anchors, each an entity identifier (https; http too with `--insecure-http`) and its public JWKS, EC or RSA keys with a `kid` and no private key. An empty list checks no issuer.
 - `federation.enabled` (optional, `true`): `false` skips the check.
-- `web.proxyUrl` (a string): the web app's CORS proxy; the CLI reads it for nothing.
-- Any other key is an error. A file that cannot be read, is not JSON or is not a config is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet.
+- `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
+- Any other key is an error. A named file (flag or environment) that is missing, and any chosen file that cannot be read, is not JSON or is not a config, is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet; a missing `<wallet-dir>/config.json` just means the defaults.
 
-The CLI keeps no config file of its own and never writes one: set `MEDUSA_WALLET_CONFIG` in the shell to use one every time.
+The CLI never writes a config file: put one at `<wallet-dir>/config.json` (by default `~/.medusa-wallet/config.json`) to use it every time.
 
 ### Federation flags
 
