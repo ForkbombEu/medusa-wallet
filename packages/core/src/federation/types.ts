@@ -1,0 +1,68 @@
+/** A public JSON Web Key (RFC 7517) as a federation publishes it in `jwks`. */
+export interface FederationJwk {
+  kty: string
+  kid?: string
+  [parameter: string]: unknown
+}
+
+/**
+ * A trust anchor of an OpenID Federation 1.0: its Entity Identifier and the public keys its statements are verified
+ * with. medusa never takes an anchor's keys from the network: they are pinned in code (the built-in anchor) or given
+ * by whoever adds the anchor.
+ */
+export interface FederationTrustAnchor {
+  entityId: string
+  /** The anchor's federation signing keys, public JWKs with a `kid`. */
+  jwks: { keys: FederationJwk[] }
+}
+
+/** One signed statement of a trust chain, leaf first: who signed it about whom, and until when it is valid. */
+export interface TrustChainStatement {
+  iss: string
+  sub: string
+  /** ISO 8601 time the statement expires. */
+  expiresAt: string
+}
+
+/**
+ * How the issuer metadata medusa used (from `/.well-known/openid-credential-issuer`) compares with the
+ * `openid_credential_issuer` metadata the trust chain gives for the issuer. Parameters the chain adds (such as its
+ * `jwks`) are not differences.
+ */
+export interface FederationMetadataCheck {
+  /** Every parameter of the metadata medusa used has the same value in the chain's metadata. */
+  matches: boolean
+  /** Parameters of the metadata medusa used that the chain's metadata lacks or gives another value. */
+  differences: string[]
+  /** The chain carries a `metadata_policy`, which medusa does not apply: the comparison ignores it. */
+  policyIgnored: boolean
+}
+
+/**
+ * What medusa found when it resolved the issuer's OpenID Federation trust chain. Report only: whatever it says,
+ * the issuance goes on.
+ * - `trusted`: a chain from the issuer's Entity Configuration up to a trust anchor medusa knows, every statement
+ *   signed, current and naming the right `iss` and `sub`.
+ * - `unknown`: the issuer is not in a known federation: it publishes no Entity Configuration, names no
+ *   `authority_hints`, its superiors have no statement about it, or its chain ends at an anchor medusa does not know.
+ * - `invalid`: the chain is broken: a signature that does not verify, an expired statement, a statement about
+ *   another entity, an unreachable superior.
+ */
+export type IssuerTrust =
+  | {
+      status: 'trusted'
+      /** The anchor's Entity Identifier. */
+      anchor: string
+      /** Leaf first: the issuer's Entity Configuration, the Subordinate Statements, the anchor's Entity Configuration. */
+      chain: TrustChainStatement[]
+      metadata: FederationMetadataCheck
+      checkedAt: string
+    }
+  | { status: 'unknown' | 'invalid'; reason: string; checkedAt: string }
+
+/** The one-line summary the CLI and the web app show: `trusted via <anchor>`, or why not. */
+export function describeIssuerTrust(trust: IssuerTrust): string {
+  if (trust.status === 'trusted') return `trusted via ${trust.anchor}`
+  if (trust.status === 'unknown') return `not in a known federation: ${trust.reason}`
+  return `chain invalid: ${trust.reason}`
+}

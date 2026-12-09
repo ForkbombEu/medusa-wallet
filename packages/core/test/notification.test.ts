@@ -105,7 +105,7 @@ describe('notification', () => {
 
     const [exchange] = await wallet.exchanges.list()
     expect(exchange).toMatchObject({ status: 'succeeded', credentialIds: [credential?.id] })
-    expect(stepNames(exchange)).toEqual(['offer', 'authorization', 'issuance', 'storage', 'notification'])
+    expect(stepNames(exchange)).toEqual(['offer', 'federation', 'authorization', 'issuance', 'storage', 'notification'])
     expect(notificationStep(exchange)).toMatchObject({
       messages: [{ request: { url: NOTIFICATION_ENDPOINT }, response: { status: 204 } }],
     })

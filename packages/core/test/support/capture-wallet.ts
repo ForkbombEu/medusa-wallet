@@ -67,6 +67,15 @@ async function json<T>(response: Response): Promise<T> {
   return (await response.json()) as T
 }
 
+/**
+ * The entities the built-in trust anchor has Subordinate Statements about, from its `federation_list_endpoint`: the
+ * oracle for which capture-wallet issuers medusa should report trusted. An issuer can name the anchor in its
+ * `authority_hints` without being listed.
+ */
+export async function listFederationMembers(anchor: string): Promise<string[]> {
+  return json<string[]>(await fetch(`${anchor}/federation_list`))
+}
+
 /** capture-wallet's browser page for an issuance session: what the issuer saw, live. */
 export function sessionPageUrl(sessionId: string): string {
   return `${baseUrl()}/ui/sessions/${encodeURIComponent(sessionId)}`

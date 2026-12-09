@@ -1,0 +1,490 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Kms } from '@credo-ts/core'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { type ChainResolution, type EntityStatement, resolveTrustChain } from '../src/federation/chain.js'
+import { compareMetadata } from '../src/federation/issuer-trust.js'
+import { decodeJws, verifyJws } from '../src/federation/jws.js'
+import {
+  CREDIMI_TRUST_ANCHOR,
+  describeIssuerTrust,
+  type FederationJwk,
+  type IssuerTrust,
+  openWallet,
+  trustAnchorProblem,
+  type Wallet,
+} from '../src/index.js'
+import {
+  type FakeEntity,
+  FakeFederation,
+  FEDERATION_NOW,
+  fakeEntity,
+  signStatement,
+} from './support/fake-federation.js'
+import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
+import { TestIssuer } from './support/test-issuer.js'
+
+// The Entity Configuration https://federation.credimi.io served on 2026-12-09, the source of the pinned keys.
+const CREDIMI_ANCHOR_CONFIGURATION =
+  'eyJhbGciOiJFUzI1NiIsInR5cCI6ImVudGl0eS1zdGF0ZW1lbnQrand0Iiwia2lkIjoiOTVKN0F5WXMzWjhpRzc2ZmI1U1dvQkFLeGxNY2tyNlFWX2ZKX1FueDlibyJ9.eyJpc3MiOiJodHRwczovL2ZlZGVyYXRpb24uY3JlZGltaS5pbyIsInN1YiI6Imh0dHBzOi8vZmVkZXJhdGlvbi5jcmVkaW1pLmlvIiwiaWF0IjoxNzk2ODIyMzA2LCJleHAiOjE3OTY5MDg3MDYsImp3a3MiOnsia2V5cyI6W3sia3R5IjoiRUMiLCJraWQiOiI5NUo3QXlZczNaOGlHNzZmYjVTV29CQUt4bE1ja3I2UVZfZkpfUW54OWJvIiwidXNlIjoic2lnIiwiYWxnIjoiRVMyNTYiLCJjcnYiOiJQLTI1NiIsIngiOiIyc2FzQUlfblVSaXVSWGVEbjZLV2lkZGJ3NTFGUDlQNGp2bzY0SzhlaGFrIiwieSI6IkQwUU4zQVE5Uk5DMWt2Mm42WlBFT0RLY2hmVWR4Ung3bFFUNjc5OUVVRGsifV19LCJtZXRhZGF0YSI6eyJmZWRlcmF0aW9uX2VudGl0eSI6eyJmZWRlcmF0aW9uX2ZldGNoX2VuZHBvaW50IjoiaHR0cHM6Ly9mZWRlcmF0aW9uLmNyZWRpbWkuaW8vZmVkZXJhdGlvbl9mZXRjaCIsImZlZGVyYXRpb25fbGlzdF9lbmRwb2ludCI6Imh0dHBzOi8vZmVkZXJhdGlvbi5jcmVkaW1pLmlvL2ZlZGVyYXRpb25fbGlzdCJ9fX0.mjTPYT7KhmsPPMxmM26NrF9s_b63L997dq3S_CxjDEuv88ewQGXTWnJH-nsqj6Gwg8IOl9H2EPbPlRBmx6ozAA'
+
+const now = () => FEDERATION_NOW * 1000
+
+interface Federation {
+  federation: FakeFederation
+  anchor: FakeEntity
+  issuer: FakeEntity
+  anchors: Map<string, FederationJwk[]>
+  resolve(entityId?: string): Promise<ChainResolution>
+}
+
+// An issuer directly below a pinned anchor.
+async function setUp(): Promise<Federation> {
+  const federation = new FakeFederation()
+  const anchor = await fakeEntity('https://anchor.medusa.test')
+  const issuer = await fakeEntity('https://issuer.medusa.test/issuers/one')
+  federation.configuration(anchor)
+  federation.configuration(issuer, [anchor])
+  federation.subordinate(anchor, issuer)
+  const anchors = new Map([[anchor.id, [anchor.jwk]]])
+  return {
+    federation,
+    anchor,
+    issuer,
+    anchors,
+    resolve: (entityId = issuer.id) => resolveTrustChain(entityId, { fetch: federation.fetch, anchors, now }),
+  }
+}
+
+const reasonOf = (result: ChainResolution) => ('reason' in result ? result.reason : undefined)
+
+describe('trust chain resolution', () => {
+  it('trusts an issuer whose chain reaches a pinned anchor, and fetches the statement about it', async () => {
+    const { federation, anchor, issuer, resolve } = await setUp()
+
+    const result = await resolve()
+
+    expect(result).toMatchObject({ status: 'trusted', anchor: anchor.id })
+    const statements = result.status === 'trusted' ? result.statements : []
+    expect(statements.map(({ iss, sub }) => [iss, sub])).toEqual([
+      [issuer.id, issuer.id],
+      [anchor.id, issuer.id],
+      [anchor.id, anchor.id],
+    ])
+    expect(federation.requested).toEqual([
+      `${issuer.id}/.well-known/openid-federation`,
+      `${anchor.id}/.well-known/openid-federation`,
+      `${anchor.id}/fetch?sub=${encodeURIComponent(issuer.id)}`,
+    ])
+  })
+
+  it('climbs through an intermediate', async () => {
+    const { federation, anchor, issuer, anchors } = await setUp()
+    const intermediate = await fakeEntity('https://intermediate.medusa.test')
+    federation.configuration(issuer, [intermediate])
+    federation.configuration(intermediate, [anchor])
+    federation.subordinate(intermediate, issuer)
+    federation.subordinate(anchor, intermediate)
+
+    const result = await resolveTrustChain(issuer.id, { fetch: federation.fetch, anchors, now })
+
+    expect(result).toMatchObject({ status: 'trusted', anchor: anchor.id })
+    expect(result.status === 'trusted' && result.statements.map(({ iss, sub }) => `${iss} > ${sub}`)).toEqual([
+      `${issuer.id} > ${issuer.id}`,
+      `${intermediate.id} > ${issuer.id}`,
+      `${anchor.id} > ${intermediate.id}`,
+      `${anchor.id} > ${anchor.id}`,
+    ])
+  })
+
+  it('trusts an anchor itself, by its pinned keys', async () => {
+    const { anchor, resolve } = await setUp()
+    expect(await resolve(anchor.id)).toMatchObject({ status: 'trusted', anchor: anchor.id, statements: [{}] })
+  })
+
+  it('takes the first authority hint that leads to an anchor', async () => {
+    const { federation, anchor, issuer, resolve } = await setUp()
+    const stranger = await fakeEntity('https://stranger.medusa.test')
+    federation.configuration(stranger)
+    federation.subordinate(stranger, issuer)
+    federation.configuration(issuer, [stranger, anchor])
+
+    expect(await resolve()).toMatchObject({ status: 'trusted', anchor: anchor.id })
+  })
+
+  describe('not in a known federation', () => {
+    it('when the issuer publishes no Entity Configuration', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.routes.delete(`${issuer.id}/.well-known/openid-federation`)
+
+      const result = await resolve()
+
+      expect(result.status).toBe('unknown')
+      expect(reasonOf(result)).toBe(`${issuer.id} publishes no Entity Configuration (HTTP 404)`)
+    })
+
+    it('when its Entity Configuration names no authority_hints', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.configuration(issuer)
+
+      const result = await resolve()
+
+      expect(result.status).toBe('unknown')
+      expect(reasonOf(result)).toMatch(/names no authority_hints$/)
+    })
+
+    it('when the chain ends at an anchor medusa does not know', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      const unknownAnchor = await fakeEntity('https://unknown-anchor.medusa.test')
+      federation.configuration(unknownAnchor)
+      federation.subordinate(unknownAnchor, issuer)
+      federation.configuration(issuer, [unknownAnchor])
+
+      const result = await resolve()
+
+      expect(result.status).toBe('unknown')
+      expect(reasonOf(result)).toBe(`the chain ends at ${unknownAnchor.id}, which is not a trusted anchor`)
+    })
+
+    it('when the anchor has no statement about the issuer', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.routes.delete(`${anchor.id}/fetch?sub=${encodeURIComponent(issuer.id)}`)
+
+      const result = await resolve()
+
+      expect(result.status).toBe('unknown')
+      expect(reasonOf(result)).toBe(`${anchor.id} has no Subordinate Statement about ${issuer.id} (HTTP 404)`)
+    })
+  })
+
+  describe('chain invalid', () => {
+    it('when the issuer signs with a key the anchor does not vouch for', async () => {
+      const { federation, issuer, anchor, resolve } = await setUp()
+      const impostor = await fakeEntity(issuer.id)
+      // Self-signed by the impostor's key, which it lists: only the anchor's statement can tell.
+      federation.configuration(impostor, [anchor])
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/is not signed by a key https:\/\/anchor\.medusa\.test vouches for/)
+    })
+
+    it('when a signature does not verify', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      const forger = await fakeEntity(anchor.id)
+      // Claims the anchor's kid, signed by another key.
+      federation.subordinate(anchor, issuer, { signer: { ...forger, kid: anchor.kid } })
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/does not verify$/)
+    })
+
+    it("when the anchor's Entity Configuration is not signed by its pinned keys", async () => {
+      const { federation, issuer, anchor } = await setUp()
+      const rotated = await fakeEntity(anchor.id)
+      const anchors = new Map([[anchor.id, [rotated.jwk]]])
+
+      const result = await resolveTrustChain(issuer.id, { fetch: federation.fetch, anchors, now })
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/is not signed by its pinned keys: no key with kid/)
+    })
+
+    it('when a statement has expired', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.subordinate(anchor, issuer, { claims: { exp: FEDERATION_NOW - 1 } })
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/^the statement of https:\/\/anchor\.medusa\.test about .* expired at /)
+    })
+
+    it('when a statement is about another entity', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.subordinate(anchor, issuer, { claims: { sub: 'https://other.medusa.test' } })
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/is about https:\/\/other\.medusa\.test, not /)
+    })
+
+    it('when a statement is not an entity statement', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.configuration(issuer, [], { header: { typ: 'JWT' } })
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/a statement of typ JWT, not entity-statement\+jwt$/)
+    })
+
+    it('when a statement uses an algorithm medusa does not verify', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.subordinate(anchor, issuer, { header: { alg: 'HS256' } })
+
+      expect(reasonOf(await resolve())).toMatch(/unsupported signature algorithm HS256$/)
+    })
+
+    it('when a statement has critical claims', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.subordinate(anchor, issuer, { claims: { crit: ['extension'] } })
+
+      expect(reasonOf(await resolve())).toMatch(/critical claims/)
+    })
+
+    it('when the authority hints loop', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      const looping = await fakeEntity('https://looping.medusa.test')
+      federation.configuration(looping, [looping])
+      federation.subordinate(looping, issuer)
+      federation.subordinate(looping, looping)
+      federation.configuration(issuer, [looping])
+
+      expect(reasonOf(await resolve())).toBe('the authority_hints loop through https://looping.medusa.test')
+    })
+
+    it('when a superior is not https', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.configuration(issuer, [{ ...issuer, id: 'http://plain.medusa.test' }])
+
+      expect(reasonOf(await resolve())).toMatch(/is not https$/)
+    })
+  })
+})
+
+describe('JWS verification', () => {
+  it('verifies RSA signatures too', async () => {
+    const { privateKey, publicKey } = (await crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      false,
+      ['sign', 'verify'],
+    )) as CryptoKeyPair
+    const { kty = 'RSA', n, e } = await crypto.subtle.exportKey('jwk', publicKey)
+    const input = `${Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'rsa' })).toString('base64url')}.${Buffer.from('{}').toString('base64url')}`
+    const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(input))
+    const jws = decodeJws(`${input}.${Buffer.from(signature).toString('base64url')}`)
+
+    await expect(verifyJws(jws, [{ kty, n, e, kid: 'rsa' }])).resolves.toBeUndefined()
+    await expect(verifyJws(jws, [{ kty, n: `${n?.slice(0, -2)}AA`, e, kid: 'rsa' }])).rejects.toThrow(/does not verify/)
+  })
+
+  it('refuses a key of the wrong type or curve for the algorithm', async () => {
+    const entity = await fakeEntity('https://entity.medusa.test')
+    const jws = decodeJws(await signStatement(entity, {}))
+
+    await expect(verifyJws(jws, [{ ...entity.jwk, crv: 'P-384' }])).rejects.toThrow(/is on P-384, not P-256/)
+    await expect(verifyJws(jws, [{ ...entity.jwk, kty: 'RSA' }])).rejects.toThrow(/is RSA, not EC/)
+  })
+})
+
+describe('trust anchors', () => {
+  it('pins the keys that signed the built-in anchor’s Entity Configuration', async () => {
+    const jws = decodeJws(CREDIMI_ANCHOR_CONFIGURATION)
+    expect(jws.payload).toMatchObject({ iss: CREDIMI_TRUST_ANCHOR.entityId, sub: CREDIMI_TRUST_ANCHOR.entityId })
+    expect(jws.payload.jwks).toEqual(CREDIMI_TRUST_ANCHOR.jwks)
+    await expect(verifyJws(jws, CREDIMI_TRUST_ANCHOR.jwks.keys)).resolves.toBeUndefined()
+    expect(trustAnchorProblem(CREDIMI_TRUST_ANCHOR)).toBeUndefined()
+
+    const fetch = (async () => new Response(CREDIMI_ANCHOR_CONFIGURATION)) as unknown as typeof globalThis.fetch
+    const anchors = new Map([[CREDIMI_TRUST_ANCHOR.entityId, CREDIMI_TRUST_ANCHOR.jwks.keys]])
+    const issuedAt = (jws.payload.iat as number) * 1000
+    expect(
+      await resolveTrustChain(CREDIMI_TRUST_ANCHOR.entityId, { fetch, anchors, now: () => issuedAt }),
+    ).toMatchObject({ status: 'trusted', anchor: CREDIMI_TRUST_ANCHOR.entityId })
+  })
+
+  it.each([
+    [
+      { entityId: 'https://anchor.medusa.test', jwks: { keys: [] } },
+      'the JWKS of https://anchor.medusa.test has no keys',
+    ],
+    [{ entityId: 'anchor', jwks: CREDIMI_TRUST_ANCHOR.jwks }, 'anchor is not a URL'],
+    [
+      { entityId: 'http://anchor.medusa.test', jwks: CREDIMI_TRUST_ANCHOR.jwks },
+      'http://anchor.medusa.test is not an https URL',
+    ],
+    [
+      { entityId: 'https://anchor.medusa.test', jwks: { keys: [{ kty: 'EC' }] } },
+      'the JWKS of https://anchor.medusa.test: key 0 has no kid',
+    ],
+    [
+      { entityId: 'https://anchor.medusa.test', jwks: { keys: [{ kty: 'EC', kid: 'k', d: 'secret' }] } },
+      'the JWKS of https://anchor.medusa.test: key k holds private key material',
+    ],
+    [
+      { entityId: 'https://anchor.medusa.test', jwks: { keys: [{ kty: 'oct', kid: 'k' }] } },
+      'the JWKS of https://anchor.medusa.test: key 0 has kty oct; use EC or RSA',
+    ],
+  ])('refuses %j', (anchor, problem) => {
+    expect(trustAnchorProblem(anchor)).toBe(problem)
+  })
+
+  it('accepts a plain-http anchor only with allowInsecureHttp', () => {
+    const anchor = { entityId: 'http://localhost:8080', jwks: CREDIMI_TRUST_ANCHOR.jwks }
+    expect(trustAnchorProblem(anchor, { allowInsecureHttp: true })).toBeUndefined()
+  })
+})
+
+describe('federation metadata', () => {
+  const statement = (payload: Record<string, unknown>) => ({ payload }) as unknown as EntityStatement
+  const used = { credential_issuer: 'https://issuer.medusa.test', credential_endpoint: 'https://issuer.medusa.test/c' }
+
+  it('matches when the chain gives every parameter used the same value, whatever it adds', () => {
+    const leaf = statement({ metadata: { openid_credential_issuer: { ...used, jwks: { keys: [] } } } })
+    expect(compareMetadata(used, [leaf, statement({})])).toEqual({
+      matches: true,
+      differences: [],
+      policyIgnored: false,
+    })
+  })
+
+  it('lists the parameters that differ, with the superior’s metadata overriding the leaf’s', () => {
+    const leaf = statement({ metadata: { openid_credential_issuer: used } })
+    const superior = statement({
+      metadata: { openid_credential_issuer: { credential_endpoint: 'https://elsewhere.medusa.test/c' } },
+      metadata_policy: { openid_credential_issuer: {} },
+    })
+    expect(compareMetadata(used, [leaf, superior])).toEqual({
+      matches: false,
+      differences: ['credential_endpoint'],
+      policyIgnored: true,
+    })
+  })
+
+  it('differs in everything when the chain has no credential issuer metadata', () => {
+    expect(compareMetadata(used, [statement({ metadata: {} })]).differences).toEqual([
+      'credential_endpoint',
+      'credential_issuer',
+    ])
+  })
+})
+
+describe('describeIssuerTrust', () => {
+  it.each([
+    [{ status: 'trusted', anchor: 'https://a.test' }, 'trusted via https://a.test'],
+    [{ status: 'unknown', reason: 'no hints' }, 'not in a known federation: no hints'],
+    [{ status: 'invalid', reason: 'bad signature' }, 'chain invalid: bad signature'],
+  ])('%j', (trust, text) => {
+    expect(describeIssuerTrust(trust as IssuerTrust)).toBe(text)
+  })
+})
+
+describe('issuer trust on an issuance', () => {
+  let testIssuer: TestIssuer
+  let dir: string
+  let issuer: FakeIssuer
+  let anchor: FakeEntity
+  let issuerEntity: FakeEntity
+  let federation: FakeFederation
+  let wallet: Wallet
+
+  beforeAll(async () => {
+    testIssuer = await TestIssuer.create()
+  })
+  afterAll(async () => {
+    await testIssuer.close()
+  })
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'medusa-federation-test-'))
+    issuer = new FakeIssuer()
+    federation = new FakeFederation()
+    anchor = await fakeEntity('https://anchor.medusa.test')
+    issuerEntity = await fakeEntity(FAKE_ISSUER)
+    const metadata = (await (
+      issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`] as () => Response
+    )().json()) as Record<string, unknown>
+    federation.configuration(issuerEntity, [anchor], {
+      metadata: { openid_credential_issuer: { ...metadata, jwks: { keys: [issuerEntity.jwk] } } },
+      // Statements issued around the real clock: the wallet checks them against it.
+      claims: { iat: Math.floor(Date.now() / 1000) - 60, exp: Math.floor(Date.now() / 1000) + 3600 },
+    })
+    federation.subordinate(anchor, issuerEntity, {
+      claims: { iat: Math.floor(Date.now() / 1000) - 60, exp: Math.floor(Date.now() / 1000) + 3600 },
+    })
+    federation.configuration(anchor, undefined, {
+      claims: { iat: Math.floor(Date.now() / 1000) - 60, exp: Math.floor(Date.now() / 1000) + 3600 },
+    })
+    for (const url of federation.routes.keys()) {
+      issuer.routes[url.split('?')[0] ?? ''] = (request) => federation.fetch(request.url)
+    }
+    issuer.routes[`${FAKE_ISSUER}/token`] = () =>
+      Response.json({ access_token: 'access-token', token_type: 'Bearer', expires_in: 60 })
+    issuer.routes[`${FAKE_ISSUER}/nonce`] = () => Response.json({ c_nonce: 'nonce-1' })
+    issuer.routes[`${FAKE_ISSUER}/credential`] = async (request) => {
+      const body = (await request.json()) as { proofs?: { jwt?: string[] } }
+      const [header] = (body.proofs?.jwt?.[0] ?? '').split('.')
+      const { jwk } = JSON.parse(Buffer.from(header ?? '', 'base64url').toString()) as { jwk: unknown }
+      return Response.json({
+        credentials: [{ credential: await testIssuer.sdJwtVc(undefined, Kms.PublicJwk.fromUnknown(jwk)) }],
+      })
+    }
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'wallet.db')),
+      federationTrustAnchors: [{ entityId: anchor.id, jwks: { keys: [anchor.jwk] } }],
+    })
+  })
+  afterEach(async () => {
+    await wallet.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const receive = async () =>
+    wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code')))
+
+  it('records the federation step and reports the issuer trusted, with matching metadata', async () => {
+    const [credential] = await receive()
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.credentialIds).toEqual([credential?.id])
+    expect(exchange?.steps.map((step) => step.name)).toEqual([
+      'offer',
+      'federation',
+      'authorization',
+      'issuance',
+      'storage',
+    ])
+    expect(exchange?.steps[1]?.messages.map((message) => message.request.url)).toEqual([
+      `${FAKE_ISSUER}/.well-known/openid-federation`,
+      `${anchor.id}/.well-known/openid-federation`,
+      `${anchor.id}/fetch?sub=${encodeURIComponent(FAKE_ISSUER)}`,
+    ])
+    expect(exchange?.issuerTrust).toMatchObject({
+      status: 'trusted',
+      anchor: anchor.id,
+      chain: [
+        { iss: FAKE_ISSUER, sub: FAKE_ISSUER },
+        { iss: anchor.id, sub: FAKE_ISSUER },
+        { iss: anchor.id, sub: anchor.id },
+      ],
+      metadata: { matches: true, differences: [], policyIgnored: false },
+    })
+  })
+
+  it('still receives from an issuer whose chain is invalid, and says why', async () => {
+    const seconds = Math.floor(Date.now() / 1000)
+    federation.subordinate(anchor, issuerEntity, { claims: { iat: seconds - 120, exp: seconds - 1 } })
+
+    const credentials = await receive()
+
+    expect(credentials).toHaveLength(1)
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.status).toBe('succeeded')
+    expect(exchange?.issuerTrust).toMatchObject({ status: 'invalid', reason: expect.stringMatching(/expired at/) })
+  })
+
+  it('refuses an invalid anchor when the wallet opens', async () => {
+    await expect(
+      openWallet({
+        platform: issuer.platform(join(dir, 'other.db')),
+        federationTrustAnchors: [{ entityId: 'https://anchor.medusa.test', jwks: { keys: [] } }],
+      }),
+    ).rejects.toThrow('Invalid federation trust anchor: the JWKS of https://anchor.medusa.test has no keys')
+  })
+})

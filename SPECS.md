@@ -65,6 +65,7 @@ The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `bra
 - `MEDUSA_WALLET_DIR` or `--wallet-dir` (default `~/.medusa-wallet`) selects the storage directory; the store is `<dir>/wallet.db`.
 - `--insecure-http` allows plain-http issuer URLs (core option `allowInsecureHttp`), for a local capture-wallet.
 - Issuer trust (core option `trust`) defaults to `presented-chain`: received credentials are verified, but the trust anchor is the root of the chain they carry. A pinned list of certificates is the alternative. See `docs/architecture.md`.
+- Issuer federation trust (core option `federationTrustAnchors`, report only) resolves each issuer's OpenID Federation trust chain to `https://federation.credimi.io`, whose JWKS is pinned in core, or to an added anchor given with its JWKS. See `docs/architecture.md` (Issuer trust).
 - `CAPTURE_WALLET_URL`: counterparty base URL for e2e tests. e2e suites are skipped when it is unset.
 
 ## Build, format, lint, and test commands
