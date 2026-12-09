@@ -173,7 +173,7 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
 
 ## Status
 
-`credentials status <id>` checks the status of an SD-JWT VC that points at a Token Status List (`status.status_list`; `credentials show` prints it as `statusList`, `{ "uri", "idx" }`). It fetches the Status List Token from `uri` every time, past any HTTP cache, verifies it with the key it carries (its `x5c` chain or `jwk`), and prints:
+`credentials status <id>` checks the status of a credential that points at a Token Status List: `status.status_list` in an SD-JWT VC, or in an mdoc's MSO (`credentials show` prints it as `statusList`, `{ "uri", "idx" }`). It fetches the Status List Token from `uri` every time, past any HTTP cache, asking for a JWT (`application/statuslist+jwt`) for an SD-JWT VC and for a CWT (`application/statuslist+cwt`, which ISO/IEC 18013-5 requires) for an mdoc, verifies it with the key it carries (a JWT's `x5c` chain or `jwk`, a CWT's `x5chain`), and prints:
 
 ```json
 {
@@ -189,13 +189,20 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
     "thumbprint": "…"
   },
   "signerLinkedToIssuer": false,
-  "list": { "issuedAt": "…", "expiresAt": "…", "ttl": 120, "bits": 1 },
+  "list": {
+    "format": "jwt",
+    "issuedAt": "…",
+    "expiresAt": "…",
+    "ttl": 120,
+    "bits": 1,
+    "aggregationUri": "https://tsl.credimi.io/token_status_list/aggregation"
+  },
   "checkedAt": "…",
   "exchangeId": "…"
 }
 ```
 
-`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential; when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, an mdoc (not implemented), a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list). Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
+`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signer.method` is `x5c` or `jwk` for a JWT list, `x5chain` for a CWT list; `list.format` says which it was, and `list.aggregationUri` is the list's `aggregation_uri`, when it has one. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential (the SD-JWT VC's `x5c` leaf, or the mdoc's issuer certificate); when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (content type, signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list, a JWT list for an mdoc). Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
 
 ## Deleting
 
