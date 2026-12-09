@@ -72,6 +72,17 @@ describe('cli commands', () => {
     })
   })
 
+  it('deletes with --notify-issuer quietly when the issuance left nothing to send, as for an imported credential', async () => {
+    const { id } = JSON.parse((await runCli(['credentials', 'import'], env, SD_JWT_VC)).stdout) as { id: string }
+
+    expect(await runCli(['credentials', 'delete', id, '--notify-issuer'], env)).toEqual({
+      code: 0,
+      stdout: `${JSON.stringify({ deleted: id }, null, 2)}\n`,
+      stderr: '',
+    })
+    expect(await runCli(['exchanges', 'list'], env)).toMatchObject({ code: 0, stdout: '[]\n' })
+  })
+
   it('rejects an import from stdin that is not a credential', async () => {
     const result = await runCli(['credentials', 'import'], env, 'garbage')
 

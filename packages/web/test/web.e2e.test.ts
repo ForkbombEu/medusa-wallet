@@ -141,8 +141,11 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.getByText('Digest not found in the signed part').count()).toBe(0)
     expect(await page.getByText('Digest matches the signed part').count()).toBeGreaterThan(0)
 
-    // Deleting it within the access token's lifetime tells the issuer, through the proxy.
+    // Deleting it with Tell the issuer, within the access token's lifetime, tells the issuer through the proxy.
     await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    // The switch's input is visually hidden (DESIGN.md): the label toggles it.
+    await page.locator('label.switch', { hasText: 'Tell the issuer (credential_deleted)' }).click()
+    expect(await page.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }).isChecked()).toBe(true)
     await page.getByRole('button', { name: 'Delete credential' }).click()
     await page.getByRole('table', { name: 'Issuances' }).or(page.getByText('No issuances yet')).first().waitFor()
     await expect.poll(() => notified(offer)).toEqual(['credential_accepted', 'credential_deleted'])
@@ -188,6 +191,19 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .getByText('authorization_code')
       .first()
       .waitFor()
+
+    // Deleting it without Tell the issuer tells the issuer nothing.
+    await page.getByRole('link', { name: 'Home' }).click()
+    const rows = page.getByRole('table', { name: 'Issuances' }).locator('tbody tr')
+    await rows.first().waitFor()
+    const count = await rows.count()
+    await rows
+      .first()
+      .getByRole('button', { name: /^Delete / })
+      .click()
+    await page.getByRole('button', { name: 'Delete issuance' }).click()
+    await expect.poll(() => rows.count()).toBe(count - 1)
+    expect(await notified(authorizationOffer)).toEqual(['credential_accepted'])
   }, 90_000)
 
   // The key attester runs on WebCrypto here, and the attestation carries the nonce the issuer handed out.

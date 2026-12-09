@@ -56,13 +56,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(exchanges).toHaveLength(1)
     expect(shown.exchangeIds).toEqual(exchanges.map(({ id }) => id))
 
-    // Deleting it within the access token's 10 minutes tells capture-wallet, and the log of that stays.
-    const deleted = await runCli(['credentials', 'delete', credential?.id ?? ''], env)
-    expect(deleted).toMatchObject({ code: 0, stderr: '' })
-    expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted', 'credential_deleted'])
-    const [notification, ...rest] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
-    expect(rest).toEqual([])
-    expect(notification).toMatchObject({ kind: 'notification', status: 'succeeded', credentialIds: [credential?.id] })
+    // A plain delete tells the issuer nothing.
+    expect(await runCli(['credentials', 'delete', credential?.id ?? ''], env)).toMatchObject({ code: 0, stderr: '' })
+    expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+    expect((await runCli(['exchanges', 'list'], env)).stdout).toBe('[]\n')
   })
   it('receives over the authorization code flow, headless', async () => {
     const session = await createIssuanceSession({
@@ -74,8 +71,17 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
     expect(received.stderr).toBe('')
     expect(received.code).toBe(0)
-    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+    const [credential] = JSON.parse(received.stdout) as Array<{ id: string; type: string }>
+    expect(credential?.type).toBe('urn:eudi:pid:1')
     expect((await getSession(session.session_id)).status).toBe('credential_issued')
+
+    // With --notify-issuer, within the access token's 10 minutes, capture-wallet hears of it and the log stays.
+    const deleted = await runCli(['credentials', 'delete', credential?.id ?? '', '--notify-issuer'], env)
+    expect(deleted).toMatchObject({ code: 0, stderr: '' })
+    expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted', 'credential_deleted'])
+    const [notification, ...rest] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
+    expect(rest).toEqual([])
+    expect(notification).toMatchObject({ kind: 'notification', status: 'succeeded', credentialIds: [credential?.id] })
   })
 
   it('completes a manual login from the redirect URL pasted on stdin', async () => {

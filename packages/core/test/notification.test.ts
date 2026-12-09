@@ -230,6 +230,8 @@ const dpopJwk = (request: Request | undefined) => {
 }
 
 describe('credential_deleted', () => {
+  const notifyIssuer = { notifyIssuer: true }
+
   let dir: string
   let path: string
   let issuer: FakeIssuer
@@ -253,6 +255,22 @@ describe('credential_deleted', () => {
     return credential?.id ?? ''
   }
 
+  it('tells the issuer nothing unless asked to: OpenID4VCI defines credential_deleted for a failed issuance', async () => {
+    issuing(issuer, accepted)
+    const first = await receive()
+    await receive()
+
+    expect(await wallet.credentials.delete(first)).toBeUndefined()
+    expect(await wallet.credentials.deleteAll()).toEqual([])
+
+    expect(await wallet.credentials.list()).toEqual([])
+    expect(await Promise.all(notificationRequests(issuer).map(eventOf))).toEqual([
+      'credential_accepted',
+      'credential_accepted',
+    ])
+    expect(await wallet.exchanges.list()).toEqual([])
+  })
+
   it('tells the issuer, with the access token and DPoP key of the issuance, and keeps the log of it', async () => {
     issuing(issuer, accepted)
     const id = await receive()
@@ -260,7 +278,7 @@ describe('credential_deleted', () => {
     await wallet.close()
     wallet = await openWallet({ platform: issuer.platform(path) })
 
-    const notification = await wallet.credentials.delete(id)
+    const notification = await wallet.credentials.delete(id, notifyIssuer)
 
     expect(await wallet.credentials.list()).toEqual([])
     const [acceptedRequest, deletedRequest, ...others] = notificationRequests(issuer)
@@ -299,7 +317,7 @@ describe('credential_deleted', () => {
     )
     const id = await receive()
 
-    const notification = await wallet.credentials.delete(id)
+    const notification = await wallet.credentials.delete(id, notifyIssuer)
 
     expect(await wallet.credentials.list()).toEqual([])
     expect(notification?.error).toEqual({
@@ -320,7 +338,7 @@ describe('credential_deleted', () => {
     const id = await receive()
     reachable = false
 
-    const notification = await wallet.credentials.delete(id)
+    const notification = await wallet.credentials.delete(id, notifyIssuer)
 
     expect(await wallet.credentials.list()).toEqual([])
     expect(notification?.error?.message).toMatch(/^Notification \(credential_deleted\) failed: /)
@@ -331,8 +349,8 @@ describe('credential_deleted', () => {
     const id = await receive()
     const imported = await wallet.credentials.import(await testIssuer.sdJwtVc())
 
-    expect(await wallet.credentials.delete(id)).toBeUndefined()
-    expect(await wallet.credentials.delete(imported.id)).toBeUndefined()
+    expect(await wallet.credentials.delete(id, notifyIssuer)).toBeUndefined()
+    expect(await wallet.credentials.delete(imported.id, notifyIssuer)).toBeUndefined()
 
     expect(notificationRequests(issuer)).toEqual([])
     expect(await wallet.exchanges.list()).toEqual([])
@@ -344,7 +362,7 @@ describe('credential_deleted', () => {
     const second = await receive()
     await wallet.credentials.import(await testIssuer.sdJwtVc())
 
-    const notifications = await wallet.credentials.deleteAll()
+    const notifications = await wallet.credentials.deleteAll(notifyIssuer)
 
     expect(await wallet.credentials.list()).toEqual([])
     expect(notifications.map(({ credentialId, error }) => ({ credentialId, error }))).toEqual(

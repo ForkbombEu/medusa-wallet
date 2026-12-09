@@ -10,20 +10,29 @@ import {
 import { decodeMdocRecord, decodeSdJwtVcRecord } from './decode.js'
 import type { Credential } from './types.js'
 
+export interface DeleteOptions {
+  /**
+   * Also tell the issuer, with `credential_deleted` at its notification endpoint, when the issuance left what that
+   * needs. Off by default: OpenID4VCI 1.0 Section 11.1 defines the event for an issuance a user action made
+   * unsuccessful, not for deleting a stored credential. It works only while the issuance's access token is valid.
+   */
+  notifyIssuer?: boolean
+}
+
 export interface CredentialRepository {
   list(): Promise<Credential[]>
   get(id: string): Promise<Credential>
   /**
-   * Deletes the credential and the log of every issuance that stored it, then tells its issuer
+   * Deletes the credential and the log of every issuance that stored it. With `notifyIssuer`, then tells its issuer
    * (`credential_deleted`) when the issuance left a notification to send: the result says how that went. A failed
-   * notification does not undo or fail the deletion.
+   * notification does not undo or fail the deletion. Without it, or with nothing to send, the result is undefined.
    */
-  delete(id: string): Promise<IssuerNotification | undefined>
+  delete(id: string, options?: DeleteOptions): Promise<IssuerNotification | undefined>
   /**
-   * Deletes every credential and every issuance log, those that stored no credential included, then tells each
-   * issuer as `delete` does, one credential after the other.
+   * Deletes every credential and every issuance log, those that stored no credential included. With `notifyIssuer`,
+   * then tells each issuer as `delete` does, one credential after the other; without it, the result is empty.
    */
-  deleteAll(): Promise<IssuerNotification[]>
+  deleteAll(options?: DeleteOptions): Promise<IssuerNotification[]>
   /**
    * Stores a credential obtained outside an issuance flow. The signature, issuer
    * trust, validity and status are NOT checked: medusa is a test instrument.
@@ -62,10 +71,10 @@ export function createCredentialRepository(
       return decode(await findRecord(id))
     },
 
-    async delete(id) {
+    async delete(id, { notifyIssuer = false } = {}) {
       const record = await findRecord(id)
       // Read before the record goes: the issuance log that also holds it is deleted below.
-      const context = readNotificationContext(record)
+      const context = notifyIssuer ? readNotificationContext(record) : undefined
       if (record instanceof SdJwtVcRecord) await agent.sdJwtVc.deleteById(id)
       else await agent.mdoc.deleteById(id)
       for (const exchange of await exchanges.list({ kind: 'issuance' })) {
@@ -74,11 +83,13 @@ export function createCredentialRepository(
       return context && notifyDeleted ? notifyDeleted(id, context) : undefined
     },
 
-    async deleteAll() {
+    async deleteAll({ notifyIssuer = false } = {}) {
       const pending: Array<[string, NotificationContext]> = []
-      for (const record of [...(await agent.sdJwtVc.getAll()), ...(await agent.mdoc.getAll())]) {
-        const context = readNotificationContext(record)
-        if (context) pending.push([record.id, context])
+      if (notifyIssuer) {
+        for (const record of [...(await agent.sdJwtVc.getAll()), ...(await agent.mdoc.getAll())]) {
+          const context = readNotificationContext(record)
+          if (context) pending.push([record.id, context])
+        }
       }
       for (const record of await agent.sdJwtVc.getAll()) await agent.sdJwtVc.deleteById(record.id)
       for (const record of await agent.mdoc.getAll()) await agent.mdoc.deleteById(record.id)

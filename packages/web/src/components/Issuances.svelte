@@ -14,6 +14,7 @@ import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import NotificationWarning from './NotificationWarning.svelte'
+import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 
 interface Props {
   rows: IssuanceRow[]
@@ -32,6 +33,8 @@ const warnings = $derived(notificationWarnings(notified ?? notifications))
 
 /** The row whose delete waits for confirmation, or `all` for Delete all. */
 let confirming = $state<string | undefined>()
+/** Tell the issuer, in the open confirmation; off whenever a confirmation opens. */
+let notifyIssuer = $state(false)
 let deleting = $state(false)
 let error = $state.raw<unknown>()
 
@@ -42,6 +45,11 @@ function formats(row: IssuanceRow): string {
 
 // Names a row for assistive technology, so every Log and Delete button in the table says which row it acts on.
 const rowName = (row: IssuanceRow) => `${row.items[0]?.label ?? 'issuance'}, ${formatDateTime(row.date)}`
+
+function askToDelete(key: string) {
+  notifyIssuer = false
+  confirming = key
+}
 
 async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<IssuerNotification[]>) {
   deleting = true
@@ -76,10 +84,13 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
     {#if confirming === 'all'}
       <div class="stack">
         <Alert variant="warning" title="Delete every issuance and credential?">
-          {deleteAllNotice(rows)}
+          {deleteAllNotice(rows, notifyIssuer)}
         </Alert>
+        {#if rows.some((row) => row.credentialIds.length > 0)}
+          <NotifyIssuerSwitch bind:checked={notifyIssuer} disabled={deleting} />
+        {/if}
         <div class="action-row">
-          <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => wallet.credentials.deleteAll())}>
+          <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => wallet.credentials.deleteAll({ notifyIssuer }))}>
             {deleting ? 'Deleting…' : 'Delete everything'}
           </button>
           <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = undefined)}>
@@ -89,7 +100,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
       </div>
     {:else}
       <div class="table-toolbar">
-        <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = 'all')}>Delete all</button>
+        <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => askToDelete('all')}>Delete all</button>
       </div>
     {/if}
 
@@ -129,7 +140,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
                     disabled={deleting}
                     aria-expanded={confirming === row.key}
                     aria-label="Delete {rowName(row)}"
-                    onclick={() => (confirming = row.key)}
+                    onclick={() => askToDelete(row.key)}
                   >
                     Delete
                   </button>
@@ -141,10 +152,13 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
                 <td colspan="6">
                   <div class="stack">
                     <Alert variant="warning" title={row.exchange ? 'Delete this issuance?' : 'Delete this credential?'}>
-                      {deletionNotice(row)}
+                      {deletionNotice(row, notifyIssuer)}
                     </Alert>
+                    {#if row.credentialIds.length > 0}
+                      <NotifyIssuerSwitch bind:checked={notifyIssuer} disabled={deleting} />
+                    {/if}
                     <div class="action-row">
-                      <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => deleteIssuanceRow(wallet, row))}>
+                      <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={() => run((wallet) => deleteIssuanceRow(wallet, row, { notifyIssuer }))}>
                         {deleting ? 'Deleting…' : row.exchange ? 'Delete issuance' : 'Delete credential'}
                       </button>
                       <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = undefined)}>
