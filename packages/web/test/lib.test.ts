@@ -45,19 +45,21 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe('settings', () => {
-  it('defaults to the Credimi proxy, https only and the default federation, checked', () => {
+  it('defaults to the Credimi proxy, https only, the default federation, checked, and status only warned about', () => {
     expect(loadSettings(memoryStorage())).toEqual({
       proxyUrl: DEFAULT_PROXY_URL,
       allowInsecureHttp: false,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      enforceStatus: false,
     })
+    expect(DEFAULT_SETTINGS.enforceStatus).toBe(defaults.status.enforce)
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
     expect(DEFAULT_PROXY_URL).toBe(defaults.web.proxyUrl)
     expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])
   })
 
-  it('round-trips through storage, the federation switched off and its anchors replaced', () => {
+  it('round-trips through storage, the federation switched off, its anchors replaced and status enforced', () => {
     const storage = memoryStorage()
     const anchor = { entityId: 'http://localhost:9000', jwks: { keys: [{ kty: 'EC', kid: 'k1' }] } }
     const settings = {
@@ -65,6 +67,7 @@ describe('settings', () => {
       allowInsecureHttp: true,
       federation: false,
       trustAnchors: [anchor],
+      enforceStatus: true,
     }
     expect(saveSettings(settings, storage)).toBe(true)
     expect(loadSettings(storage)).toEqual(settings)
@@ -72,7 +75,10 @@ describe('settings', () => {
 
   it('keeps an empty proxy URL, which means direct requests, and an empty list of anchors', () => {
     const storage = memoryStorage()
-    saveSettings({ proxyUrl: '', allowInsecureHttp: false, federation: true, trustAnchors: [] }, storage)
+    saveSettings(
+      { proxyUrl: '', allowInsecureHttp: false, federation: true, trustAnchors: [], enforceStatus: false },
+      storage,
+    )
     expect(loadSettings(storage)).toMatchObject({ proxyUrl: '', trustAnchors: [] })
   })
 
@@ -98,7 +104,13 @@ describe('settings', () => {
 
   it('ignores stored fields of the wrong type', () => {
     const storage = memoryStorage({
-      [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes', federation: 'no', trustAnchors: {} }),
+      [SETTINGS_KEY]: JSON.stringify({
+        proxyUrl: 3,
+        allowInsecureHttp: 'yes',
+        federation: 'no',
+        trustAnchors: {},
+        enforceStatus: 'on',
+      }),
     })
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS)
   })

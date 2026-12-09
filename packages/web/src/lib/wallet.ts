@@ -28,7 +28,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
   let open: Promise<Wallet> | undefined
   return {
     get() {
-      const { proxyUrl, allowInsecureHttp, federation, trustAnchors } = getSettings()
+      const { proxyUrl, allowInsecureHttp, federation, trustAnchors, enforceStatus } = getSettings()
       open ??= Promise.resolve()
         .then(() =>
           openWallet({
@@ -36,6 +36,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             allowInsecureHttp,
             // No anchors, no check: core knows no federation of its own.
             federationTrustAnchors: federation ? trustAnchors : [],
+            enforceStatus,
           }),
         )
         .catch((error: unknown) => {
