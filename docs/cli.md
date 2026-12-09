@@ -67,6 +67,7 @@ The flags decide over any config. `--trust-anchor` gives the anchors: given once
 | `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                      |
 | `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                     |
 | `credentials show <id> [--raw]`  | Show a credential with decoded claims and the exchanges that stored it, or print it as issued |
+| `credentials status <id>`        | Fetch the credential's Token Status List afresh and report its status and the list's signer   |
 | `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**    |
 | `credentials delete <id>\|--all` | Delete a credential and the logs that stored it, or every credential and issuance log         |
 | `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
@@ -164,11 +165,37 @@ task run -- receive "$OFFER" --authorization-details
 
 ## Exchange log
 
-Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, or `notification` for a `credential_deleted` sent when a credential was deleted), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`), `issuerTrust` (an issuance's federation trust: `status` `trusted` with `anchor`, `chain` and `metadata`, or `unknown` or `invalid` with `reason`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `federation`, `authorization`, `issuance`, `storage`, `notification`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`.
+Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, `notification` for a `credential_deleted` sent when a credential was deleted, or `status` for a status check), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`), `issuerTrust` (an issuance's federation trust: `status` `trusted` with `anchor`, `chain` and `metadata`, or `unknown` or `invalid` with `reason`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `federation`, `authorization`, `issuance`, `storage`, `notification`, `status`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`.
 
 The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs and the credentials in clear inside the encrypted wallet: anyone with the wallet key can read them. `exchanges delete --all` clears it; deleting an exchange leaves its credentials in place. An unknown id exits with `1` and `ExchangeNotFoundError`.
 
 `credentials show <id>` adds `exchangeIds` to the credential: the ids of the issuance exchanges that stored it, newest first, for `exchanges show <id>`. A credential that was imported, or stored before the wallet kept the log, has `[]`. `--raw` prints the credential alone, as issued.
+
+## Status
+
+`credentials status <id>` checks the status of an SD-JWT VC that points at a Token Status List (`status.status_list`; `credentials show` prints it as `statusList`, `{ "uri", "idx" }`). It fetches the Status List Token from `uri` every time, past any HTTP cache, verifies it with the key it carries (its `x5c` chain or `jwk`), and prints:
+
+```json
+{
+  "credentialId": "…",
+  "status": "INVALID",
+  "value": 1,
+  "idx": 2556,
+  "uri": "https://tsl.credimi.io/token_status_list/EU/urn:eudi:pid:1/…",
+  "signer": {
+    "method": "x5c",
+    "subject": "CN=Mock EUDI Status List",
+    "issuer": "CN=Mock EUDI Status List",
+    "thumbprint": "…"
+  },
+  "signerLinkedToIssuer": false,
+  "list": { "issuedAt": "…", "expiresAt": "…", "ttl": 120, "bits": 1 },
+  "checkedAt": "…",
+  "exchangeId": "…"
+}
+```
+
+`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential; when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, an mdoc (not implemented), a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list). Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
 
 ## Deleting
 

@@ -17,6 +17,8 @@ export interface SessionOptions {
   fixture_id?: string
   document_number?: string
   evidence_mode?: 'redacted' | 'full'
+  /** Embed a Token Status List reference in each issued credential. */
+  status_list_enabled?: boolean
   /** Test-only: RFC 6901 JSON Pointer edits to the by-value offer. */
   offer_mutation?: { set?: Record<string, unknown>; unset?: string[] }
   /** Test-only: replaces what the wallet receives from the PAR or Credential Endpoint. */
@@ -49,6 +51,10 @@ export interface IssuanceSession {
     credential_configuration_id: string
     received: Array<{ event: string; received_count: number }>
   }>
+  /** The status list entry allocated to each issued credential, with `status_list_enabled`. */
+  status_list_references?: Array<{ allocation_id: string; uri: string; idx: number }>
+  /** Every `revokeSession` call, with what the Status List service answered for each reference. */
+  status_list_updates?: Array<{ requested_status: string; results: Array<{ uri: string; idx: number; ok: boolean }> }>
 }
 
 export interface CaptureEvent {
@@ -97,6 +103,20 @@ export async function createIssuanceSession(options: IssuanceSessionOptions): Pr
 
 export async function getSession(sessionId: string): Promise<IssuanceSession> {
   return json(await fetch(`${baseUrl()}/sessions/${sessionId}`))
+}
+
+/**
+ * Test-only: revokes every credential the session issued, at the Status List service. Refused unless the deployment
+ * sets FCAF_SCENARIOS_ENABLED.
+ */
+export async function revokeSession(sessionId: string): Promise<void> {
+  await json(
+    await fetch(`${baseUrl()}/sessions/${sessionId}/status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'revoked' }),
+    }),
+  )
 }
 
 export async function getSessionEvents(sessionId: string): Promise<CaptureEvent[]> {

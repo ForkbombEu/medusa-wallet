@@ -86,7 +86,7 @@ describe('exchanges', { timeout: 20_000 }, () => {
     const result = await runCli(['exchanges', 'list', '--kind', 'presentation'], env)
 
     expect(result.code).toBe(2)
-    expect(result.stderr).toContain('issuance, notification, verification')
+    expect(result.stderr).toContain('issuance, notification, status, verification')
   })
 
   it('shows every request and answer of an exchange', async () => {
