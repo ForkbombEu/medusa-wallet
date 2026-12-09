@@ -3,6 +3,7 @@ import {
   ConsoleLogger,
   type GetTrustedIssuersForVerification,
   LogLevel,
+  MdocService,
   SdJwtVcService,
   type VerificationSigner,
 } from '@credo-ts/core'
@@ -53,6 +54,29 @@ function skipStatusOnVerify(agent: Agent): void {
     verify(agentContext, { ...options, verifyCredentialStatus: options.verifyCredentialStatus ?? false })
 }
 
+/**
+ * Credo 0.7.5 also checks an mdoc's status list (ISO/IEC 18013-5 MSO `status`) whenever it verifies one, receipt
+ * included, and has no option to skip it: `Mdoc.verify` passes `disableStatusValidation: false` to `@owf/mdoc`, and
+ * without dedicated status certificates it trusts only the issuer's own root for the list. So an mdoc whose list is
+ * signed by another chain (capture-wallet's are), unreachable, or revoked is refused, and medusa's own check could
+ * never see it. For the one verification Credo runs, an own property shadows the `verifyStatus` method of that
+ * mdoc's `IssuerAuth`, so `@owf/mdoc` reads no status; everything else (signature, chain, validity) is still checked.
+ * Credo 0.8.0-alpha does the same.
+ */
+function skipMdocStatusOnVerify(agent: Agent): void {
+  const service = agent.dependencyManager.resolve(MdocService)
+  const verify = service.verifyMdoc.bind(service)
+  service.verifyMdoc = async (agentContext, mdoc, options) => {
+    const issuerAuth = mdoc.issuerSigned.issuerAuth
+    issuerAuth.verifyStatus = async () => ({})
+    try {
+      return await verify(agentContext, mdoc, options)
+    } finally {
+      Reflect.deleteProperty(issuerAuth, 'verifyStatus')
+    }
+  }
+}
+
 /** `fetch` replaces the platform's, e.g. to record exchanges; it should call the platform's in turn. */
 export function createAgent(
   { platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions,
@@ -68,6 +92,7 @@ export function createAgent(
     modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
   })
   skipStatusOnVerify(agent)
+  skipMdocStatusOnVerify(agent)
   return agent
 }
 

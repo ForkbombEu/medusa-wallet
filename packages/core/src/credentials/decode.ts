@@ -1,4 +1,5 @@
 import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
+import { statusReferenceOf } from './status.js'
 import { readStatusReference } from './status-list.js'
 import type { Credential } from './types.js'
 
@@ -43,6 +44,7 @@ function plainValue(value: unknown): unknown {
 export function decodeMdocRecord(record: MdocRecord): Credential {
   const mdoc = record.firstCredential
   const { signed, validFrom, validUntil } = mdoc.validityInfo
+  const status = statusReferenceOf(record)
   return {
     id: record.id,
     format: 'mso_mdoc',
@@ -54,5 +56,6 @@ export function decodeMdocRecord(record: MdocRecord): Credential {
     expiresAt: validUntil,
     storedAt: record.createdAt,
     raw: mdoc.base64Url,
+    ...(status && 'reference' in status && { statusList: status.reference }),
   }
 }

@@ -61,13 +61,42 @@ describe('wallet on the browser platform', () => {
     const platform = browserPlatform({ indexedDB })
     await wallet.close()
     wallet = await openWallet({
-      platform: { ...platform, dependencies: { ...platform.dependencies, fetch: async () => new Response(token) } },
+      platform: {
+        ...platform,
+        dependencies: {
+          ...platform.dependencies,
+          fetch: async () => new Response(token, { headers: { 'content-type': 'application/statuslist+jwt' } }),
+        },
+      },
     })
     const credential = await wallet.credentials.import(
       await issuer.sdJwtVc(undefined, undefined, { status: { status_list: { uri, idx: 1 } } }),
     )
 
     expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({ status: 'INVALID', value: 1 })
+  })
+
+  it("checks an mdoc's CWT status list with WebCrypto keys", async () => {
+    const uri = 'https://status.medusa.test/lists/2'
+    const cwt = await issuer.statusListCwt({ subject: uri, statuses: [1, 0] })
+    const platform = browserPlatform({ indexedDB })
+    await wallet.close()
+    wallet = await openWallet({
+      platform: {
+        ...platform,
+        dependencies: {
+          ...platform.dependencies,
+          fetch: async () =>
+            new Response(cwt as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/statuslist+cwt' } }),
+        },
+      },
+    })
+    const credential = await wallet.credentials.import(await issuer.mdoc(undefined, { status: { uri, idx: 1 } }))
+
+    expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({
+      status: 'VALID',
+      list: { format: 'cwt' },
+    })
   })
 
   it('keeps wallets with different database names apart', async () => {
