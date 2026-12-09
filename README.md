@@ -82,6 +82,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Inspect an offer                     | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
 | Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
 | Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
+| Receive encrypted (JWE)              | `task run -- receive 'openid-credential-offer://…' --encrypt`                             |
 | Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
 | Send the attestation proof type      | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
 | List credentials                     | `task run -- credentials list`                                                            |

@@ -28,6 +28,7 @@ export interface ReceiveFlags {
   proofType?: ProofType
   start?: boolean
   complete?: string
+  encrypt?: boolean
 }
 
 export type Flow = 'pre_authorized_code' | 'authorization_code'
@@ -62,7 +63,13 @@ export function receiveMode(offer: string | undefined, flags: ReceiveFlags): Rec
   }
   if (flags.complete !== undefined) {
     if (offer !== undefined) throw conflict('--complete takes the redirect URL, not an offer')
-    if (flags.redirectUri !== undefined || flags.clientId !== undefined || flags.config || flags.proofType) {
+    if (
+      flags.redirectUri !== undefined ||
+      flags.clientId !== undefined ||
+      flags.config ||
+      flags.proofType ||
+      flags.encrypt
+    ) {
       throw conflict('--complete reuses the options given to --start')
     }
     return { mode: 'complete', redirectUrl: flags.complete }
@@ -76,6 +83,7 @@ const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
   ...(flags.clientId !== undefined && { clientId: flags.clientId }),
   ...(flags.config && { credentialConfigurationIds: flags.config }),
   ...(flags.proofType && { proofType: flags.proofType }),
+  ...(flags.encrypt && { encrypt: true }),
 })
 
 // A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
@@ -106,6 +114,7 @@ async function receiveOffer(io: Io, wallet: Wallet, uri: string, flags: ReceiveF
       ...(flags.txCode !== undefined && { txCode: flags.txCode }),
       ...credentialConfigurationIds,
       ...(flags.proofType && { proofType: flags.proofType }),
+      ...(flags.encrypt && { encrypt: true }),
     })
   }
 
@@ -160,6 +169,7 @@ export function registerReceive(program: Command, io: Io): void {
         'proof type to send (default jwt, or attestation when a configuration offers only that)',
       ).choices(PROOF_TYPES),
     )
+    .option('--encrypt', 'encrypt the credential request and ask for an encrypted credential response')
     .option('--manual-login', 'authorization code flow: print the login URL, then read the redirect URL from stdin')
     .option('--start', 'authorization code flow: print the login URL as JSON and keep the session for --complete')
     .option('--complete <redirect-url>', 'authorization code flow: finish the pending --start with the redirect URL')

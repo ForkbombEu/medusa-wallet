@@ -57,7 +57,10 @@ describe('receive modes', () => {
   it('receives in one go, starts with an offer, or completes with a redirect URL', () => {
     expect(receiveMode(uri, {})).toEqual({ mode: 'receive', offer: uri })
     expect(receiveMode(uri, { manualLogin: true })).toEqual({ mode: 'receive', offer: uri })
-    expect(receiveMode(uri, { start: true, redirectUri: 'https://wallet.medusa.test/cb', config: ['pid'] })).toEqual({
+    expect(receiveMode(uri, { encrypt: true })).toEqual({ mode: 'receive', offer: uri })
+    expect(
+      receiveMode(uri, { start: true, redirectUri: 'https://wallet.medusa.test/cb', config: ['pid'], encrypt: true }),
+    ).toEqual({
       mode: 'start',
       offer: uri,
     })
@@ -73,6 +76,7 @@ describe('receive modes', () => {
     ['--complete with --redirect-uri', undefined, { complete: redirect, redirectUri: 'https://x.test' }, /--start/],
     ['--complete with --config', undefined, { complete: redirect, config: ['pid'] }, /--start/],
     ['--complete with --proof-type', undefined, { complete: redirect, proofType: 'attestation' }, /--start/],
+    ['--complete with --encrypt', undefined, { complete: redirect, encrypt: true }, /--start/],
     ['no offer', undefined, {}, /missing the offer/],
   ])('refuses %s', (_name, offer, flags, message) => {
     expect(() => receiveMode(offer, flags)).toThrow(UsageError)
