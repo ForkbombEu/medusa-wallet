@@ -60,20 +60,20 @@ The flags decide over any config. `--trust-anchor` gives the anchors: given once
 
 ## Commands
 
-| Command                          | Description                                                                                   |
-| -------------------------------- | --------------------------------------------------------------------------------------------- |
-| `offer inspect <offer>`          | Resolve an offer and its issuer metadata without requesting anything                          |
-| `receive <offer> [options]`      | Run the offer's issuance flow and store every credential returned (see below)                 |
-| `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                      |
-| `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                     |
-| `credentials show <id> [--raw]`  | Show a credential with decoded claims and the exchanges that stored it, or print it as issued |
-| `credentials status <id>`        | Fetch the credential's Token Status List afresh and report its status and the list's signer   |
-| `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**    |
-| `credentials delete <id>\|--all` | Delete a credential and the logs that stored it, or every credential and issuance log         |
-| `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
-| `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear    |
-| `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                           |
-| `trust-anchor fetch <entity-id>` | Print the public JWKS of a federation anchor's Entity Configuration, to check and pin         |
+| Command                          | Description                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offer inspect <offer>`          | Resolve an offer and its issuer metadata without requesting anything                                                                              |
+| `receive <offer> [options]`      | Run the offer's issuance flow and store every credential returned (see below)                                                                     |
+| `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                                                                          |
+| `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                                                                         |
+| `credentials show <id> [--raw]`  | Show a credential with decoded claims and the exchanges that stored it, or print it as issued                                                     |
+| `credentials status <id>`        | Fetch the credential's Token Status List afresh and report its status and the list's signer; `--aggregation` also lists the issuer's status lists |
+| `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**                                                        |
+| `credentials delete <id>\|--all` | Delete a credential and the logs that stored it, or every credential and issuance log                                                             |
+| `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count                                                     |
+| `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear                                                        |
+| `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                                                                               |
+| `trust-anchor fetch <entity-id>` | Print the public JWKS of a federation anchor's Entity Configuration, to check and pin                                                             |
 
 Offers are accepted by value or by reference, with the schemes `openid-credential-offer://`, `eu-eaa-offer://` and `haip-vci://`.
 
@@ -202,7 +202,13 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
 }
 ```
 
-`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signer.method` is `x5c` or `jwk` for a JWT list, `x5chain` for a CWT list; `list.format` says which it was, and `list.aggregationUri` is the list's `aggregation_uri`, when it has one. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential (the SD-JWT VC's `x5c` leaf, or the mdoc's issuer certificate); when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (content type, signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list, a JWT list for an mdoc). Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
+`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signer.method` is `x5c` or `jwk` for a JWT list, `x5chain` for a CWT list; `list.format` says which it was, and `list.aggregationUri` is the list's `aggregation_uri`, when it has one. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential (the SD-JWT VC's `x5c` leaf, or the mdoc's issuer certificate); when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (content type, signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list, a JWT list for an mdoc). `--aggregation` also fetches the Status List Aggregation, from the list's `aggregation_uri` or else the issuer metadata's `status_list_aggregation_endpoint` (kept when the credential was received), and adds it as `aggregation`: `{ "source": "status_list" | "issuer_metadata", "uri", "statusLists": [<Status List Token URIs>] }`. It never changes the exit code: when none is advertised stderr says `warning: no status list aggregation is advertised (…)` and `aggregation` is absent; when it cannot be fetched or read (an HTTP error, not `application/json`, no `status_lists` array of URIs) `aggregation.error` says why and stderr says `warning: the status list aggregation could not be fetched: <message> (exchanges show <id>)`.
+
+```sh
+task run -- credentials status <id> --aggregation
+```
+
+Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
 
 ## Deleting
 
