@@ -70,16 +70,16 @@ function jwksKeys(statement: EntityStatement): FederationJwk[] {
   return Array.isArray(keys) ? (keys as FederationJwk[]) : []
 }
 
-export async function resolveTrustChain(entityId: string, options: ChainResolutionOptions): Promise<ChainResolution> {
-  const {
-    fetch,
-    anchors,
-    allowInsecureHttp = false,
-    now = Date.now,
-    maxSuperiors = DEFAULT_MAX_SUPERIORS,
-    timeoutMs = DEFAULT_TIMEOUT_MS,
-  } = options
+/** What fetching and checking one entity statement needs. */
+export type StatementOptions = Pick<ChainResolutionOptions, 'fetch' | 'allowInsecureHttp' | 'now' | 'timeoutMs'>
 
+/** Fetches entity statements and checks their claims and signatures, failing with a `ChainFailure`. */
+function statementReader({
+  fetch,
+  allowInsecureHttp = false,
+  now = Date.now,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+}: StatementOptions) {
   function checkUrl(url: string, what: string): URL {
     let parsed: URL
     try {
@@ -142,6 +142,35 @@ export async function resolveTrustChain(entityId: string, options: ChainResoluti
       throw invalid(`${what}: ${errorMessage(cause)}`)
     }
   }
+
+  return { checkUrl, fetchStatement, statementOf, verify }
+}
+
+/**
+ * Fetches `entityId`'s Entity Configuration and checks it as any statement of a chain, signed by a key of its own
+ * `jwks`. That proves only that whoever answered holds those keys: it says nothing of whom they belong to. Throws
+ * with the reason.
+ */
+export async function fetchSelfSignedEntityConfiguration(
+  entityId: string,
+  options: StatementOptions,
+): Promise<EntityStatement> {
+  const { checkUrl, fetchStatement, statementOf, verify } = statementReader(options)
+  const what = `the Entity Configuration of ${entityId}`
+  const url = checkUrl(entityConfigurationUrl(entityId), what)
+  const statement = statementOf(
+    await fetchStatement(url, (status) => invalid(`${entityId} publishes no Entity Configuration (HTTP ${status})`)),
+    entityId,
+    entityId,
+    what,
+  )
+  await verify(statement, jwksKeys(statement), what)
+  return statement
+}
+
+export async function resolveTrustChain(entityId: string, options: ChainResolutionOptions): Promise<ChainResolution> {
+  const { anchors, maxSuperiors = DEFAULT_MAX_SUPERIORS } = options
+  const { checkUrl, fetchStatement, statementOf, verify } = statementReader(options)
 
   /** An entity's Entity Configuration, self-signed: with its pinned keys for an anchor, its own `jwks` otherwise. */
   async function entityConfiguration(

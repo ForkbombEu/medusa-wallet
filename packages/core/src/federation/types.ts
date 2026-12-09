@@ -7,8 +7,8 @@ export interface FederationJwk {
 
 /**
  * A trust anchor of an OpenID Federation 1.0: its Entity Identifier and the public keys its statements are verified
- * with. medusa never takes an anchor's keys from the network: they are pinned in code (the built-in anchor) or given
- * by whoever adds the anchor.
+ * with. Resolution never takes an anchor's keys from the network: whoever configures the anchor gives them
+ * (`fetchTrustAnchor` only offers them for the user to check and pin).
  */
 export interface FederationTrustAnchor {
   entityId: string

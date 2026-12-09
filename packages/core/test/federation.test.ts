@@ -3,15 +3,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { trustAnchors } from '../src/federation/anchors.js'
 import { type ChainResolution, type EntityStatement, resolveTrustChain } from '../src/federation/chain.js'
 import { compareMetadata } from '../src/federation/issuer-trust.js'
 import { decodeJws, verifyJws } from '../src/federation/jws.js'
 import {
-  CREDIMI_TRUST_ANCHOR,
+  DEFAULT_FEDERATION_TRUST_ANCHORS,
   describeIssuerTrust,
   type FederationJwk,
+  type FederationTrustAnchor,
+  fetchTrustAnchor,
   type IssuerTrust,
+  jwkThumbprint,
   openWallet,
+  TrustAnchorError,
   trustAnchorProblem,
   type Wallet,
 } from '../src/index.js'
@@ -24,6 +29,9 @@ import {
 } from './support/fake-federation.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
+
+// The default anchor the frontends start from, the Credimi test federation.
+const CREDIMI_TRUST_ANCHOR = DEFAULT_FEDERATION_TRUST_ANCHORS[0] as FederationTrustAnchor
 
 // The Entity Configuration https://federation.credimi.io served on 2026-12-09, the source of the pinned keys.
 const CREDIMI_ANCHOR_CONFIGURATION =
@@ -284,7 +292,7 @@ describe('JWS verification', () => {
 })
 
 describe('trust anchors', () => {
-  it('pins the keys that signed the built-in anchor’s Entity Configuration', async () => {
+  it('pins in the default anchor the keys that signed its Entity Configuration', async () => {
     const jws = decodeJws(CREDIMI_ANCHOR_CONFIGURATION)
     expect(jws.payload).toMatchObject({ iss: CREDIMI_TRUST_ANCHOR.entityId, sub: CREDIMI_TRUST_ANCHOR.entityId })
     expect(jws.payload.jwks).toEqual(CREDIMI_TRUST_ANCHOR.jwks)
@@ -328,6 +336,81 @@ describe('trust anchors', () => {
   it('accepts a plain-http anchor only with allowInsecureHttp', () => {
     const anchor = { entityId: 'http://localhost:8080', jwks: CREDIMI_TRUST_ANCHOR.jwks }
     expect(trustAnchorProblem(anchor, { allowInsecureHttp: true })).toBeUndefined()
+  })
+
+  it('trusts exactly the anchors given, none built in, a later entity identifier replacing an earlier one', () => {
+    const other = { entityId: CREDIMI_TRUST_ANCHOR.entityId, jwks: { keys: [{ kty: 'EC', kid: 'other' }] } }
+    expect(trustAnchors([])).toEqual(new Map())
+    expect(trustAnchors([CREDIMI_TRUST_ANCHOR, other])).toEqual(new Map([[other.entityId, other.jwks.keys]]))
+  })
+})
+
+describe('jwkThumbprint', () => {
+  it('computes RFC 7638 thumbprints: the RSA example of §3.1 and the default anchor’s kid', async () => {
+    const n =
+      '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw'
+    expect(await jwkThumbprint({ kty: 'RSA', n, e: 'AQAB', alg: 'RS256', kid: '2011-04-29' })).toBe(
+      'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs',
+    )
+    const [key] = CREDIMI_TRUST_ANCHOR.jwks.keys
+    expect(await jwkThumbprint(key as FederationJwk)).toBe(key?.kid)
+  })
+
+  it('refuses a key type it has no thumbprint members for', async () => {
+    await expect(jwkThumbprint({ kty: 'OKP', crv: 'Ed25519', x: 'x' })).rejects.toThrow(TrustAnchorError)
+  })
+})
+
+describe('fetchTrustAnchor', () => {
+  it('returns the keys a self-signed Entity Configuration lists, with its times', async () => {
+    const federation = new FakeFederation()
+    const anchor = await fakeEntity('https://anchor.medusa.test')
+    federation.configuration(anchor)
+
+    const fetched = await fetchTrustAnchor(anchor.id, { fetch: federation.fetch, now })
+
+    expect(fetched).toEqual({
+      anchor: { entityId: anchor.id, jwks: { keys: [anchor.jwk] } },
+      issuedAt: new Date((FEDERATION_NOW - 60) * 1000).toISOString(),
+      expiresAt: new Date((FEDERATION_NOW + 3600) * 1000).toISOString(),
+    })
+    expect(federation.requested).toEqual([`${anchor.id}/.well-known/openid-federation`])
+  })
+
+  it('reads the default anchor’s keys from the Entity Configuration it served', async () => {
+    const fetch = (async () => new Response(CREDIMI_ANCHOR_CONFIGURATION)) as unknown as typeof globalThis.fetch
+    const issuedAt = (decodeJws(CREDIMI_ANCHOR_CONFIGURATION).payload.iat as number) * 1000
+    const fetched = await fetchTrustAnchor(CREDIMI_TRUST_ANCHOR.entityId, { fetch, now: () => issuedAt })
+    expect(fetched.anchor).toEqual(CREDIMI_TRUST_ANCHOR)
+  })
+
+  it.each([
+    ['https://nowhere.medusa.test', /publishes no Entity Configuration \(HTTP 404\)/],
+    ['ftp://anchor.medusa.test', /is not an https URL/],
+    ['https://anchor.medusa.test/?a=b', /has a query or fragment/],
+  ])('refuses %s', async (entityId, message) => {
+    const federation = new FakeFederation()
+    const result = fetchTrustAnchor(entityId, { fetch: federation.fetch, now })
+    await expect(result).rejects.toThrow(TrustAnchorError)
+    await expect(fetchTrustAnchor(entityId, { fetch: federation.fetch, now })).rejects.toThrow(message)
+  })
+
+  it('refuses an Entity Configuration not signed by a key it lists', async () => {
+    const federation = new FakeFederation()
+    const anchor = await fakeEntity('https://anchor.medusa.test')
+    federation.configuration(anchor, undefined, { signer: await fakeEntity(anchor.id) })
+    await expect(fetchTrustAnchor(anchor.id, { fetch: federation.fetch, now })).rejects.toThrow(/no key with kid/)
+  })
+
+  it('refuses keys that cannot pin an anchor', async () => {
+    const federation = new FakeFederation()
+    const anchor = await fakeEntity('https://anchor.medusa.test')
+    federation.configuration(anchor, undefined, {
+      claims: { jwks: { keys: [anchor.jwk, { kty: 'OKP', crv: 'Ed25519', x: 'x', kid: 'ed' }] } },
+    })
+    await expect(fetchTrustAnchor(anchor.id, { fetch: federation.fetch, now })).rejects.toThrow(
+      'the JWKS of https://anchor.medusa.test: key 1 has kty OKP; use EC or RSA',
+    )
   })
 })
 
@@ -477,6 +560,25 @@ describe('issuer trust on an issuance', () => {
     const [exchange] = await wallet.exchanges.list()
     expect(exchange?.status).toBe('succeeded')
     expect(exchange?.issuerTrust).toMatchObject({ status: 'invalid', reason: expect.stringMatching(/expired at/) })
+  })
+
+  it.each([
+    ['no anchors', undefined],
+    ['an empty list', []],
+  ])('skips the check with %s: no federation step, no request, no result', async (_, federationTrustAnchors) => {
+    await wallet.close()
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'wallet.db')),
+      ...(federationTrustAnchors && { federationTrustAnchors }),
+    })
+
+    await receive()
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.steps.map((step) => step.name)).toEqual(['offer', 'authorization', 'issuance', 'storage'])
+    expect(exchange?.issuerTrust).toBeUndefined()
+    const urls = exchange?.steps.flatMap((step) => step.messages.map((message) => message.request.url)) ?? []
+    expect(urls.filter((url) => url.includes('openid-federation') || url.includes('/fetch'))).toEqual([])
   })
 
   it('refuses an invalid anchor when the wallet opens', async () => {

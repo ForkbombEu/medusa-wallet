@@ -26,6 +26,14 @@ import { TestIssuer } from './support/test-issuer.js'
 
 const CALLBACK = `${DEFAULT_REDIRECT_URI}?code=the-code&iss=${encodeURIComponent(FAKE_ISSUER)}`
 
+// An anchor the fake issuer is not under: its trust comes out unknown, but the federation step runs.
+const ANCHORS = [
+  {
+    entityId: 'https://anchor.medusa.test',
+    jwks: { keys: [{ kty: 'EC', kid: 'anchor', crv: 'P-256', x: 'x', y: 'y' }] },
+  },
+]
+
 const stepNames = (exchange: Exchange | undefined) => exchange?.steps.map((step) => step.name)
 const urls = (exchange: Exchange | undefined, step: string) =>
   exchange?.steps.find((candidate) => candidate.name === step)?.messages.map((message) => message.request.url)
@@ -59,7 +67,7 @@ describe('exchange log', () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-exchanges-test-'))
     path = join(dir, 'wallet.db')
     issuer = new FakeIssuer()
-    wallet = await openWallet({ platform: issuer.platform(path) })
+    wallet = await openWallet({ platform: issuer.platform(path), federationTrustAnchors: ANCHORS })
   })
   afterEach(async () => {
     await wallet.close()
@@ -188,7 +196,7 @@ describe('exchange log', () => {
 
     // As the CLI does with --start and --complete: another process opens the wallet to complete.
     await wallet.close()
-    wallet = await openWallet({ platform: issuer.platform(path) })
+    wallet = await openWallet({ platform: issuer.platform(path), federationTrustAnchors: ANCHORS })
     const persisted = JSON.parse(JSON.stringify(session)) as typeof session
     await expect(
       wallet.issuance.completeAuthorization(persisted, 'https://elsewhere.medusa.test/cb?code=1'),

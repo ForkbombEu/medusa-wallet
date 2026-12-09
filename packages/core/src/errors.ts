@@ -48,6 +48,11 @@ export class IssuanceError extends MedusaError {
   }
 }
 
+/** An OpenID Federation trust anchor's keys could not be fetched, or are not usable as a trust anchor's. */
+export class TrustAnchorError extends MedusaError {
+  override name = 'TrustAnchorError'
+}
+
 export interface TxCodeSpec {
   inputMode?: 'numeric' | 'text'
   length?: number

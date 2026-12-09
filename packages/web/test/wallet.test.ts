@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { openWallet, browserPlatform } = vi.hoisted(() => ({
+const { openWallet, browserPlatform, defaultAnchor } = vi.hoisted(() => ({
   openWallet: vi.fn(),
   browserPlatform: vi.fn((options: unknown) => ({ platform: options })),
+  defaultAnchor: { entityId: 'https://default-anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'default' }] } },
 }))
-vi.mock('@medusa-wallet/core', () => ({ openWallet, trustAnchorProblem: () => undefined }))
+vi.mock('@medusa-wallet/core', () => ({
+  openWallet,
+  trustAnchorProblem: () => undefined,
+  DEFAULT_FEDERATION_TRUST_ANCHORS: [defaultAnchor],
+}))
 vi.mock('@medusa-wallet/browser', () => ({ browserPlatform }))
 
 const { createWalletSource } = await import('../src/lib/wallet.js')
@@ -36,7 +41,7 @@ describe('createWalletSource', () => {
     expect(openWallet).toHaveBeenCalledWith({
       platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' } },
       allowInsecureHttp: true,
-      federationTrustAnchors: [],
+      federationTrustAnchors: [defaultAnchor],
     })
   })
 
@@ -48,7 +53,9 @@ describe('createWalletSource', () => {
       allowInsecureHttp: false,
       trustAnchors: JSON.stringify([anchor]),
     })).get()
-    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ federationTrustAnchors: [anchor] }))
+    expect(openWallet).toHaveBeenCalledWith(
+      expect.objectContaining({ federationTrustAnchors: [defaultAnchor, anchor] }),
+    )
   })
 
   it('leaves the proxy out when the setting is empty', async () => {

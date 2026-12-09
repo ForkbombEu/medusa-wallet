@@ -15,8 +15,8 @@ export interface IssuerTrustOptions {
   recorder: ExchangeRecorder
   /** The wallet's fetch, which the recorder sees. */
   fetch: typeof globalThis.fetch
-  /** Anchors added to the built-in one. */
-  anchors?: readonly FederationTrustAnchor[]
+  /** The trust anchors chains must reach. */
+  anchors: readonly FederationTrustAnchor[]
   allowInsecureHttp?: boolean
   /** For tests: the clock, in milliseconds since the epoch. */
   now?: () => number

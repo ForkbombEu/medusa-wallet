@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { type FederationTrustAnchor, openWallet, trustAnchorProblem, type Wallet } from '@medusa-wallet/core'
+import {
+  DEFAULT_FEDERATION_TRUST_ANCHORS,
+  type FederationTrustAnchor,
+  openWallet,
+  trustAnchorProblem,
+  type Wallet,
+} from '@medusa-wallet/core'
 import { nodePlatform } from '@medusa-wallet/node'
 import { defaultWalletDir, type Io } from './io.js'
 
@@ -59,7 +65,7 @@ export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wa
   const wallet = await openWallet({
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,
-    federationTrustAnchors,
+    federationTrustAnchors: [...DEFAULT_FEDERATION_TRUST_ANCHORS, ...federationTrustAnchors],
   })
   try {
     return await use(wallet)

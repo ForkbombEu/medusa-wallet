@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  CREDIMI_TRUST_ANCHOR,
   type Credential,
+  DEFAULT_FEDERATION_TRUST_ANCHORS,
   describeIssuerTrust,
   type Exchange,
   type IssuanceError,
@@ -47,8 +47,11 @@ export const representativeRows = representatives.map(
   (representative) => [representative.configurationId, representative] as const,
 )
 export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
+// The wallets trust the frontends' default federation, the one capture-wallet's issuers belong to.
+const [defaultAnchor] = DEFAULT_FEDERATION_TRUST_ANCHORS
+const anchorId = defaultAnchor?.entityId ?? ''
 // The issuers the Credimi federation's anchor lists: their chains must come out trusted.
-export const federationMembers = captureWalletUrl ? await listFederationMembers(CREDIMI_TRUST_ANCHOR.entityId) : []
+export const federationMembers = captureWalletUrl ? await listFederationMembers(anchorId) : []
 // Every runnable combination that also offers the attestation proof type, run once more with it.
 export const attestationCases = cases.filter(
   (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
@@ -64,6 +67,7 @@ export function useNodeWallet(): () => Wallet {
     wallet = await openWallet({
       platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
       allowInsecureHttp,
+      federationTrustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
     })
   })
   afterEach(async () => {
@@ -268,7 +272,7 @@ export async function receivesAndStores(
 // Every capture-wallet issuer names the Credimi federation in its authority_hints; those its anchor lists are trusted
 // through it, with the issuer metadata medusa used, and the others are reported outside it, never refused.
 function expectIssuerTrust(exchange: Exchange | undefined, credentialIssuer: string): void {
-  const anchor = CREDIMI_TRUST_ANCHOR.entityId
+  const anchor = anchorId
   if (!federationMembers.includes(credentialIssuer)) {
     expect(exchange?.issuerTrust).toMatchObject({ status: 'unknown' })
     return

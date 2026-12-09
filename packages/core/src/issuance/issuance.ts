@@ -90,7 +90,8 @@ export interface IssuanceExchanges {
   encryption: CredentialEncryption
   /** The wallet's fetch layer that adds `authorization_details` and `credential_identifier` to requests. */
   authorizationDetails: AuthorizationDetailsFetch
-  /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. */
+  /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. Absent
+   * when the wallet has no trust anchors: no check. */
   issuerTrust?: IssuerTrustCheck
 }
 
