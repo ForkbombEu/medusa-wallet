@@ -46,6 +46,13 @@ E2E tests run against capture-wallet; the per-issuer suite tests every issuer ×
 CAPTURE_WALLET_URL=https://capture-wallet.credimi.io task test:e2e
 ```
 
+The root `Dockerfile` builds the web wallet into an nginx image (non-root, port 8080, `/healthz`):
+
+```sh
+docker build -t medusa-web .
+docker run --rm -p 8080:8080 medusa-web   # http://localhost:8080
+```
+
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, unit tests and e2e on every pull request and on every push to `main`.
 
 ## Quick GUI guide
