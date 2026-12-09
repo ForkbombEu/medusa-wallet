@@ -11,37 +11,26 @@ function decodeJson(part: string): unknown {
   }
 }
 
-/** Every digest the signed part can reference: `_sd` arrays and `{"...": digest}` array elements, at any depth. */
-function referencedDigests(value: unknown, found = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (typeof item === 'object' && item !== null && typeof (item as Record<string, unknown>)['...'] === 'string') {
-        found.add((item as Record<string, string>)['...'] as string)
-      }
-      referencedDigests(item, found)
-    }
-  } else if (typeof value === 'object' && value !== null) {
-    for (const [key, item] of Object.entries(value)) {
-      if (key === '_sd' && Array.isArray(item))
-        for (const entry of item) if (typeof entry === 'string') found.add(entry)
-      referencedDigests(item, found)
-    }
-  }
-  return found
-}
-
 /**
- * Where each array element disclosure sits, as a claim path (`nationalities[0]`): found by walking the payload and,
- * through the digests they reference, the values of the disclosures it reveals.
+ * Walks the signed payload and, through the digests it references, the values of the disclosures it reveals, at any
+ * depth: `signed` holds every digest reached that way (`_sd` entries and `{"...": digest}` array elements), and
+ * `elements` where each array element disclosure sits, as a claim path (`nationalities[0]`). A digest referenced only by
+ * a disclosure the payload never reaches is not signed. Each disclosure is revealed once, so a cycle ends.
  */
-function elementPaths(payload: unknown, byDigest: Map<string, unknown[]>): Map<string, string> {
-  const paths = new Map<string, string>()
-  const seen = new Set<string>()
+export function walkDigests(
+  payload: unknown,
+  byDigest: Map<string, unknown[]>,
+): { signed: Set<string>; elements: Map<string, string> } {
+  const signed = new Set<string>()
+  const elements = new Map<string, string>()
+  const revealed = new Set<string>()
   const reveal = (hash: string, path: string) => {
+    signed.add(hash)
     const fields = byDigest.get(hash)
-    if (!fields || seen.has(hash)) return
-    seen.add(hash)
-    walk(fields[fields.length - 1], path)
+    if (!fields || revealed.has(hash)) return
+    revealed.add(hash)
+    const name = fields.length === 3 ? String(fields[1]) : undefined
+    walk(fields[fields.length - 1], name === undefined ? path : path ? `${path}.${name}` : name)
   }
   const walk = (value: unknown, path: string) => {
     if (Array.isArray(value)) {
@@ -49,23 +38,20 @@ function elementPaths(payload: unknown, byDigest: Map<string, unknown[]>): Map<s
         const itemPath = `${path}[${index}]`
         const hash = typeof item === 'object' && item !== null ? (item as Record<string, unknown>)['...'] : undefined
         if (typeof hash === 'string') {
-          paths.set(hash, itemPath)
+          elements.set(hash, itemPath)
           reveal(hash, itemPath)
         } else walk(item, itemPath)
       })
     } else if (typeof value === 'object' && value !== null) {
       for (const [key, item] of Object.entries(value)) {
         if (key === '_sd' && Array.isArray(item)) {
-          for (const hash of item) {
-            const fields = typeof hash === 'string' ? byDigest.get(hash) : undefined
-            if (fields?.length === 3) reveal(hash as string, path ? `${path}.${String(fields[1])}` : String(fields[1]))
-          }
+          for (const hash of item) if (typeof hash === 'string') reveal(hash, path)
         } else walk(item, path ? `${path}.${key}` : key)
       }
     }
   }
   walk(payload, '')
-  return paths
+  return { signed, elements }
 }
 
 function jwtSections(
@@ -173,7 +159,6 @@ export async function sdJwtAnatomy(raw: string): Promise<Anatomy> {
   }
 
   const algorithm = typeof payload?._sd_alg === 'string' ? payload._sd_alg : 'sha-256'
-  const signed = referencedDigests(payload)
   const decodedDisclosures: Array<{ fields: unknown[]; hash: string | undefined }> = []
   for (const disclosure of disclosures) {
     const decoded = decodeJson(disclosure)
@@ -185,7 +170,7 @@ export async function sdJwtAnatomy(raw: string): Promise<Anatomy> {
   }
   const byDigest = new Map<string, unknown[]>()
   for (const { fields, hash } of decodedDisclosures) if (hash && fields.length >= 2) byDigest.set(hash, fields)
-  const positions = elementPaths(payload, byDigest)
+  const { signed, elements: positions } = walkDigests(payload, byDigest)
   const disclosureSections: Section[] = []
   for (const [index, { fields, hash }] of decodedDisclosures.entries()) {
     const isObjectProperty = fields.length === 3
