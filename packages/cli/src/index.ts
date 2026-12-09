@@ -26,10 +26,14 @@ export function createProgram(io: Io = processIo): Command {
     .option('--insecure-http', 'allow plain-http issuer URLs, e.g. a local capture-wallet')
     .option(
       '--trust-anchor <entity-id=jwks-file>',
-      `resolve issuer trust to this OpenID Federation anchor, its public JWKS read from the file (repeatable; replaces the default, ${DEFAULT_CONFIG.federation.trustAnchors.map((anchor) => anchor.entityId).join(', ')})`,
+      `resolve issuer trust to this OpenID Federation anchor, its public JWKS read from the file (repeatable; replaces the configured anchors as a whole, by default ${DEFAULT_CONFIG.federation.trustAnchors.map((anchor) => anchor.entityId).join(', ')})`,
       (value: string, previous: string[] | undefined) => [...(previous ?? []), value],
     )
     .option('--no-federation', 'skip the issuer federation trust check')
+    .option(
+      '--config-file <file>',
+      'JSON config file over the defaults, e.g. its federation section (env MEDUSA_WALLET_CONFIG; flags win over it)',
+    )
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
     .exitOverride()
   registerOffer(program, io)

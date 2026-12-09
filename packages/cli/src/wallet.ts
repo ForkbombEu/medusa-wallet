@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type FederationTrustAnchor, openWallet, trustAnchorProblem, type Wallet } from '@medusa-wallet/core'
 import { nodePlatform } from '@medusa-wallet/node'
-import { type Config, DEFAULT_CONFIG } from './config.js'
+import { type Config, ConfigError, DEFAULT_CONFIG, parseConfig } from './config.js'
 import { defaultWalletDir, type Io } from './io.js'
 
 export interface WalletFlags {
@@ -12,6 +12,8 @@ export interface WalletFlags {
   trustAnchor?: string[]
   /** False with `--no-federation`: no issuer federation trust check. */
   federation?: boolean
+  /** `--config-file <file>`: the user config, over the defaults. */
+  configFile?: string
 }
 
 export class UsageError extends Error {
@@ -71,12 +73,38 @@ export async function federationAnchorsFrom(
   return config.federation.enabled ? config.federation.trustAnchors : []
 }
 
+/** The user config file selected by `--config-file` or `MEDUSA_WALLET_CONFIG`, if any. */
+export const configFile = (io: Io, flags: WalletFlags): string | undefined =>
+  flags.configFile ?? (io.env.MEDUSA_WALLET_CONFIG || undefined)
+
+/**
+ * The config the CLI runs with: the user config file, each section it gives replacing the default's as a whole, or the
+ * defaults (`@medusa-wallet/config`) without one. A file that cannot be read or is not a config is a UsageError.
+ */
+export async function loadConfig(io: Io, flags: WalletFlags, { allowInsecureHttp = false } = {}): Promise<Config> {
+  const file = configFile(io, flags)
+  if (file === undefined) return DEFAULT_CONFIG
+  let value: unknown
+  try {
+    value = JSON.parse(await readFile(file, 'utf8'))
+  } catch (cause) {
+    throw new UsageError(`config ${file}: cannot read a JSON config: ${errorMessage(cause)}`)
+  }
+  try {
+    return parseConfig(value, DEFAULT_CONFIG, { allowInsecureHttp })
+  } catch (error) {
+    if (error instanceof ConfigError) throw new UsageError(`config ${file}: ${error.message}`)
+    throw error
+  }
+}
+
 /** Opens the wallet selected by flags and environment, runs `use`, and always closes it. */
 export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wallet) => Promise<T>): Promise<T> {
   const key = io.env.MEDUSA_WALLET_KEY
   if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const allowInsecureHttp = flags.insecureHttp ?? false
-  const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp })
+  const config = await loadConfig(io, flags, { allowInsecureHttp })
+  const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp, config })
   const wallet = await openWallet({
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,

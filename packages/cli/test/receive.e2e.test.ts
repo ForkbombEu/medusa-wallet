@@ -238,8 +238,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     })
   })
 
-  it('pins the anchor keys trust-anchor fetch prints, and skips the check with --no-federation', async () => {
+  it('pins the anchor keys trust-anchor fetch prints, by flag or config file, and skips the check with --no-federation', async () => {
     const [defaultAnchor] = DEFAULT_CONFIG.federation.trustAnchors
+    const anchorId = 'https://federation.credimi.io'
     const fetched = await runCli(['trust-anchor', 'fetch', 'https://federation.credimi.io'], env)
     expect(fetched.code).toBe(0)
     // The default pins the keys the anchor serves today.
@@ -262,6 +263,20 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const shown = JSON.parse((await runCli(['exchanges', 'show', latest?.id ?? ''], env)).stdout) as Exchange
     expect(shown.issuerTrust).toBeUndefined()
     expect(shown.steps.map((step) => step.name)).not.toContain('federation')
+
+    // The same keys pinned in a user config file, through MEDUSA_WALLET_CONFIG.
+    const configFile = join(dir, 'config.json')
+    await writeFile(
+      configFile,
+      JSON.stringify({ federation: { trustAnchors: [{ entityId: anchorId, jwks: JSON.parse(fetched.stdout) }] } }),
+    )
+    const configured = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
+    const fromConfig = await runCli([...httpFlags, 'receive', configured.deeplink], {
+      ...env,
+      MEDUSA_WALLET_CONFIG: configFile,
+    })
+    expect(fromConfig.code).toBe(0)
+    expect(fromConfig.stderr).toMatch(/^trust: trusted via https:\/\/federation\.credimi\.io \(exchanges show /)
   })
 
   it('keeps --proof-type from --start to --complete', async () => {
