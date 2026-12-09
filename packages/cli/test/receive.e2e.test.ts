@@ -3,8 +3,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { captureWalletUrl, createIssuanceSession, getSession } from '../../core/test/support/capture-wallet.js'
+import {
+  captureWalletUrl,
+  createIssuanceSession,
+  getSession,
+  type IssuanceSession,
+} from '../../core/test/support/capture-wallet.js'
 import { runCli } from './support/run-cli.js'
+
+// What capture-wallet heard from the wallet at its notification endpoint.
+const notified = (session: IssuanceSession) =>
+  session.notifications?.flatMap((notification) => notification.received.map((report) => report.event))
 
 describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet', () => {
   let dir: string
@@ -31,7 +40,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(received.code).toBe(0)
     const [credential] = JSON.parse(received.stdout) as Array<{ id: string; type: string }>
     expect(credential?.type).toBe('urn:eudi:pid:1')
-    expect((await getSession(session.session_id)).status).toBe('credential_issued')
+    const issued = await getSession(session.session_id)
+    expect(issued.status).toBe('credential_issued')
+    expect(notified(issued)).toEqual(['credential_accepted'])
 
     // A fresh process opens the same SQLite wallet and finds the credential.
     const listed = JSON.parse((await runCli(['credentials', 'list'], env)).stdout) as Array<{ id: string }>
@@ -113,7 +124,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(completed.code).toBe(0)
     const [credential] = JSON.parse(completed.stdout) as Array<{ id: string; type: string }>
     expect(credential?.type).toBe('urn:eudi:pid:1')
-    expect((await getSession(session.session_id)).status).toBe('credential_issued')
+    // --complete notifies with the DPoP key --start left in the wallet.
+    const issued = await getSession(session.session_id)
+    expect(issued.status).toBe('credential_issued')
+    expect(notified(issued)).toEqual(['credential_accepted'])
     await expect(stat(join(dir, 'pending-authorization.json'))).rejects.toThrow(/ENOENT/)
 
     // Both processes wrote to one exchange, which the log shows with every step.
@@ -121,7 +135,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(exchange).toMatchObject({ status: 'succeeded', credentialIds: [credential?.id] })
     const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
     const stepsWithMessages = shown.steps.filter((step) => step.messages.length > 0).map((step) => step.name)
-    expect(stepsWithMessages).toEqual(expect.arrayContaining(['offer', 'authorization', 'issuance']))
+    expect(stepsWithMessages).toEqual(expect.arrayContaining(['offer', 'authorization', 'issuance', 'notification']))
   })
 
   // eu-pid-device-bound offers both the jwt and the attestation proof type, each requiring key attestations.

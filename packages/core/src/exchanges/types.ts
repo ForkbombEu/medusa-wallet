@@ -10,9 +10,11 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).
  * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials (e.g. status lists).
  * - `storage`: storing the received credentials.
+ * - `notification`: telling the issuer which credentials were stored (OpenID4VCI notification endpoint). Its error
+ *   does not fail the exchange: the credentials are stored already.
  * - `other`: requests made during an exchange outside any of the above.
  */
-export type ExchangeStepName = 'offer' | 'authorization' | 'issuance' | 'storage' | 'other'
+export type ExchangeStepName = 'offer' | 'authorization' | 'issuance' | 'storage' | 'notification' | 'other'
 
 /**
  * A request as the wallet sent it, to the counterparty's own URL. Header names are lowercase; every header is kept,

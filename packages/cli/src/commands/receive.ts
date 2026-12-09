@@ -1,5 +1,6 @@
 import {
   type AuthorizationOptions,
+  type Credential,
   DEFAULT_CLIENT_ID,
   DEFAULT_REDIRECT_URI,
   isRedirectToWallet,
@@ -77,7 +78,29 @@ const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
   ...(flags.proofType && { proofType: flags.proofType }),
 })
 
+// A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
+export async function warnUnnotified(io: Io, wallet: Wallet, credentials: Credential[]): Promise<void> {
+  const [first] = credentials
+  if (!first) return
+  try {
+    const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
+    const stored = exchanges.find((exchange) => exchange.credentialIds.includes(first.id))
+    const failed = stored?.steps.find((step) => step.name === 'notification')?.error
+    if (stored && failed) {
+      io.stderr(`warning: the issuer was not notified: ${failed.message} (exchanges show ${stored.id})\n`)
+    }
+  } catch {
+    // No warning, then: the credentials are stored either way.
+  }
+}
+
 async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags) {
+  const credentials = await receiveOffer(io, wallet, uri, flags)
+  await warnUnnotified(io, wallet, credentials)
+  return credentials
+}
+
+async function receiveOffer(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags): Promise<Credential[]> {
   const offer = await wallet.issuance.resolveOffer(uri)
   const credentialConfigurationIds = flags.config && { credentialConfigurationIds: flags.config }
   if (chooseFlow(offer, flags) === 'pre_authorized_code') {
@@ -115,11 +138,14 @@ async function complete(io: Io, flags: WalletFlags, dir: string, redirectUrl: st
     throw new UsageError(`receive: ${redirectUrl} is not a redirect to ${session.redirectUri}`)
   }
   return withWallet(io, flags, async (wallet) => {
+    let credentials: Credential[]
     try {
-      return await wallet.issuance.completeAuthorization(session, redirectUrl)
+      credentials = await wallet.issuance.completeAuthorization(session, redirectUrl)
     } finally {
       await deletePendingAuthorization(dir)
     }
+    await warnUnnotified(io, wallet, credentials)
+    return credentials
   })
 }
 

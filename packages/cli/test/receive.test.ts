@@ -1,9 +1,17 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type AuthorizationSession, DEFAULT_REDIRECT_URI, type ResolvedOffer } from '@medusa-wallet/core'
+import {
+  type AuthorizationSession,
+  type Credential,
+  DEFAULT_REDIRECT_URI,
+  type Exchange,
+  type ResolvedOffer,
+  type Wallet,
+} from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chooseFlow, type ReceiveFlags, receiveMode } from '../src/commands/receive.js'
+import { chooseFlow, type ReceiveFlags, receiveMode, warnUnnotified } from '../src/commands/receive.js'
+import type { Io } from '../src/io.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
@@ -69,6 +77,43 @@ describe('receive modes', () => {
   ])('refuses %s', (_name, offer, flags, message) => {
     expect(() => receiveMode(offer, flags)).toThrow(UsageError)
     expect(() => receiveMode(offer, flags)).toThrow(message)
+  })
+})
+
+describe('notification warning', () => {
+  const issuance = (id: string, credentialIds: string[], error?: { name: string; message: string }): Exchange => ({
+    id,
+    kind: 'issuance',
+    status: 'succeeded',
+    startedAt: '2026-05-20T12:00:00.000Z',
+    credentialIds,
+    steps: [{ name: 'notification', startedAt: '2026-05-20T12:00:01.000Z', messages: [], ...(error && { error }) }],
+  })
+  const failed = { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' }
+  const received = [{ id: 'cred-1' }] as Credential[]
+
+  async function warning(list: () => Promise<Exchange[]>, credentials = received): Promise<string> {
+    let stderr = ''
+    const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
+    await warnUnnotified(io, { exchanges: { list } } as unknown as Wallet, credentials)
+    return stderr
+  }
+
+  it('warns on stderr when the issuer was not notified, naming the exchange of the stored credential', async () => {
+    const exchanges = [issuance('other', ['cred-2'], failed), issuance('stored', ['cred-1'], failed)]
+    expect(await warning(async () => exchanges)).toBe(
+      'warning: the issuer was not notified: Notification (credential_accepted) failed (exchanges show stored)\n',
+    )
+  })
+
+  it('stays quiet when the notification went through, or there is nothing to look up', async () => {
+    expect(await warning(async () => [issuance('stored', ['cred-1'])])).toBe('')
+    expect(await warning(async () => [issuance('stored', ['cred-1'], failed)], [])).toBe('')
+    expect(
+      await warning(async () => {
+        throw new Error('store closed')
+      }),
+    ).toBe('')
   })
 })
 

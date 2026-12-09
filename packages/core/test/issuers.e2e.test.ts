@@ -240,6 +240,20 @@ async function receivesAndStores(
         }
       : { proof_attestation_present: false, proof_jwt_present: true },
   )
+  // The wallet tells the issuer it stored the credential, with the access token of the issuance.
+  const notification = exchange?.steps.find((step) => step.name === 'notification')
+  if (issuerCase.notificationEndpoint) {
+    expect(notification?.error).toBeUndefined()
+    expect(notification?.messages.map((message) => message.request.url)).toEqual([issuerCase.notificationEndpoint])
+    expect(issued.notifications).toEqual([
+      expect.objectContaining({
+        credential_configuration_id: issuerCase.configurationId,
+        received: [expect.objectContaining({ event: 'credential_accepted', received_count: 1 })],
+      }),
+    ])
+  } else {
+    expect(notification).toBeUndefined()
+  }
   const issuerStates = (await getSessionEvents(session.session_id))
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)
