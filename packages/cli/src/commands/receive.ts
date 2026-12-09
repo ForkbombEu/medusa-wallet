@@ -29,6 +29,7 @@ export interface ReceiveFlags {
   start?: boolean
   complete?: string
   encrypt?: boolean
+  authorizationDetails?: boolean
 }
 
 export type Flow = 'pre_authorized_code' | 'authorization_code'
@@ -68,7 +69,8 @@ export function receiveMode(offer: string | undefined, flags: ReceiveFlags): Rec
       flags.clientId !== undefined ||
       flags.config ||
       flags.proofType ||
-      flags.encrypt
+      flags.encrypt ||
+      flags.authorizationDetails
     ) {
       throw conflict('--complete reuses the options given to --start')
     }
@@ -84,6 +86,7 @@ const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
   ...(flags.config && { credentialConfigurationIds: flags.config }),
   ...(flags.proofType && { proofType: flags.proofType }),
   ...(flags.encrypt && { encrypt: true }),
+  ...(flags.authorizationDetails && { authorizationDetails: true }),
 })
 
 // A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
@@ -115,6 +118,7 @@ async function receiveOffer(io: Io, wallet: Wallet, uri: string, flags: ReceiveF
       ...credentialConfigurationIds,
       ...(flags.proofType && { proofType: flags.proofType }),
       ...(flags.encrypt && { encrypt: true }),
+      ...(flags.authorizationDetails && { authorizationDetails: true }),
     })
   }
 
@@ -170,6 +174,10 @@ export function registerReceive(program: Command, io: Io): void {
       ).choices(PROOF_TYPES),
     )
     .option('--encrypt', 'encrypt the credential request and ask for an encrypted credential response')
+    .option(
+      '--authorization-details',
+      'send authorization_details for the requested configurations and request each credential_identifier granted',
+    )
     .option('--manual-login', 'authorization code flow: print the login URL, then read the redirect URL from stdin')
     .option('--start', 'authorization code flow: print the login URL as JSON and keep the session for --complete')
     .option('--complete <redirect-url>', 'authorization code flow: finish the pending --start with the redirect URL')
