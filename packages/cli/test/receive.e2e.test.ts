@@ -67,10 +67,14 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
     expect((await runCli(['exchanges', 'list'], env)).stdout).toBe('[]\n')
   })
-  it('checks the status of a received credential, and again after the issuer revoked it', async () => {
+  // An SD-JWT VC's list is a JWT signed with an x5c header; an mdoc's a CWT with an x5chain, as ISO/IEC 18013-5 has it.
+  it.each([
+    ['an SD-JWT VC', 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof', { format: 'jwt', method: 'x5c' }],
+    ['an mdoc', 'urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof', { format: 'cwt', method: 'x5chain' }],
+  ])('checks the status of %s, and again after the issuer revoked it', async (_name, configuration, expected) => {
     const session = await createIssuanceSession({
       issuer_configuration_id: 'eu-pid-jwt-proof-only',
-      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      credential_configuration_id: configuration,
       flow: 'pre_authorized_code',
       status_list_enabled: true,
     })
@@ -94,8 +98,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       value: 0,
       idx: reference?.idx,
       uri: reference?.uri,
-      signer: { method: 'x5c', subject: expect.any(String) },
+      signer: { method: expected.method, subject: expect.any(String) },
       signerLinkedToIssuer: false,
+      list: { format: expected.format },
     })
 
     await revokeSession(session.session_id)
