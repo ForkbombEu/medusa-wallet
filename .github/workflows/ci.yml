@@ -1,7 +1,9 @@
 name: ci
 
 # Runs the same harness as the pre-commit validation (mise + task) on every pull request and on every
-# push to main, so a green check means `task lint`, `task test` and `task test:e2e` passed.
+# push to main, so a green check means `task lint`, `task build`, `task test` and `task test:e2e` passed.
+# `task build` has a job of its own: it compiles each package with its own tsconfig, which `task lint`
+# (one program over tsconfig.check.json, with the DOM lib for every package) does not.
 on:
   pull_request:
   push:
@@ -25,6 +27,17 @@ jobs:
       - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
       - run: task install
       - run: task lint
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - run: task install
+      - run: task build
 
   test:
     runs-on: ubuntu-latest
