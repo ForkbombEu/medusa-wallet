@@ -306,6 +306,9 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
     }
 
+    // eu-pid-device-bound is in the Credimi federation: its chain, resolved through the proxy, reaches the pinned anchor.
+    await page.getByText('Issuer trusted via https://federation.credimi.io').waitFor()
+
     const issued = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}`)).json()) as {
       status: string
       checks: Record<string, unknown>
@@ -326,6 +329,12 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .getByRole('link', { name: /^Log of / })
       .first()
       .click()
+    // The federation step shows the trust result above the entity statements it fetched.
+    const federation = page.locator('section', {
+      has: page.getByRole('heading', { level: 2, name: 'Federation trust' }),
+    })
+    await federation.getByText('Issuer trusted via https://federation.credimi.io').waitFor()
+    expect(await federation.locator('summary', { hasText: /GET .*federation_fetch\?sub=/ }).count()).toBe(1)
     await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
     expect(await page.getByRole('group', { name: 'Request body' }).first().textContent()).toContain('"attestation": [')
   }, 90_000)

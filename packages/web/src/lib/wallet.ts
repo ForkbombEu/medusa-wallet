@@ -1,6 +1,6 @@
 import { browserPlatform } from '@medusa-wallet/browser'
 import { openWallet, type Wallet } from '@medusa-wallet/core'
-import type { Settings } from './settings.js'
+import { parseTrustAnchors, type Settings } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
 export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'exchanges'>
@@ -18,15 +18,20 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
   let open: Promise<Wallet> | undefined
   return {
     get() {
-      const { proxyUrl, allowInsecureHttp } = getSettings()
+      const { proxyUrl, allowInsecureHttp, trustAnchors } = getSettings()
       const trimmed = proxyUrl.trim()
-      open ??= openWallet({
-        platform: browserPlatform(trimmed === '' ? {} : { proxyUrl: trimmed }),
-        allowInsecureHttp,
-      }).catch((error: unknown) => {
-        open = undefined
-        throw error
-      })
+      open ??= Promise.resolve()
+        .then(() =>
+          openWallet({
+            platform: browserPlatform(trimmed === '' ? {} : { proxyUrl: trimmed }),
+            allowInsecureHttp,
+            federationTrustAnchors: parseTrustAnchors(trustAnchors, { allowInsecureHttp }),
+          }),
+        )
+        .catch((error: unknown) => {
+          open = undefined
+          throw error
+        })
       return open
     },
     async close() {

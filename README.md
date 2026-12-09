@@ -68,7 +68,7 @@ What the wallet does, **Receive a credential** and **Verify** buttons (verifying
 
 ### Receive
 
-Paste an offer deeplink and press **Receive**: the page resolves the offer and receives it in one step, choosing the flow as the CLI does. **Advanced** chooses the proof type: Default (JWT, or Attestation when that is all the issuer offers), JWT or Attestation; its **Encrypt the credential request and response** switch sends the credential request as a JWE and asks for an encrypted answer, and its **Request by credential identifier (authorization_details)** switch names the credentials in `authorization_details` and requests each identifier the issuer grants. An offer that lists several credentials stops after resolving and opens **Advanced** on **Credentials to request**, one switch each, all on: press **Receive** again to request the ones switched on, like the CLI's `--config`. With the pre-authorized code flow, if the offer or the issuer needs a transaction code the page asks for it. An offer with only the authorization code grant takes the tab to the issuer's login, which sends it back to the app's `/callback` page to finish; until then the issuance is Pending. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log. When the credential was stored but telling the issuer so failed, a warning says why and links to the log.
+Paste an offer deeplink and press **Receive**: the page resolves the offer and receives it in one step, choosing the flow as the CLI does. **Advanced** chooses the proof type: Default (JWT, or Attestation when that is all the issuer offers), JWT or Attestation; its **Encrypt the credential request and response** switch sends the credential request as a JWE and asks for an encrypted answer, and its **Request by credential identifier (authorization_details)** switch names the credentials in `authorization_details` and requests each identifier the issuer grants. Under the result, an alert says whether the issuer is trusted through an OpenID Federation anchor, outside every known federation, or has an invalid chain; it never stops the issuance. An offer that lists several credentials stops after resolving and opens **Advanced** on **Credentials to request**, one switch each, all on: press **Receive** again to request the ones switched on, like the CLI's `--config`. With the pre-authorized code flow, if the offer or the issuer needs a transaction code the page asks for it. An offer with only the authorization code grant takes the tab to the issuer's login, which sends it back to the app's `/callback` page to finish; until then the issuance is Pending. Failures show the error name, its message and, for issuer rejections, the issuer's JSON response, with a link to the exchange log. When the credential was stored but telling the issuer so failed, a warning says why and links to the log.
 
 ### Credential
 
@@ -76,11 +76,11 @@ One view in four columns: the compact claims table, the colour-coded encoded SD-
 
 ### Exchange log
 
-Every request the wallet sent and every answer, in steps (offer and metadata, authorization, issuance, storage, notification), each with its timing. A message opens to show its request and response headers and bodies: JSON pretty-printed, forms decoded, tokens as sent, base64 labelled; an encrypted request or response also shows its plaintext. **Download JSON** saves the whole exchange.
+Every request the wallet sent and every answer, in steps (offer and metadata, federation trust, authorization, issuance, storage, notification), each with its timing; the federation trust step also says what the issuer's trust chain came to. A message opens to show its request and response headers and bodies: JSON pretty-printed, forms decoded, tokens as sent, base64 labelled; an encrypted request or response also shows its plaintext. **Download JSON** saves the whole exchange.
 
 ### Settings
 
-The CORS proxy URL (default `https://it.proxy.credimi.io/`) and **Allow insecure http** for a local capture-wallet. The proxy sees tokens and credentials: use test data only.
+The CORS proxy URL (default `https://it.proxy.credimi.io/`), **Allow insecure http** for a local capture-wallet, and **More trust anchors**, OpenID Federation anchors besides `https://federation.credimi.io`, each given with its JWKS. The proxy sees tokens and credentials: use test data only.
 
 ## CLI examples
 

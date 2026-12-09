@@ -1,5 +1,6 @@
 <script lang="ts">
-import { DEFAULT_PROXY_URL, proxyUrlProblem, type Settings } from '../lib/settings.js'
+import { CREDIMI_TRUST_ANCHOR } from '@medusa-wallet/core'
+import { DEFAULT_PROXY_URL, proxyUrlProblem, type Settings, trustAnchorsProblem } from '../lib/settings.js'
 import Alert from './Alert.svelte'
 import PageHero from './PageHero.svelte'
 
@@ -10,19 +11,25 @@ let { settings, onsave }: { settings: Settings; onsave: (next: Settings) => bool
 let proxyUrl = $state(settings.proxyUrl)
 // svelte-ignore state_referenced_locally
 let allowInsecureHttp = $state(settings.allowInsecureHttp)
+// svelte-ignore state_referenced_locally
+let trustAnchors = $state(settings.trustAnchors)
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 const problem = $derived(proxyUrlProblem(proxyUrl))
+const anchorsProblem = $derived(trustAnchorsProblem(trustAnchors, { allowInsecureHttp }))
 
 function save(event: SubmitEvent) {
   event.preventDefault()
-  if (problem) return
-  status = onsave({ proxyUrl: proxyUrl.trim(), allowInsecureHttp }) ? 'saved' : 'unsaved'
+  if (problem || anchorsProblem) return
+  status = onsave({ proxyUrl: proxyUrl.trim(), allowInsecureHttp, trustAnchors: trustAnchors.trim() })
+    ? 'saved'
+    : 'unsaved'
 }
 
 function restoreDefaults() {
   proxyUrl = DEFAULT_PROXY_URL
   allowInsecureHttp = false
+  trustAnchors = ''
   status = undefined
 }
 </script>
@@ -73,8 +80,33 @@ function restoreDefaults() {
         <p class="featured-option-hint">Accepts plain-http issuer URLs, for a capture-wallet running on your machine.</p>
       </div>
 
+      <h3 class="subsection-heading">Issuer trust</h3>
+      <p class="muted">
+        On every issuance the wallet resolves the issuer's OpenID Federation trust chain and reports what it finds,
+        without ever refusing the issuer. It trusts <span class="data">{CREDIMI_TRUST_ANCHOR.entityId}</span>, whose
+        keys it pins, and the anchors below.
+      </p>
+      <label class="form-field form-field-grow">
+        <span class="subsection-heading">More trust anchors</span>
+        <textarea
+          name="trustAnchors"
+          rows="4"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder={'[{ "entityId": "https://anchor.example", "jwks": { "keys": [ … ] } }]'}
+          aria-invalid={anchorsProblem ? 'true' : undefined}
+          aria-describedby="anchors-help"
+          bind:value={trustAnchors}
+          oninput={() => (status = undefined)}
+        ></textarea>
+      </label>
+      <p class="muted" id="anchors-help">
+        {anchorsProblem ??
+          "A JSON array of anchors, each with its entity identifier and its public JWKS. The wallet never fetches an anchor's keys: get them from the federation's operator."}
+      </p>
+
       <div class="action-row">
-        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined}>Save</button>
+        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined || anchorsProblem !== undefined}>Save</button>
         <button class="btn btn-lg btn-outline" type="button" onclick={restoreDefaults}>Restore defaults</button>
       </div>
 
