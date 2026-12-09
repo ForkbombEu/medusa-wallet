@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Credential, Exchange } from '@medusa-wallet/core'
+import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
 import { describeExchangeError } from '../lib/errors.js'
 import { deleteIssuanceRow, deletionNotice, issuanceRows, STATUS_LABELS } from '../lib/exchanges.js'
 import { formatDateTime, formatLabel } from '../lib/format.js'
@@ -9,7 +9,14 @@ import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import PageHero from './PageHero.svelte'
 
-let { id, getWallet, ondeleted }: { id: string; getWallet: GetWallet; ondeleted: () => void } = $props()
+interface Props {
+  id: string
+  getWallet: GetWallet
+  /** Called once the issuance is deleted, with what core told the issuer about its credentials. */
+  ondeleted: (notifications: IssuerNotification[]) => void
+}
+
+let { id, getWallet, ondeleted }: Props = $props()
 
 /** `null` once the wallet says there is no such exchange. */
 let exchange = $state.raw<Exchange | null | undefined>()
@@ -53,8 +60,7 @@ async function remove() {
   if (!row) return
   deleting = true
   try {
-    await deleteIssuanceRow(await getWallet(), row)
-    ondeleted()
+    ondeleted(await deleteIssuanceRow(await getWallet(), row))
   } catch (cause) {
     error = cause
     confirming = false

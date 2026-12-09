@@ -93,6 +93,30 @@ describe('App', () => {
     expect(location.hash).toBe('#/issuances')
   })
 
+  it('carries a credential_deleted the issuer did not get from the credential page to Home, until it is left', async () => {
+    const { stub, source } = fakeSource()
+    stub.get.mockResolvedValue(credential())
+    stub.delete.mockResolvedValue({
+      credentialId: 'cred-1',
+      event: 'credential_deleted' as const,
+      exchangeId: 'n-1',
+      error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: expired (HTTP 401)' },
+    })
+    location.hash = '#/credentials/cred-1'
+    render(App, { source })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete credential' }))
+
+    expect(await screen.findByText('The issuer was not notified')).toBeTruthy()
+    expect(location.hash).toBe('#/issuances')
+    location.hash = '#/settings'
+    await screen.findByRole('heading', { level: 1, name: 'Settings' })
+    location.hash = '#/issuances'
+    await screen.findByRole('tab', { name: /Issuances/ })
+    expect(screen.queryByText('The issuer was not notified')).toBeNull()
+  })
+
   it('completes a login on the callback page once, at #/receive, with the code out of the address bar', async () => {
     const { stub, source } = fakeSource()
     stub.completeAuthorization.mockResolvedValue([credential()])

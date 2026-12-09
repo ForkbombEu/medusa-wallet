@@ -19,6 +19,7 @@ import {
   type StartedAuthorization,
   toAuthorizationSession,
 } from './authorization.js'
+import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 
 export interface ReceivePreAuthorizedOptions {
@@ -170,7 +171,10 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
     const credentials: Credential[] = []
     try {
       await recorder.step('storage', async () => {
-        for (const { record } of response.credentials) {
+        for (const { record, notificationId } of response.credentials) {
+          // Kept with the credential, so deleting it later can tell the issuer.
+          const context = toNotificationContext(resolvedCredentialOffer.metadata, notificationId, token)
+          if (context) record.metadata.set(NOTIFICATION_METADATA_KEY, context)
           const credential = await store(record)
           credentials.push(credential)
           exchange.credentialIds.push(credential.id)
@@ -217,21 +221,15 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
       if (notificationId === undefined) continue
       const notificationEvent = index < stored ? 'credential_accepted' : 'credential_failure'
       await recorder
-        .step('notification', async () => {
-          try {
-            await holder.sendNotification({
-              metadata,
-              notificationId,
-              notificationEvent,
-              accessToken: token.accessToken,
-              ...(dpop !== undefined && { dpop }),
-            })
-          } catch (cause) {
-            throw new IssuanceError(`Notification (${notificationEvent}) failed: ${errorMessage(cause)}`, undefined, {
-              cause,
-            })
-          }
-        })
+        .step('notification', () =>
+          sendNotification(agent, {
+            metadata,
+            notificationId,
+            notificationEvent,
+            accessToken: token.accessToken,
+            ...(dpop !== undefined && { dpop }),
+          }),
+        )
         .catch(() => undefined)
     }
   }

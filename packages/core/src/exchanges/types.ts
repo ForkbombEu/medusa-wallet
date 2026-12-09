@@ -1,5 +1,9 @@
-/** What the wallet was doing: receiving credentials (OpenID4VCI) or, later, presenting them (OpenID4VP). */
-export type ExchangeKind = 'issuance' | 'verification'
+/**
+ * What the wallet was doing: receiving credentials (OpenID4VCI), telling an issuer later what became of one
+ * (`notification`: the OpenID4VCI notification endpoint, today `credential_deleted`), or, later, presenting them
+ * (OpenID4VP).
+ */
+export type ExchangeKind = 'issuance' | 'notification' | 'verification'
 
 /** `pending` while an authorization code flow waits for the login between its two calls. */
 export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
@@ -79,7 +83,10 @@ export interface Exchange {
   counterparty?: string
   /** The credential offer URI as given to `resolveOffer`. */
   offer?: string
-  /** Credentials stored during the exchange, even when it failed afterwards. */
+  /**
+   * Credentials stored during the exchange, even when it failed afterwards; for a `notification` exchange, the
+   * credential it told the issuer about.
+   */
   credentialIds: string[]
   error?: ExchangeError
   steps: ExchangeStep[]

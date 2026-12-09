@@ -11,7 +11,7 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { toJson } from '../output.js'
+import { toJson, unnotified } from '../output.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
@@ -86,9 +86,7 @@ export async function warnUnnotified(io: Io, wallet: Wallet, credentials: Creden
     const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((exchange) => exchange.credentialIds.includes(first.id))
     const failed = stored?.steps.find((step) => step.name === 'notification')?.error
-    if (stored && failed) {
-      io.stderr(`warning: the issuer was not notified: ${failed.message} (exchanges show ${stored.id})\n`)
-    }
+    if (stored && failed) io.stderr(unnotified(failed.message, stored.id))
   } catch {
     // No warning, then: the credentials are stored either way.
   }

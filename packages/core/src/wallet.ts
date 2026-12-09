@@ -5,6 +5,7 @@ import { createExchangeRecorder } from './exchanges/recorder.js'
 import { createExchangeStore } from './exchanges/store.js'
 import type { ExchangeLog } from './exchanges/types.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
+import { createDeletionNotifier } from './issuance/notification.js'
 
 export type WalletOptions = AgentOptions
 
@@ -29,7 +30,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   }
   const store = createExchangeStore(agent)
   return {
-    credentials: createCredentialRepository(agent, store),
+    credentials: createCredentialRepository(agent, store, createDeletionNotifier(agent, { recorder, store })),
     issuance: createIssuance(agent, { recorder, store }),
     exchanges: {
       list: (filter) => store.list(filter),

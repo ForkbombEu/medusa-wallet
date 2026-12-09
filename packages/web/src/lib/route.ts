@@ -13,7 +13,8 @@ export type Route =
 
 /**
  * Hash routes keep the app deployable on any static host. Home is `#/` with its tabs at `#/issuances` and
- * `#/verifications`; `#/receive` and `#/verify` start an exchange; `#/credentials/<id>`, `#/issuances/<id>` and `#/<kind>s/<id>/log` drill down; `#/credentials`
+ * `#/verifications`; `#/receive` and `#/verify` start an exchange; `#/credentials/<id>`, `#/issuances/<id>` and `#/<kind>s/<id>/log` drill down (a notification exchange has
+ * only its log); `#/credentials`
  * is the old address of the list, now the issuances tab.
  */
 export function parseRoute(hash: string): Route {
@@ -31,6 +32,9 @@ export function parseRoute(hash: string): Route {
     case 'issuances':
       if (id && parts[2] === 'log') return { name: 'log', kind: 'issuance', id }
       return id ? { name: 'issuance', id } : { name: 'home', tab: 'issuances' }
+    case 'notifications':
+      if (id && parts[2] === 'log') return { name: 'log', kind: 'notification', id }
+      return { name: 'home', tab: 'issuances' }
     case 'verifications':
       if (id && parts[2] === 'log') return { name: 'log', kind: 'verification', id }
       return { name: 'home', tab: 'verifications' }
@@ -39,7 +43,11 @@ export function parseRoute(hash: string): Route {
   }
 }
 
-const KIND_PATHS: Record<ExchangeKind, string> = { issuance: 'issuances', verification: 'verifications' }
+const KIND_PATHS: Record<ExchangeKind, string> = {
+  issuance: 'issuances',
+  notification: 'notifications',
+  verification: 'verifications',
+}
 
 export const links = {
   home: '#/',

@@ -55,6 +55,14 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const exchanges = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
     expect(exchanges).toHaveLength(1)
     expect(shown.exchangeIds).toEqual(exchanges.map(({ id }) => id))
+
+    // Deleting it within the access token's 10 minutes tells capture-wallet, and the log of that stays.
+    const deleted = await runCli(['credentials', 'delete', credential?.id ?? ''], env)
+    expect(deleted).toMatchObject({ code: 0, stderr: '' })
+    expect(notified(await getSession(session.session_id))).toEqual(['credential_accepted', 'credential_deleted'])
+    const [notification, ...rest] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
+    expect(rest).toEqual([])
+    expect(notification).toMatchObject({ kind: 'notification', status: 'succeeded', credentialIds: [credential?.id] })
   })
   it('receives over the authorization code flow, headless', async () => {
     const session = await createIssuanceSession({

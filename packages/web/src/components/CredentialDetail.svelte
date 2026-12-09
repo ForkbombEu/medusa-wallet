@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { Credential, Exchange } from '@medusa-wallet/core'
-import { exchangesOf } from '../lib/exchanges.js'
+import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
+import { exchangesOf, ISSUER_TOLD } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
@@ -9,7 +9,14 @@ import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import PageHero from './PageHero.svelte'
 
-let { id, getWallet, ondeleted }: { id: string; getWallet: GetWallet; ondeleted: () => void } = $props()
+interface Props {
+  id: string
+  getWallet: GetWallet
+  /** Called once the credential is deleted, with what core told its issuer. */
+  ondeleted: (notifications: IssuerNotification[]) => void
+}
+
+let { id, getWallet, ondeleted }: Props = $props()
 
 let credential = $state.raw<Credential | undefined>()
 /** The issuances that stored it, newest first: none for a credential stored before the wallet kept logs. */
@@ -44,8 +51,8 @@ async function remove() {
   deleting = true
   try {
     // core also deletes the logs of the issuances that stored it.
-    await (await getWallet()).credentials.delete(id)
-    ondeleted()
+    const notification = await (await getWallet()).credentials.delete(id)
+    ondeleted(notification ? [notification] : [])
   } catch (cause) {
     error = cause
     confirming = false
@@ -96,9 +103,9 @@ async function remove() {
         {#if confirming}
           <Alert variant="warning" title="Delete this credential?">
             {#if exchanges.length > 0}
-              The wallet forgets it and the log of the issuance that stored it, for good. The issuer is not told.
+              The wallet forgets it and the log of the issuance that stored it, for good. {ISSUER_TOLD}
             {:else}
-              The wallet forgets it for good. The issuer is not told.
+              The wallet forgets it for good. {ISSUER_TOLD}
             {/if}
           </Alert>
           <div class="action-row">
