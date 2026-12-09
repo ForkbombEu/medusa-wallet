@@ -64,6 +64,14 @@ describe('proxied fetch', () => {
     expect(new TextDecoder().decode(call?.init?.body as ArrayBuffer)).toBe('payload')
   })
 
+  it('keeps the cache mode, so a request that must be fresh is not answered from the browser cache', async () => {
+    await proxiedFetch(PROXY)('https://status.example/lists/1', { cache: 'no-store' })
+
+    expect(calls).toEqual([
+      { url: `${PROXY}?url=${encodeURIComponent('https://status.example/lists/1')}`, init: { cache: 'no-store' } },
+    ])
+  })
+
   it('leaves same-origin, relative and non-http requests alone', async () => {
     const fetchThroughProxy = proxiedFetch(PROXY)
 

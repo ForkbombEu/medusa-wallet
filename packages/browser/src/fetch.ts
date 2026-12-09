@@ -1,7 +1,8 @@
 /**
  * Wraps `fetch` for a browser that cannot reach issuers directly (no CORS headers). With a proxy,
- * every cross-origin http(s) request goes to `${proxyUrl}?url=<target>` with its method, headers and
- * body; there is no fallback from a direct attempt to the proxy. Without one, requests are untouched.
+ * every cross-origin http(s) request goes to `${proxyUrl}?url=<target>` with its method, headers,
+ * body and cache mode (so `no-store` still bypasses the browser's HTTP cache); there is no fallback from a direct
+ * attempt to the proxy. Without one, requests are untouched.
  * `fetch` and `location` are read per call so the page's own globals apply.
  */
 export function proxiedFetch(proxyUrl: string | undefined): typeof fetch {
@@ -18,9 +19,11 @@ export function proxiedFetch(proxyUrl: string | undefined): typeof fetch {
     const method = init?.method ?? request?.method
     const headers = init?.headers ?? request?.headers
     const signal = init?.signal ?? request?.signal
+    const cache = init?.cache ?? request?.cache
     if (method !== undefined) forwarded.method = method
     if (headers !== undefined) forwarded.headers = headers
     if (signal) forwarded.signal = signal
+    if (cache !== undefined) forwarded.cache = cache
     if (init?.body != null) forwarded.body = init.body
     else if (request && request.method !== 'GET' && request.method !== 'HEAD') {
       forwarded.body = await request.clone().arrayBuffer()
