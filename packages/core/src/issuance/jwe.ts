@@ -12,6 +12,14 @@ export type ContentEncryption = 'A128GCM' | 'A256GCM'
 export const CONTENT_ENCRYPTIONS: readonly ContentEncryption[] = ['A256GCM', 'A128GCM']
 
 const KEY_BITS: Record<ContentEncryption, number> = { A128GCM: 128, A256GCM: 256 }
+
+/**
+ * A WebCrypto key, typed by the global `crypto` in scope: the DOM's `CryptoKey` in a browser build, `webcrypto.CryptoKey`
+ * under @types/node. Not the global `CryptoKey` name: core builds without the DOM lib, and @types/node declares that
+ * global only as a value, not as a type.
+ */
+type WebCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
+
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const
 
 export interface P256PublicJwk {
@@ -91,11 +99,11 @@ export async function concatKdf(
 }
 
 async function contentKey(
-  privateKey: CryptoKey,
+  privateKey: WebCryptoKey,
   publicJwk: P256PublicJwk,
   enc: ContentEncryption,
   header: JweHeader,
-): Promise<CryptoKey> {
+): Promise<WebCryptoKey> {
   const { kty, crv, x, y } = publicJwk
   const publicKey = await crypto.subtle.importKey('jwk', { kty, crv, x, y }, ECDH, false, [])
   const z = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: publicKey }, privateKey, 256))
@@ -106,8 +114,8 @@ async function contentKey(
 }
 
 /** A P-256 key pair for one message: the private key does not leave WebCrypto. */
-export async function generateEncryptionKey(): Promise<{ privateKey: CryptoKey; publicJwk: P256PublicJwk }> {
-  const { privateKey, publicKey } = (await crypto.subtle.generateKey(ECDH, false, ['deriveBits'])) as CryptoKeyPair
+export async function generateEncryptionKey(): Promise<{ privateKey: WebCryptoKey; publicJwk: P256PublicJwk }> {
+  const { privateKey, publicKey } = await crypto.subtle.generateKey(ECDH, false, ['deriveBits'])
   const { x, y } = await crypto.subtle.exportKey('jwk', publicKey)
   if (x === undefined || y === undefined) throw new Error('WebCrypto exported a P-256 public key without coordinates')
   return { privateKey, publicJwk: { kty: 'EC', crv: 'P-256', x, y } }
@@ -145,7 +153,7 @@ export async function encryptJwe(
 /** Decrypts a compact JWE sent to `privateKey`. Throws on anything but ECDH-ES with A128GCM or A256GCM. */
 export async function decryptJwe(
   jwe: string,
-  privateKey: CryptoKey,
+  privateKey: WebCryptoKey,
 ): Promise<{ header: JweHeader; plaintext: string }> {
   const parts = jwe.trim().split('.')
   const [encodedHeader = '', encryptedKey, iv = '', ciphertext = '', tag = ''] = parts
