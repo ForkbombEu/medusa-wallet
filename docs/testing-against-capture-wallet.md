@@ -62,6 +62,7 @@ With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof
    - the session status `credential_issued`
    - the last Credo issuer state `Completed`
    - the exchange medusa logged: `succeeded`, naming the stored credential, with messages in its `offer`, `authorization` and `issuance` steps
+   - the notification, when the issuer metadata has a `notification_endpoint` (every capture-wallet issuer does): one request to it in the exchange's `notification` step, with no error, and the session's `notifications` holding one `credential_accepted` report for the configuration
 
 `unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name. The skip list doubles as the backlog:
 

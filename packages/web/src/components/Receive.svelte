@@ -65,6 +65,8 @@ const PROOF_CHOICES: { value: ProofType | ''; label: string }[] = [
   { value: 'attestation', label: 'Attestation' },
 ]
 const proofOptions = $derived(proofType === '' ? {} : { proofType })
+/** Why the issuer was not told the credentials were stored, with the log of the issuance that stored them. */
+let unnotified = $state.raw<{ message: string; log: string } | undefined>()
 
 function reset() {
   offer = undefined
@@ -75,6 +77,7 @@ function reset() {
   txSpec = undefined
   txCode = ''
   failedLog = undefined
+  unnotified = undefined
 }
 
 // core runs exchanges one at a time and stores each before the flow returns, so the newest one is the one that failed.
@@ -89,6 +92,22 @@ async function fail(cause: unknown) {
   }
 }
 
+// A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
+async function checkNotification(credentials: Credential[]) {
+  const [first] = credentials
+  if (!first) return
+  try {
+    const exchanges = await (await getWallet()).exchanges.list({ kind: 'issuance' })
+    const stored = exchanges.find((candidate) => candidate.credentialIds.includes(first.id))
+    const failed = stored?.steps.find((step) => step.name === 'notification')?.error
+    if (stored && failed && received === credentials) {
+      unnotified = { message: failed.message, log: links.log(stored.kind, stored.id) }
+    }
+  } catch {
+    // No warning, then: the credentials are stored either way.
+  }
+}
+
 async function run(resolved: ResolvedOffer, withTxCode?: string) {
   try {
     received = await (await getWallet()).issuance.receivePreAuthorized(resolved, {
@@ -97,6 +116,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
     })
     txSpec = undefined
     txCode = ''
+    await checkNotification(received)
   } catch (cause) {
     if (cause instanceof TxCodeRequiredError) txSpec = cause.txCode
     else await fail(cause)
@@ -147,6 +167,7 @@ async function completeLogin(url: string) {
   completing = true
   try {
     received = await (await getWallet()).issuance.completeAuthorization(session, url)
+    await checkNotification(received)
   } catch (cause) {
     await fail(cause)
   } finally {
@@ -303,6 +324,12 @@ const txHint = $derived.by(() => {
         </ul>
         <a href={links.issuances}>See all issuances ↗</a>
       </Alert>
+      {#if unnotified}
+        <Alert variant="warning" title="The issuer was not notified">
+          <span class="error-message">{unnotified.message}</span>
+          <a href={unnotified.log}>See the exchange log ↗</a>
+        </Alert>
+      {/if}
     {/if}
   </div>
 </section>

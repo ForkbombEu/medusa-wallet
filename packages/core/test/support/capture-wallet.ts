@@ -43,6 +43,12 @@ export interface IssuanceSession {
   status: string
   /** What the issuer verified of the wallet's requests, e.g. `proof_attestation_present`, `nonce_verified`. */
   checks?: Record<string, unknown>
+  /** Each notification_id the issuer handed out, with what the wallet reported for it; absent until one is. */
+  notifications?: Array<{
+    notification_id: string
+    credential_configuration_id: string
+    received: Array<{ event: string; received_count: number }>
+  }>
 }
 
 export interface CaptureEvent {
@@ -103,6 +109,8 @@ export interface IssuerCase {
   configuration: CredentialConfigurationMetadata
   flow: Flow
   skipReason: string | undefined
+  /** The issuer's notification endpoint, when its metadata advertises one. */
+  notificationEndpoint?: string
 }
 
 export async function listIssuers(): Promise<CaptureIssuer[]> {
@@ -114,9 +122,10 @@ export async function discoverIssuerCases(): Promise<IssuerCase[]> {
   const cases: IssuerCase[] = []
   for (const issuer of await listIssuers()) {
     const [issuerMetadata, authorizationServerMetadata] = await Promise.all([
-      json<{ credential_configurations_supported: Record<string, CredentialConfigurationMetadata> }>(
-        await fetch(issuer.credential_issuer_metadata),
-      ),
+      json<{
+        credential_configurations_supported: Record<string, CredentialConfigurationMetadata>
+        notification_endpoint?: string
+      }>(await fetch(issuer.credential_issuer_metadata)),
       json<AuthorizationServerMetadata>(await fetch(issuer.authorization_server_metadata)),
     ])
     const flows = flowsFor(authorizationServerMetadata)
@@ -131,6 +140,9 @@ export async function discoverIssuerCases(): Promise<IssuerCase[]> {
           configuration,
           flow,
           skipReason: unsupportedReason(configuration),
+          ...(issuerMetadata.notification_endpoint !== undefined && {
+            notificationEndpoint: issuerMetadata.notification_endpoint,
+          }),
         })
       }
     }

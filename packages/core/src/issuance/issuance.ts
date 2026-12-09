@@ -167,15 +167,19 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
       }
     })
 
-    const credentials = await recorder.step('storage', async () => {
-      const stored: Credential[] = []
-      for (const { record } of response.credentials) {
-        const credential = await store(record)
-        stored.push(credential)
-        exchange.credentialIds.push(credential.id)
-      }
-      return stored
-    })
+    const credentials: Credential[] = []
+    try {
+      await recorder.step('storage', async () => {
+        for (const { record } of response.credentials) {
+          const credential = await store(record)
+          credentials.push(credential)
+          exchange.credentialIds.push(credential.id)
+        }
+      })
+    } finally {
+      // Before the outcome below: whatever it is, the issuer learns which credentials the wallet kept.
+      await notify(resolvedCredentialOffer, token, response, credentials.length)
+    }
     if (response.deferredCredentials.length > 0) {
       const deferred = response.deferredCredentials.map(({ credentialConfigurationId, transactionId, interval }) => ({
         credentialConfigurationId,
@@ -189,6 +193,47 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
     }
     if (credentials.length === 0) throw new IssuanceError('The issuer returned no credential', undefined)
     return credentials
+  }
+
+  type CredentialResponse = Awaited<ReturnType<typeof holder.requestCredentials>>
+
+  /**
+   * Tells the issuer's notification endpoint (OpenID4VCI 1.0 Section 11) what became of each credential response
+   * that carries a `notification_id`: the first `stored` were stored (`credential_accepted`), the rest were not
+   * (`credential_failure`). The credentials are in the wallet whatever the issuer answers, so a failed notification
+   * only leaves its error on the `notification` step.
+   */
+  async function notify(
+    resolvedCredentialOffer: CredoOffer,
+    token: Token,
+    response: CredentialResponse,
+    stored: number,
+  ): Promise<void> {
+    const { metadata } = resolvedCredentialOffer
+    if (metadata.credentialIssuer.notification_endpoint === undefined) return
+    // The credential requests may have moved the DPoP nonce on since the token request.
+    const dpop = response.dpop ?? token.dpop
+    for (const [index, { notificationId }] of response.credentials.entries()) {
+      if (notificationId === undefined) continue
+      const notificationEvent = index < stored ? 'credential_accepted' : 'credential_failure'
+      await recorder
+        .step('notification', async () => {
+          try {
+            await holder.sendNotification({
+              metadata,
+              notificationId,
+              notificationEvent,
+              accessToken: token.accessToken,
+              ...(dpop !== undefined && { dpop }),
+            })
+          } catch (cause) {
+            throw new IssuanceError(`Notification (${notificationEvent}) failed: ${errorMessage(cause)}`, undefined, {
+              cause,
+            })
+          }
+        })
+        .catch(() => undefined)
+    }
   }
 
   async function authorize(offer: ResolvedOffer, options: AuthorizationOptions): Promise<StartedAuthorization> {

@@ -99,7 +99,13 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .click()
     await page.getByRole('heading', { level: 2, name: 'Issuance' }).waitFor()
     const steps = await page.getByRole('heading', { level: 2 }).allTextContents()
-    expect(steps.map((step) => step.trim())).toEqual(['Offer and metadata', 'Authorization', 'Issuance', 'Storage'])
+    expect(steps.map((step) => step.trim())).toEqual([
+      'Offer and metadata',
+      'Authorization',
+      'Issuance',
+      'Storage',
+      'Notification',
+    ])
     const token = page.locator('summary', { hasText: /POST .*\/token/ })
     expect(await token.textContent()).toMatch(/200/)
     await token.click()
@@ -110,6 +116,10 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .waitFor()
     expect(await page.getByRole('group', { name: 'Response body' }).first().textContent()).toContain('access_token')
     expect(await page.locator('summary', { hasText: /POST .*\/credential/ }).count()).toBe(1)
+    // The issuer heard, through the proxy, that the credential was stored.
+    const notification = page.locator('summary', { hasText: /POST .*\/notification/ })
+    expect(await notification.textContent()).toMatch(/204/)
+    expect(await page.getByRole('alert').count()).toBe(0)
 
     // The detail page shows claims beside the received SD-JWT taken apart: every disclosure digest must match the signed part.
     await page.getByRole('link', { name: 'Home' }).click()
@@ -139,6 +149,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     }
     // The code leaves the address bar.
     expect(page.url()).toBe(`${appUrl}#/receive`)
+    expect(await page.getByText('The issuer was not notified').count()).toBe(0)
 
     await page.getByRole('link', { name: 'See all issuances ↗' }).click()
     const table = page.getByRole('table', { name: 'Issuances' })
@@ -149,6 +160,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .click()
     await page.getByRole('heading', { level: 2, name: 'Issuance' }).waitFor()
     expect(await page.locator('summary', { hasText: /POST .*\/par/ }).count()).toBeGreaterThan(0)
+    expect(await page.locator('summary', { hasText: /POST .*\/notification/ }).textContent()).toMatch(/204/)
     const token = page.locator('summary', { hasText: /POST .*\/token/ })
     expect(await token.textContent()).toMatch(/200/)
     await token.click()

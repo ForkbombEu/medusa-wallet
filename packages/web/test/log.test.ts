@@ -116,6 +116,33 @@ describe('ExchangeLog', () => {
     expect(within(section).getByRole('alert')).toBe(alert)
   })
 
+  it('shows a notification the issuer rejected in its own step, the issuance still succeeded', async () => {
+    setup(
+      exchange({
+        id: 'ex-2',
+        steps: [
+          exchange().steps[0] as ReturnType<typeof exchange>['steps'][number],
+          {
+            name: 'notification',
+            startedAt: at(900),
+            finishedAt: at(1000),
+            error: { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' },
+            messages: [
+              message({
+                request: { method: 'POST', url: 'https://issuer.example/notification', headers: {}, at: at(900) },
+                response: { status: 400, headers: {}, body: '{"error":"invalid_notification_id"}', at: at(950) },
+              }),
+            ],
+          },
+        ],
+      }),
+    )
+    const section = await screen.findByRole('region', { name: /Notification/ })
+    expect(within(section).getByRole('alert').textContent).toContain('Notification (credential_accepted) failed')
+    expect(within(section).getByText('POST')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
   it('opens a message on demand: headers as a table, a form body decoded, a JSON body pretty-printed', async () => {
     setup()
     const user = userEvent.setup()

@@ -244,6 +244,71 @@ describe('Receive', () => {
     expect(screen.queryByRole('link', { name: /exchange log/ })).toBeNull()
   })
 
+  it('warns when the issuer was not notified, linking to the log of the issuance that stored the credential', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({ id: 'other', credentialIds: [] }),
+      exchange({
+        id: 'stored',
+        credentialIds: ['new id'],
+        steps: [
+          {
+            name: 'notification',
+            startedAt: '2026-05-20T12:32:01.000Z',
+            messages: [],
+            error: { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' },
+          },
+        ],
+      }),
+    ])
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
+    expect(within(warning).getByText('Notification (credential_accepted) failed')).toBeTruthy()
+    expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/issuances/stored/log',
+    )
+    expect(stub.exchanges.list).toHaveBeenCalledWith({ kind: 'issuance' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('warns after a login too when the issuer was not notified', async () => {
+    savePendingAuthorization(session())
+    const { stub } = callback()
+    stub.completeAuthorization.mockResolvedValue([credential()])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({
+        steps: [
+          {
+            name: 'notification',
+            startedAt: '2026-05-20T12:32:01.000Z',
+            messages: [],
+            error: { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' },
+          },
+        ],
+      }),
+    ])
+
+    expect(await screen.findByText('The issuer was not notified')).toBeTruthy()
+  })
+
+  it('does not warn when the notification went through', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({ steps: [{ name: 'notification', startedAt: '2026-05-20T12:32:01.000Z', messages: [] }] }),
+    ])
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    await waitFor(() => expect(stub.exchanges.list).toHaveBeenCalled())
+    expect(screen.queryByText('The issuer was not notified')).toBeNull()
+  })
+
   it('links a failed receive to the log of its exchange, the newest one', async () => {
     const { stub } = setup()
     stub.resolveOffer.mockResolvedValue(offer())

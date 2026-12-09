@@ -42,6 +42,10 @@ core runs wherever Credo runs. It imports no Node.js built-ins and no storage ba
 | `exchanges/`    | the exchange log: a recorder around the platform's fetch that groups requests and answers in steps, and their storage (`wallet.exchanges`: list/get/delete/deleteAll)                                                                                 |
 | `errors.ts`     | typed errors carrying the counterparty's HTTP status and body                                                                                                                                                                                         |
 
+### Notification
+
+When the issuer metadata has a `notification_endpoint` and a credential response carries a `notification_id`, core tells the issuer what became of that credential once storage is over (OpenID4VCI 1.0 Section 11), through Credo's `sendNotification`: `credential_accepted` for each credential it stored, `credential_failure` for those it could not store (the issuance then fails with the storage error). The request carries the access token of the issuance and, when DPoP is in use, a fresh DPoP proof for the notification endpoint with the latest nonce, retried once if the endpoint asks for a new one. Both flows notify, `completeAuthorization` too, since the DPoP key stays in the wallet. A failed notification does not fail the issuance, whose credentials are stored already: it leaves its error on the exchange's `notification` step, where the CLI and the web app look for it to warn. `credential_deleted` is not sent (see Known gaps).
+
 `credentials.import` stores a credential obtained outside an issuance flow **without** verifying its signature, issuer trust, validity or status.
 
 ### Authorization-code flow without a browser
@@ -63,7 +67,7 @@ Both go through Credo's credential binding resolver (`keys/holder-binding.ts`). 
 `wallet.exchanges` keeps what the wallet exchanged with a counterparty during each flow: every request (method, URL, headers, body) and every answer (status, headers, body), or the error when a request got no answer. It is kept also when the flow fails, which is when it matters most.
 
 - **Capture.** `openWallet` wraps the platform's `fetch` before handing it to Credo, which sends all its HTTP through it. The recorder sits outside the platform's fetch, so a browser platform that goes through a CORS proxy still logs the counterparty's own URLs. Bodies are read from clones, so neither the request nor the response is disturbed. Text bodies (JSON, JWT, SD-JWT, forms, `text/*`) are kept as text, others (CBOR, octet streams) as base64 with `encoding: 'base64'`; a streamed request body is not recorded. Header names are lowercase.
-- **Steps.** core brackets each phase of its flows: `offer` (offer by reference, issuer and authorization server metadata), `authorization` (PAR, authorization redirects, token request including DPoP nonce retries), `issuance` (nonce and credential requests, plus what Credo fetches to verify the credentials), `storage`. A step records when it started and finished, and its error if it threw. A request made outside any step goes to `other`.
+- **Steps.** core brackets each phase of its flows: `offer` (offer by reference, issuer and authorization server metadata), `authorization` (PAR, authorization redirects, token request including DPoP nonce retries), `issuance` (nonce and credential requests, plus what Credo fetches to verify the credentials), `storage`, `notification` (the notification requests, see Notification). A step records when it started and finished, and its error if it threw. A request made outside any step goes to `other`.
 - **Exchanges.** Each flow call (`receivePreAuthorized`, `startAuthorization`, `receiveWithAuthorization`) is one exchange, starting with the offer step `resolveOffer` recorded; an offer resolved and never received leaves nothing, unless resolving it failed. `startAuthorization` stores its exchange as `pending` and puts its id in the `AuthorizationSession` (`exchangeId`), so `completeAuthorization` appends to it, even from another process; a redirect URL that is not the redirect leaves it pending. An exchange ends `succeeded` or `failed`, with the error core threw (`name`, `message`, and `IssuanceError.response` as `detail`) and the ids of the credentials stored before the failure. Only `issuance` exchanges exist today; `verification` is reserved for OpenID4VP.
 - **One at a time.** The recorder belongs to the agent and has no way to tell whose request is whose, so core runs exchanges one at a time (a promise-chain mutex): a second issuance started while one runs waits for it.
 - **Storage.** Exchanges are Credo generic records tagged `medusa: exchange` and `kind`, so they live in whatever store the platform provides, with no platform code. A failure to store the log never replaces the flow's own result or error.
@@ -80,7 +84,7 @@ See `SPECS.md` (Frameworks and dependencies). Record here each Credo gap found b
 
 ## Known gaps
 
-- The OpenID4VCI Notification Endpoint is not called after storing a credential. capture-wallet advertises one and records `notification_issued`.
+- Only `credential_accepted` and `credential_failure` are notified, at the end of the issuance. Deleting a credential later sends no `credential_deleted`: the access token is not kept after the flow.
 - `receive` does not prompt for a tx_code on a TTY; pass `--tx-code`.
 - The authorization code flow sends no `state` and supports neither presentation during issuance nor interactive authorization (see `STANDARDS.md`).
 - Only `dc+sd-jwt` and `mso_mdoc` responses are stored; W3C formats raise `UnsupportedCredentialError`.
