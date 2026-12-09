@@ -67,6 +67,8 @@ function download() {
       <a class="btn btn-lg btn-outline-on-primary" href={links.credential(exchange.credentialIds[0])}>See the credential</a>
     {:else if exchange.kind === 'issuance'}
       <a class="btn btn-lg btn-outline-on-primary" href={links.issuance(exchange.id)}>See the issuance</a>
+    {:else if exchange.kind === 'status' && exchange.credentialIds[0]}
+      <a class="btn btn-lg btn-outline-on-primary" href={links.credential(exchange.credentialIds[0])}>See the credential</a>
     {/if}
   {/if}
 {/snippet}

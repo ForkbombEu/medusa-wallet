@@ -1,4 +1,4 @@
-import { WalletOpenError } from '@medusa-wallet/core'
+import { type CredentialStatus, StatusCheckError, WalletOpenError } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -158,5 +158,82 @@ describe('CredentialDetail', () => {
     expect(less.getAttribute('aria-expanded')).toBe('true')
     await user.click(less)
     expect(table.textContent).not.toContain('END')
+  })
+
+  describe('status', () => {
+    const statusList = { uri: 'https://status.example/lists/1', idx: 7 }
+    const checked = (overrides: Partial<CredentialStatus> = {}): CredentialStatus => ({
+      credentialId: 'cred-1',
+      status: 'INVALID',
+      value: 1,
+      idx: 7,
+      uri: statusList.uri,
+      signer: { method: 'x5c', subject: 'CN=Status List', issuer: 'CN=Status List', thumbprint: 'thumb' },
+      signerLinkedToIssuer: false,
+      list: { issuedAt: new Date(2026, 4, 22, 10, 0), bits: 1 },
+      checkedAt: new Date(2026, 4, 22, 10, 1),
+      exchangeId: 'st-1',
+      ...overrides,
+    })
+    const statusSection = () => screen.getByRole('region', { name: 'Status' })
+
+    it('says a credential without a status list has no status to check', async () => {
+      setup(credential())
+      expect(
+        await screen.findByText('The credential points at no status list: it has no status to check.'),
+      ).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
+    })
+
+    it('checks on demand and reports the status, who signed the list, and that it is not the issuer key', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockResolvedValue(checked())
+      const user = userEvent.setup()
+      await screen.findByRole('button', { name: 'Check status' })
+      expect(statusSection().textContent).toContain(statusList.uri)
+      expect(within(statusSection()).queryByText('Status', { selector: 'dt' })).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Check status' }))
+
+      expect(stub.checkStatus).toHaveBeenCalledWith('cred-1')
+      const section = statusSection()
+      expect(await within(section).findByText('Invalid (revoked)', { exact: false })).toBeTruthy()
+      expect(within(section).getByText('0x01')).toBeTruthy()
+      expect(within(section).getAllByText('CN=Status List', { exact: false }).length).toBeGreaterThan(0)
+      expect(within(section).getByText("The status list is not signed by the issuer's key")).toBeTruthy()
+      expect(within(section).getByText('22 May 2026, 10:01')).toBeTruthy()
+      const log = within(section).getByRole('link', { name: 'See the exchange log ↗' })
+      expect(log.getAttribute('href')).toBe('#/statuses/st-1/log')
+      // Reporting only: nothing is deleted.
+      expect(stub.delete).not.toHaveBeenCalled()
+    })
+
+    it('raises no warning when the issuer key signed the list', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockResolvedValue(checked({ status: 'VALID', value: 0, signerLinkedToIssuer: true }))
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      expect(await within(statusSection()).findByText('Valid', { exact: false })).toBeTruthy()
+      expect(within(statusSection()).getByText('0x00')).toBeTruthy()
+      expect(screen.queryByText("The status list is not signed by the issuer's key")).toBeNull()
+    })
+
+    it('shows why a check failed, with the answer and the log of the attempt', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockRejectedValue(
+        new StatusCheckError('The status list answered HTTP 503', { exchangeId: 'st-2', response: 'down' }),
+      )
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      const alert = await within(statusSection()).findByRole('alert')
+      expect(alert.textContent).toContain('StatusCheckError')
+      expect(alert.textContent).toContain('The status list answered HTTP 503')
+      expect(alert.textContent).toContain('Status list response')
+      expect(within(statusSection()).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+        '#/statuses/st-2/log',
+      )
+    })
   })
 })

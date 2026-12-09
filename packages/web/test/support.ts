@@ -119,6 +119,7 @@ type Stub = {
   get: ReturnType<typeof vi.fn>
   delete: ReturnType<typeof vi.fn>
   deleteAll: ReturnType<typeof vi.fn>
+  checkStatus: ReturnType<typeof vi.fn>
   exchanges: {
     list: ReturnType<typeof vi.fn>
     get: ReturnType<typeof vi.fn>
@@ -138,6 +139,7 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
     get: vi.fn(),
     delete: vi.fn().mockResolvedValue(undefined),
     deleteAll: vi.fn().mockResolvedValue(undefined),
+    checkStatus: vi.fn(),
     exchanges: {
       list: vi.fn().mockResolvedValue([]),
       get: vi.fn().mockResolvedValue(undefined),
@@ -152,7 +154,14 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
       startAuthorization: stub.startAuthorization,
       completeAuthorization: stub.completeAuthorization,
     },
-    credentials: { list: stub.list, get: stub.get, delete: stub.delete, deleteAll: stub.deleteAll, import: vi.fn() },
+    credentials: {
+      list: stub.list,
+      get: stub.get,
+      delete: stub.delete,
+      deleteAll: stub.deleteAll,
+      checkStatus: stub.checkStatus,
+      import: vi.fn(),
+    },
     exchanges: stub.exchanges,
   } as unknown as WalletLike
   return { stub, getWallet: () => Promise.resolve(wallet) }
