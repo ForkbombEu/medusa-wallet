@@ -7,6 +7,7 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 import PageHero from './PageHero.svelte'
 
 interface Props {
@@ -24,6 +25,13 @@ let credentials = $state.raw<Credential[]>([])
 let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
+/** Tell the issuer, in the confirmation; off whenever it opens. */
+let notifyIssuer = $state(false)
+
+function askToDelete() {
+  notifyIssuer = false
+  confirming = true
+}
 
 $effect(() => {
   let current = true
@@ -60,7 +68,7 @@ async function remove() {
   if (!row) return
   deleting = true
   try {
-    ondeleted(await deleteIssuanceRow(await getWallet(), row))
+    ondeleted(await deleteIssuanceRow(await getWallet(), row, { notifyIssuer }))
   } catch (cause) {
     error = cause
     confirming = false
@@ -139,7 +147,10 @@ async function remove() {
 
       <div class="stack">
         {#if confirming}
-          <Alert variant="warning" title="Delete this issuance?">{deletionNotice(row)}</Alert>
+          <Alert variant="warning" title="Delete this issuance?">{deletionNotice(row, notifyIssuer)}</Alert>
+          {#if row.credentialIds.length > 0}
+            <NotifyIssuerSwitch bind:checked={notifyIssuer} disabled={deleting} />
+          {/if}
           <div class="action-row">
             <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={remove}>
               {deleting ? 'Deleting…' : 'Delete issuance'}
@@ -150,7 +161,7 @@ async function remove() {
           </div>
         {:else}
           <div class="action-row">
-            <button class="btn btn-md btn-outline" type="button" onclick={() => (confirming = true)}>Delete</button>
+            <button class="btn btn-md btn-outline" type="button" onclick={askToDelete}>Delete</button>
           </div>
         {/if}
       </div>

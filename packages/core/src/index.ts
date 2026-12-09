@@ -5,7 +5,7 @@
  * other tools). Credo types stay internal: map them to medusa domain types.
  */
 export type { TrustPolicy } from './agent.js'
-export type { CredentialRepository } from './credentials/repository.js'
+export type { CredentialRepository, DeleteOptions } from './credentials/repository.js'
 export type { Credential, CredentialFormat } from './credentials/types.js'
 export {
   CredentialNotFoundError,

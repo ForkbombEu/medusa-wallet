@@ -81,7 +81,7 @@ describe('CredentialDetail', () => {
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
 
     // core deletes the log with the credential.
-    expect(stub.delete).toHaveBeenCalledWith('cred-1')
+    expect(stub.delete).toHaveBeenCalledWith('cred-1', { notifyIssuer: false })
     await screen.findByText('Details')
     expect(deleted).toEqual(['cred-1'])
   })
@@ -100,8 +100,12 @@ describe('CredentialDetail', () => {
     render(CredentialDetail, { id: 'cred-1', getWallet: wallet.getWallet, ondeleted })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(screen.getByText(/The issuer is not told\./)).toBeTruthy()
+    await user.click(screen.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }))
+    expect(screen.getByText(/The issuer is told \(credential_deleted\)/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
 
+    expect(wallet.stub.delete).toHaveBeenCalledWith('cred-1', { notifyIssuer: true })
     await vi.waitFor(() => expect(ondeleted).toHaveBeenCalledWith([refused]))
   })
 

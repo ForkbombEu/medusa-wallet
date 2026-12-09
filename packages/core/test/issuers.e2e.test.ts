@@ -115,7 +115,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       '%s',
       (_configurationId, representative) => {
         it('receives and stores the credential', () => receivesAndStores(browserWallet, representative))
-        it('tells the issuer when the credential is deleted', () => deletesAndNotifies(browserWallet, representative))
+        it('tells the issuer when the credential is deleted, if asked to', () =>
+          deletesAndNotifies(browserWallet, representative))
       },
     )
   })
@@ -125,7 +126,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
     describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
       '%s',
       (_configurationId, representative) => {
-        it('tells the issuer, and keeps the log of it', () => deletesAndNotifies(wallet, representative))
+        it('tells the issuer only if asked to, and keeps the log of it', () =>
+          deletesAndNotifies(wallet, representative))
       },
     )
   })
@@ -183,10 +185,17 @@ async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: Negativ
   }
 }
 
+// By default a delete tells the issuer nothing; with notifyIssuer it sends credential_deleted.
 async function deletesAndNotifies(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+  const quiet = await receivesAndStores(wallet, issuerCase)
+  expect(await wallet.credentials.delete(quiet.credential?.id ?? '')).toBeUndefined()
+  expect(await wallet.exchanges.list()).toEqual([])
+  const [silent] = (await getSession(quiet.sessionId)).notifications ?? []
+  expect(silent?.received.map((report) => report.event)).toEqual(['credential_accepted'])
+
   const { credential, sessionId } = await receivesAndStores(wallet, issuerCase)
 
-  const notification = await wallet.credentials.delete(credential?.id ?? '')
+  const notification = await wallet.credentials.delete(credential?.id ?? '', { notifyIssuer: true })
 
   expect(await wallet.credentials.list()).toEqual([])
   expect(notification).toMatchObject({ credentialId: credential?.id, event: 'credential_deleted' })

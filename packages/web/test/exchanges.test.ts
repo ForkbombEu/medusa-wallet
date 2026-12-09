@@ -87,12 +87,16 @@ describe('issuanceRows', () => {
     const legacy = rows.find((row) => row.key === 'credential:old') as never
     const [empty] = issuanceRows([exchange({ credentialIds: [] })], []) as [never]
     expect(deletionNotice(stored)).toMatch(/log of this issuance and the 1 credential it stored/)
-    expect(deletionNotice(legacy)).toBe(
-      'The wallet forgets this credential for good. If the issuer asked to be notified, the wallet tells it, while the access token of the issuance is still valid.',
+    expect(deletionNotice(legacy)).toBe('The wallet forgets this credential for good. The issuer is not told.')
+    expect(deletionNotice(stored, true)).toMatch(
+      /it stored, for good\. The issuer is told \(credential_deleted\) if it asked to be notified, while the access token of the issuance is still valid\.$/,
     )
     expect(deletionNotice(empty)).toBe('The wallet forgets the log of this issuance for good.')
     expect(deleteAllNotice([stored, legacy, empty])).toBe(
-      'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers that asked to be notified are told, while the access tokens of their issuances are still valid.',
+      'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers are not told.',
+    )
+    expect(deleteAllNotice([stored], true)).toMatch(
+      /Each issuer that asked to be notified is told \(credential_deleted\)/,
     )
   })
 })
@@ -102,7 +106,7 @@ describe('deleting', () => {
     const { stub, getWallet } = stubWallet()
     const [row] = issuanceRows([exchange()], [credential()])
     await deleteIssuanceRow(await getWallet(), row as never)
-    expect(stub.delete).toHaveBeenCalledWith('cred-1')
+    expect(stub.delete).toHaveBeenCalledWith('cred-1', {})
     expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
   })
 
@@ -117,8 +121,9 @@ describe('deleting', () => {
     stub.delete.mockResolvedValue(refused)
     const [row] = issuanceRows([exchange()], [credential()])
 
-    const notifications = await deleteIssuanceRow(await getWallet(), row as never)
+    const notifications = await deleteIssuanceRow(await getWallet(), row as never, { notifyIssuer: true })
 
+    expect(stub.delete).toHaveBeenCalledWith('cred-1', { notifyIssuer: true })
     expect(notifications).toEqual([refused])
     const sent = { credentialId: 'cred-0', event: 'credential_deleted' as const, exchangeId: 'n-0' }
     expect(notificationWarnings([sent, ...notifications])).toEqual([

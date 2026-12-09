@@ -64,7 +64,7 @@ With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof
    - the exchange medusa logged: `succeeded`, naming the stored credential, with messages in its `offer`, `authorization` and `issuance` steps
    - the notification, when the issuer metadata has a `notification_endpoint` (every capture-wallet issuer does): one request to it in the exchange's `notification` step, with no error, and the session's `notifications` holding one `credential_accepted` report for the configuration
 
-On each representative configuration (see Session options), on the Node.js and the browser platform, the suite also deletes the credential right after receiving it, within the access token's 10 minutes, and asserts that the deletion left one `notification` exchange that succeeded and that the session's `notifications` received `credential_accepted` then `credential_deleted`. The CLI e2e test does the same through `credentials delete`.
+On each representative configuration (see Session options), on the Node.js and the browser platform, the suite also receives twice and deletes each credential right away, within the access token's 10 minutes: a plain delete must leave capture-wallet with `credential_accepted` only and no exchange; a delete with `notifyIssuer` must leave one `notification` exchange that succeeded, and the session's `notifications` with `credential_accepted` then `credential_deleted`. The CLI e2e tests do the same through `credentials delete` with and without `--notify-issuer`.
 
 `unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name. The skip list doubles as the backlog:
 

@@ -7,7 +7,7 @@ Testing a credential issuer or verifier normally means a phone, a wallet app, an
 Main functionalities:
 
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
-- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation, with `jwt` proofs or, on request, the `attestation` proof type; the issuer's notification endpoint hears whether each credential was stored, and that it was deleted (while the issuance's access token is valid);
+- receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation, with `jwt` proofs or, on request, the `attestation` proof type; the issuer's notification endpoint hears whether each credential was stored and, on request, that it was deleted (while the issuance's access token is valid);
 - an exchange log: every request medusa sends to an issuer and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, authorization, issuance, storage, notification), also when the flow fails (`wallet.exchanges` in core, `exchanges` in the CLI). It is stored in clear inside the wallet, tokens and credentials included;
 - a web wallet, a client-only Svelte app: paste an offer and receive it, with the pre-authorized code flow or the authorization code flow (the issuer's login in the same tab, back to `/callback`), browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (planned);
@@ -62,7 +62,7 @@ Paste an offer deeplink and press **Receive**: the page resolves the offer and r
 
 ### Credential
 
-One view in four columns: the compact claims table, the colour-coded encoded SD-JWT or mdoc (with a copy button), the issuer-signed part with key binding, and the disclosures. Click a claim, a coloured part or a section to light up the others. **See the exchange log** opens the log of the issuance that stored it. **Delete** asks for confirmation in place and also deletes that log; the issuer is told when it asked to be notified and the access token of the issuance is still valid, else a warning says why.
+One view in four columns: the compact claims table, the colour-coded encoded SD-JWT or mdoc (with a copy button), the issuer-signed part with key binding, and the disclosures. Click a claim, a coloured part or a section to light up the others. **See the exchange log** opens the log of the issuance that stored it. **Delete** asks for confirmation in place and also deletes that log; with **Tell the issuer** turned on, the issuer is told too, while the access token of the issuance is still valid, else a warning says why.
 
 ### Exchange log
 

@@ -68,16 +68,21 @@ export function registerCredentials(program: Command, io: Io): void {
     .description('delete a credential with the logs of the issuances that stored it, or everything with --all')
     .argument('[id]', 'credential id')
     .option('--all', 'delete every credential and every issuance log')
-    .action(async (id: string | undefined, options: { all?: boolean }) => {
+    .option(
+      '--notify-issuer',
+      'also tell the issuer (credential_deleted), while the access token of the issuance is valid',
+    )
+    .action(async (id: string | undefined, options: { all?: boolean; notifyIssuer?: boolean }) => {
       if (Boolean(options.all) === (id !== undefined))
         throw new UsageError('credentials delete: give a credential id or --all')
+      const notifyIssuer = { notifyIssuer: Boolean(options.notifyIssuer) }
       const deleted = await withWallet(io, flags(), async (wallet) => {
         if (id !== undefined) {
-          warnUndeleted(io, [await wallet.credentials.delete(id)])
+          warnUndeleted(io, [await wallet.credentials.delete(id, notifyIssuer)])
           return id
         }
         const ids = (await wallet.credentials.list()).map((credential) => credential.id)
-        warnUndeleted(io, await wallet.credentials.deleteAll())
+        warnUndeleted(io, await wallet.credentials.deleteAll(notifyIssuer))
         return ids
       })
       io.stdout(toJson({ deleted }))

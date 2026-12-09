@@ -106,6 +106,7 @@ describe('App', () => {
     render(App, { source })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }))
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
 
     expect(await screen.findByText('The issuer was not notified')).toBeTruthy()

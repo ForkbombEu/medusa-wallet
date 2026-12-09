@@ -158,8 +158,11 @@ describe('Home', () => {
     expect(screen.queryByText('Delete this issuance?')).toBeNull()
 
     await user.click(within(table).getByRole('button', { name: /^Delete urn:eudi:pid:1/ }))
+    expect(
+      (screen.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }) as HTMLInputElement).checked,
+    ).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Delete issuance' }))
-    expect(stub.delete).toHaveBeenCalledWith('cred-1')
+    expect(stub.delete).toHaveBeenCalledWith('cred-1', { notifyIssuer: false })
     expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
     expect(stub.exchanges.deleteAll).not.toHaveBeenCalled()
     // The list reloads after the delete.
@@ -173,7 +176,7 @@ describe('Home', () => {
     await user.click(within(table).getByRole('button', { name: /^Delete org.iso.18013.5.1.mDL/ }))
     expect(screen.getByText('Delete this credential?')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Delete credential' }))
-    expect(stub.delete).toHaveBeenCalledWith('old')
+    expect(stub.delete).toHaveBeenCalledWith('old', { notifyIssuer: false })
     expect(stub.exchanges.delete).not.toHaveBeenCalled()
   })
 
@@ -185,14 +188,12 @@ describe('Home', () => {
 
     expect(screen.getByText('Delete every issuance and credential?')).toBeTruthy()
     expect(
-      screen.getByText(
-        'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers that asked to be notified are told, while the access tokens of their issuances are still valid.',
-      ),
+      screen.getByText('The wallet forgets 2 issuance logs and 2 credentials for good. Issuers are not told.'),
     ).toBeTruthy()
     expect(stub.deleteAll).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Delete everything' }))
 
-    expect(stub.deleteAll).toHaveBeenCalled()
+    expect(stub.deleteAll).toHaveBeenCalledWith({ notifyIssuer: false })
   })
 
   it('shows an empty state with a way to receive', async () => {
@@ -228,8 +229,11 @@ describe('Home after a delete the issuer did not get', () => {
     const user = userEvent.setup()
     const table = await screen.findByRole('table', { name: 'Issuances' })
     await user.click(within(table).getByRole('button', { name: /^Delete urn:eudi:pid:1/ }))
+    await user.click(screen.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }))
+    expect(screen.getByText(/The issuer is told \(credential_deleted\) if it asked to be notified/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Delete issuance' }))
 
+    expect(stub.delete).toHaveBeenCalledWith('cred-1', { notifyIssuer: true })
     const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
     expect(within(warning).getByText(refused.error.message)).toBeTruthy()
     expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
@@ -245,8 +249,10 @@ describe('Home after a delete the issuer did not get', () => {
     const user = userEvent.setup()
     await screen.findByRole('table', { name: 'Issuances' })
     await user.click(screen.getByRole('button', { name: 'Delete all' }))
+    await user.click(screen.getByRole('switch', { name: 'Tell the issuer (credential_deleted)' }))
     await user.click(screen.getByRole('button', { name: 'Delete everything' }))
 
+    expect(stub.deleteAll).toHaveBeenCalledWith({ notifyIssuer: true })
     const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
     expect(
       within(warning)

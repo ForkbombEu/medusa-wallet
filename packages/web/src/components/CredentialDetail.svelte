@@ -1,12 +1,13 @@
 <script lang="ts">
 import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
-import { exchangesOf, ISSUER_TOLD } from '../lib/exchanges.js'
+import { exchangesOf, issuerNotice } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 import PageHero from './PageHero.svelte'
 
 interface Props {
@@ -24,6 +25,13 @@ let exchanges = $state.raw<Exchange[]>([])
 let error = $state.raw<unknown>()
 let confirming = $state(false)
 let deleting = $state(false)
+/** Tell the issuer, in the confirmation; off whenever it opens. */
+let notifyIssuer = $state(false)
+
+function askToDelete() {
+  notifyIssuer = false
+  confirming = true
+}
 
 $effect(() => {
   let current = true
@@ -51,7 +59,7 @@ async function remove() {
   deleting = true
   try {
     // core also deletes the logs of the issuances that stored it.
-    const notification = await (await getWallet()).credentials.delete(id)
+    const notification = await (await getWallet()).credentials.delete(id, { notifyIssuer })
     ondeleted(notification ? [notification] : [])
   } catch (cause) {
     error = cause
@@ -103,11 +111,12 @@ async function remove() {
         {#if confirming}
           <Alert variant="warning" title="Delete this credential?">
             {#if exchanges.length > 0}
-              The wallet forgets it and the log of the issuance that stored it, for good. {ISSUER_TOLD}
+              The wallet forgets it and the log of the issuance that stored it, for good. {issuerNotice(notifyIssuer)}
             {:else}
-              The wallet forgets it for good. {ISSUER_TOLD}
+              The wallet forgets it for good. {issuerNotice(notifyIssuer)}
             {/if}
           </Alert>
+          <NotifyIssuerSwitch bind:checked={notifyIssuer} disabled={deleting} />
           <div class="action-row">
             <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={remove}>
               {deleting ? 'Deleting…' : 'Delete credential'}
@@ -118,7 +127,7 @@ async function remove() {
           </div>
         {:else}
           <div class="action-row">
-            <button class="btn btn-md btn-outline" type="button" onclick={() => (confirming = true)}>Delete</button>
+            <button class="btn btn-md btn-outline" type="button" onclick={askToDelete}>Delete</button>
           </div>
         {/if}
       </div>
