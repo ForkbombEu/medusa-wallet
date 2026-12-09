@@ -1,4 +1,4 @@
-import { type ExchangeError, IssuanceError } from '@medusa-wallet/core'
+import { type ExchangeError, IssuanceError, StatusCheckError } from '@medusa-wallet/core'
 
 export interface ErrorView {
   /** The error class name, e.g. `IssuanceError`. */
@@ -12,8 +12,13 @@ export interface ErrorView {
 }
 
 const ISSUER_RESPONSE = 'Issuer response'
+const STATUS_LIST_RESPONSE = 'Status list response'
 
 export function describeError(error: unknown): ErrorView {
+  if (error instanceof StatusCheckError) {
+    const response = error.response === undefined ? undefined : toJson(error.response)
+    return { name: error.name, message: error.message, response, responseLabel: STATUS_LIST_RESPONSE }
+  }
   if (error instanceof Error) {
     const response = error instanceof IssuanceError && error.response !== undefined ? toJson(error.response) : undefined
     return { name: error.name, message: error.message, response, responseLabel: ISSUER_RESPONSE }
@@ -27,7 +32,12 @@ export function describeExchangeError(error: ExchangeError): ErrorView {
     name: error.name,
     message: error.message,
     response: error.detail === undefined ? undefined : toJson(error.detail),
-    responseLabel: error.name === 'IssuanceError' ? ISSUER_RESPONSE : 'Detail',
+    responseLabel:
+      error.name === 'IssuanceError'
+        ? ISSUER_RESPONSE
+        : error.name === 'StatusCheckError'
+          ? STATUS_LIST_RESPONSE
+          : 'Detail',
   }
 }
 

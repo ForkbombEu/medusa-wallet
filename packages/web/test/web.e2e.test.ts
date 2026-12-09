@@ -407,4 +407,45 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await expect.poll(() => message.textContent()).toContain(SESSION.credential_configuration_id)
     expect(await message.textContent()).not.toContain('mdoc.jwt-proof')
   }, 90_000)
+
+  // The status list is fetched through the proxy, afresh on each check: the revocation shows at once.
+  it('checks the status of a received credential, and again after the issuer revoked it', async () => {
+    const session = await createSession('pre_authorized_code', SESSION, { status_list_enabled: true })
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    const table = page.getByRole('table', { name: 'Issuances' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table.locator('tbody tr').first().getByRole('link', { name: 'urn:eudi:pid:1', exact: true }).click()
+    const status = page.getByRole('region', { name: 'Status' })
+    const check = status.getByRole('button', { name: 'Check status' })
+    await check.click()
+    await status.getByText('0x00').waitFor({ timeout: 30_000 })
+    expect(await status.textContent()).toContain('Valid')
+    // capture-wallet's Status List service signs with a certificate of its own.
+    expect(await status.getByText("The status list is not signed by the issuer's key").count()).toBe(1)
+
+    const revoked = await fetch(`${captureWalletUrl}/sessions/${session.session_id}/status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'revoked' }),
+    })
+    expect(revoked.ok).toBe(true)
+    await check.click()
+    await status.getByText('0x01').waitFor({ timeout: 30_000 })
+    expect(await status.textContent()).toContain('Invalid (revoked)')
+    expect(await status.getByRole('alert').count()).toBe(0)
+
+    await status.getByRole('link', { name: 'See the exchange log ↗' }).click()
+    await page.getByRole('heading', { level: 2, name: 'Status list' }).waitFor()
+    expect(await page.locator('summary', { hasText: /GET .*token_status_list/ }).textContent()).toMatch(/200/)
+  }, 90_000)
 })

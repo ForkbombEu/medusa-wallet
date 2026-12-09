@@ -1,8 +1,15 @@
 <script lang="ts">
-import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
+import {
+  type Credential,
+  type CredentialStatus,
+  type Exchange,
+  type IssuerNotification,
+  StatusCheckError,
+} from '@medusa-wallet/core'
 import { exchangesOf, issuerNotice } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
+import { formatStatusValue, STATUS_NAME_LABELS, signerName } from '../lib/status.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import Encoded from './Encoded.svelte'
@@ -28,6 +35,29 @@ let confirming = $state(false)
 let deleting = $state(false)
 /** Tell the issuer, in the confirmation; off whenever it opens. */
 let notifyIssuer = $state(false)
+/** The last status check of this visit: nothing is kept, each check asks the status list afresh. */
+let checked = $state.raw<CredentialStatus | undefined>()
+let checking = $state(false)
+let statusError = $state.raw<unknown>()
+/** The log of the last check, failed ones included when a request went out. */
+const statusLog = $derived.by(() => {
+  const exchangeId =
+    checked?.exchangeId ?? (statusError instanceof StatusCheckError ? statusError.exchangeId : undefined)
+  return exchangeId === undefined ? undefined : links.log('status', exchangeId)
+})
+
+async function checkStatus() {
+  checking = true
+  statusError = undefined
+  try {
+    checked = await (await getWallet()).credentials.checkStatus(id)
+  } catch (cause) {
+    checked = undefined
+    statusError = cause
+  } finally {
+    checking = false
+  }
+}
 
 function askToDelete() {
   notifyIssuer = false
@@ -39,6 +69,8 @@ $effect(() => {
   credential = undefined
   exchanges = []
   error = undefined
+  checked = undefined
+  statusError = undefined
   getWallet()
     .then((wallet) => Promise.all([wallet.credentials.get(id), exchangesOf(wallet, id)]))
     .then(([found, logged]) => {
@@ -137,3 +169,56 @@ async function remove() {
     {/if}
   </div>
 </section>
+
+{#if credential}
+  <section class="page-section" aria-labelledby="status-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="status-title">Status</h2>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            What the credential's Token Status List says right now, fetched afresh on each check. The wallet only
+            reports it: the credential stays here whatever its status.
+          </p>
+        </div>
+      </header>
+
+      {#if statusError}
+        <ErrorAlert error={statusError} ondismiss={() => (statusError = undefined)} />
+      {/if}
+      {#if checked && !checked.signerLinkedToIssuer}
+        <Alert variant="warning" title="The status list is not signed by the issuer's key">
+          {signerName(checked)} signed it, not the key that signed this credential.
+        </Alert>
+      {/if}
+
+      {#if credential.statusList}
+        <dl class="kv">
+          {#if checked}
+            <div>
+              <dt>Status</dt>
+              <dd>{STATUS_NAME_LABELS[checked.status]} <span class="data">{formatStatusValue(checked.value)}</span></dd>
+            </div>
+          {/if}
+          <div><dt>Status list</dt><dd class="data cell-wrap">{credential.statusList.uri}</dd></div>
+          <div><dt>Index</dt><dd class="data">{credential.statusList.idx}</dd></div>
+          {#if checked}
+            <div><dt>Signed by</dt><dd class="data cell-wrap">{signerName(checked)}</dd></div>
+            <div><dt>Issuer's key</dt><dd>{checked.signerLinkedToIssuer ? 'Yes' : 'No'}</dd></div>
+            <div><dt>Checked</dt><dd class="data">{formatDateTime(checked.checkedAt)}</dd></div>
+          {/if}
+        </dl>
+        <div class="action-row">
+          <button class="btn btn-md btn-outline" type="button" disabled={checking} onclick={checkStatus}>
+            {#if checking}<Spinner />Checking…{:else}Check status{/if}
+          </button>
+          {#if statusLog && !checking}<a class="see-all" href={statusLog}>See the exchange log ↗</a>{/if}
+        </div>
+      {:else}
+        <p class="muted">The credential points at no status list: it has no status to check.</p>
+      {/if}
+    </div>
+  </section>
+{/if}
