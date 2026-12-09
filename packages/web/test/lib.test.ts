@@ -1,4 +1,5 @@
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
+import defaults from '@medusa-wallet/config/defaults.json'
+import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   authorizationResponse,
@@ -27,6 +28,8 @@ import { printSignature } from '../src/lib/signature.js'
 import { trustView } from '../src/lib/trust.js'
 import { offer, session } from './support.js'
 
+const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors
+
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const data = new Map(Object.entries(initial))
   return {
@@ -50,6 +53,7 @@ describe('settings', () => {
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
     })
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
+    expect(DEFAULT_PROXY_URL).toBe(defaults.web.proxyUrl)
     expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])
   })
 

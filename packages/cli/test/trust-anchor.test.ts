@@ -1,9 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, jwkThumbprint } from '@medusa-wallet/core'
+import { jwkThumbprint } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type FakeEntity, FakeFederation, fakeEntity } from '../../core/test/support/fake-federation.js'
+import { DEFAULT_CONFIG } from '../src/config.js'
 import { federationAnchorsFrom, UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
@@ -22,8 +23,10 @@ describe('federation anchors from the flags', () => {
   })
 
   it('are the default federation when no flag configures them', async () => {
-    expect(await federationAnchorsFrom({})).toEqual(DEFAULT_FEDERATION_TRUST_ANCHORS)
-    expect(await federationAnchorsFrom({ federation: true, trustAnchor: [] })).toEqual(DEFAULT_FEDERATION_TRUST_ANCHORS)
+    expect(await federationAnchorsFrom({})).toEqual(DEFAULT_CONFIG.federation.trustAnchors)
+    expect(await federationAnchorsFrom({ federation: true, trustAnchor: [] })).toEqual(
+      DEFAULT_CONFIG.federation.trustAnchors,
+    )
   })
 
   it('are only those of --trust-anchor, which replace the default', async () => {

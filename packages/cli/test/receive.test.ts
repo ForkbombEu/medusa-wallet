@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import {
   type AuthorizationSession,
   type Credential,
-  DEFAULT_FEDERATION_TRUST_ANCHORS,
   DEFAULT_REDIRECT_URI,
   type Exchange,
   type FederationTrustAnchor,
@@ -14,6 +13,7 @@ import {
 } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { chooseFlow, type ReceiveFlags, receiveMode, reportIssuance } from '../src/commands/receive.js'
+import { DEFAULT_CONFIG } from '../src/config.js'
 import type { Io } from '../src/io.js'
 import { trustNote } from '../src/output.js'
 import {
@@ -25,7 +25,7 @@ import {
 import { trustAnchorsFrom, UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
-const CREDIMI_TRUST_ANCHOR = DEFAULT_FEDERATION_TRUST_ANCHORS[0] as FederationTrustAnchor
+const CREDIMI_TRUST_ANCHOR = DEFAULT_CONFIG.federation.trustAnchors[0] as FederationTrustAnchor
 
 const offer = (grants: ResolvedOffer['grants']): ResolvedOffer => ({
   credentialIssuer: 'https://issuer.medusa.test',

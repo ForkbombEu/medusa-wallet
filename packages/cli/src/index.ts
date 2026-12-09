@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { DEFAULT_FEDERATION_TRUST_ANCHORS, IssuanceError, MedusaError } from '@medusa-wallet/core'
+import { IssuanceError, MedusaError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
@@ -7,6 +7,7 @@ import { registerExchanges } from './commands/exchanges.js'
 import { registerOffer } from './commands/offer.js'
 import { registerReceive } from './commands/receive.js'
 import { registerTrustAnchor } from './commands/trust-anchor.js'
+import { DEFAULT_CONFIG } from './config.js'
 import { type Io, processIo } from './io.js'
 import { toJson } from './output.js'
 import { UsageError } from './wallet.js'
@@ -25,7 +26,7 @@ export function createProgram(io: Io = processIo): Command {
     .option('--insecure-http', 'allow plain-http issuer URLs, e.g. a local capture-wallet')
     .option(
       '--trust-anchor <entity-id=jwks-file>',
-      `resolve issuer trust to this OpenID Federation anchor, its public JWKS read from the file (repeatable; replaces the default, ${DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId).join(', ')})`,
+      `resolve issuer trust to this OpenID Federation anchor, its public JWKS read from the file (repeatable; replaces the default, ${DEFAULT_CONFIG.federation.trustAnchors.map((anchor) => anchor.entityId).join(', ')})`,
       (value: string, previous: string[] | undefined) => [...(previous ?? []), value],
     )
     .option('--no-federation', 'skip the issuer federation trust check')

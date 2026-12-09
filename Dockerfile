@@ -19,6 +19,7 @@ WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/core/package.json packages/core/
 COPY packages/browser/package.json packages/browser/
+COPY packages/config/package.json packages/config/
 COPY packages/web/package.json packages/web/
 # Only the web app and the workspace packages it depends on: no Askar or other native Node.js modules.
 RUN pnpm install --frozen-lockfile --filter "@medusa-wallet/web..."
@@ -27,9 +28,10 @@ COPY tsconfig.base.json ./
 COPY brand brand
 COPY packages/core packages/core
 COPY packages/browser packages/browser
+COPY packages/config packages/config
 COPY packages/web packages/web
 
-# Vite resolves core and browser from their TypeScript sources (medusa-source condition): no tsc --build needed.
+# Vite reads the defaults from packages/config/defaults.json, and resolves core and browser from their TypeScript sources (medusa-source condition): no tsc --build needed.
 RUN case "$BASE_PATH" in /*/ | /) ;; *) echo "BASE_PATH must start and end with /: $BASE_PATH" >&2; exit 1 ;; esac \
   && pnpm --filter @medusa-wallet/web exec vite build --base "$BASE_PATH" \
   && test -f packages/web/dist/callback/index.html

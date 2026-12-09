@@ -1,0 +1,14 @@
+{
+  "name": "@medusa-wallet/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The defaults the CLI and the web app start from (the Credimi federation and CORS proxy), as data in the format of a user config file",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./defaults.json": "./defaults.json"
+  },
+  "files": [
+    "defaults.json"
+  ]
+}

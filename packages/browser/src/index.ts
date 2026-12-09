@@ -8,7 +8,7 @@ import { IndexedDbStorageModule } from './storage.js'
 export interface BrowserPlatformOptions {
   /** IndexedDB database holding records and keys. Defaults to `medusa`. */
   name?: string
-  /** CORS proxy URL, e.g. `https://it.proxy.credimi.io/`. Cross-origin http(s) requests are sent through it; unset means direct. */
+  /** CORS proxy URL, e.g. `https://proxy.example/`. Cross-origin http(s) requests are sent through it; unset means direct. */
   proxyUrl?: string
   /** IndexedDB implementation, for runtimes without a global one (tests). Defaults to `globalThis.indexedDB`. */
   indexedDB?: IDBFactory
