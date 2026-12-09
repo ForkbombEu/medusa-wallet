@@ -2,7 +2,7 @@ import { browserPlatform } from '@medusa-wallet/browser'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { openWallet, type Wallet } from '../src/index.js'
-import { ISSUER_URL, PID_DOCTYPE, PID_VCT, TestIssuer } from './support/test-issuer.js'
+import { encodeStatusList, ISSUER_URL, PID_DOCTYPE, PID_VCT, TestIssuer } from './support/test-issuer.js'
 
 let issuer: TestIssuer
 
@@ -47,6 +47,27 @@ describe('wallet on the browser platform', () => {
 
     await wallet.credentials.delete(stored.id)
     expect(await wallet.credentials.list()).toEqual([])
+  })
+
+  it('checks a status list with WebCrypto keys', async () => {
+    const uri = 'https://status.medusa.test/lists/1'
+    const token = await issuer.statusListToken({
+      payload: {
+        sub: uri,
+        iat: Math.floor(Date.now() / 1000),
+        status_list: { bits: 1, lst: await encodeStatusList([0, 1]) },
+      },
+    })
+    const platform = browserPlatform({ indexedDB })
+    await wallet.close()
+    wallet = await openWallet({
+      platform: { ...platform, dependencies: { ...platform.dependencies, fetch: async () => new Response(token) } },
+    })
+    const credential = await wallet.credentials.import(
+      await issuer.sdJwtVc(undefined, undefined, { status: { status_list: { uri, idx: 1 } } }),
+    )
+
+    expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({ status: 'INVALID', value: 1 })
   })
 
   it('keeps wallets with different database names apart', async () => {

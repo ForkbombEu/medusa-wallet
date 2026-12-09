@@ -8,6 +8,7 @@ export const STEP_TITLES: Record<ExchangeStepName, string> = {
   issuance: 'Issuance',
   storage: 'Storage',
   notification: 'Notification',
+  status: 'Status list',
   other: 'Other',
 }
 

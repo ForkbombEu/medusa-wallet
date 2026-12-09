@@ -1,4 +1,5 @@
 import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
+import { readStatusReference } from './status-list.js'
 import type { Credential } from './types.js'
 
 // Registered JWT and SD-JWT VC claims that Credential surfaces as fields (or that bind the holder).
@@ -10,6 +11,7 @@ const fromEpochSeconds = (value: unknown): Date | undefined =>
 export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
   const sdJwtVc = record.firstCredential
   const payload = sdJwtVc.prettyClaims as Record<string, unknown>
+  const status = readStatusReference(payload.status)
   return {
     id: record.id,
     format: 'dc+sd-jwt',
@@ -21,6 +23,7 @@ export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
     expiresAt: fromEpochSeconds(payload.exp),
     storedAt: record.createdAt,
     raw: sdJwtVc.compact,
+    ...(status && 'reference' in status && { statusList: status.reference }),
   }
 }
 

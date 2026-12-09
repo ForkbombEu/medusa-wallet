@@ -53,6 +53,24 @@ export class TrustAnchorError extends MedusaError {
   override name = 'TrustAnchorError'
 }
 
+/**
+ * A credential's status could not be checked: it carries no status list reference medusa can follow, or the Status
+ * List Token could not be fetched or verified. The status is unknown, not invalid. `exchangeId` names the `status`
+ * exchange that logged the attempt, when a request was sent; `response` holds the body of an error answer.
+ */
+export class StatusCheckError extends MedusaError {
+  override name = 'StatusCheckError'
+  readonly exchangeId: string | undefined
+  readonly response: unknown
+
+  constructor(message: string, options: ErrorOptions & { exchangeId?: string | undefined; response?: unknown } = {}) {
+    const { exchangeId, response, ...errorOptions } = options
+    super(message, errorOptions)
+    this.exchangeId = exchangeId
+    this.response = response
+  }
+}
+
 export interface TxCodeSpec {
   inputMode?: 'numeric' | 'text'
   length?: number
