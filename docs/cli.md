@@ -15,11 +15,12 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Wallet key         | `MEDUSA_WALLET_KEY` (environment only)               | required                                |
 | Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`          | `~/.medusa-wallet`                      |
 | Plain-http issuers | `--insecure-http`                                    | off                                     |
+| Issuer trust check | `--no-federation` turns it off                       | on                                      |
 | Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable | `https://federation.credimi.io`, pinned |
 
 The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
 
-`--trust-anchor` adds an OpenID Federation trust anchor to the built-in one: its entity identifier, and a file holding its public JWKS (`{ "keys": [...] }`, EC or RSA keys with a `kid`, no private key). medusa never fetches an anchor's keys, since a fetched key would trust whoever answers: get the JWKS from the federation's operator, or fetch the anchor's Entity Configuration yourself and check its key thumbprints out of band. An anchor with the built-in entity identifier replaces its pinned keys. A bad value, an unreadable file or a JWKS that is not one is a usage error (exit `2`). There is no environment variable for it.
+The federation settings are flags on each command, like the others: the CLI keeps no settings file. With none, the issuer trust check resolves chains to the default federation, `https://federation.credimi.io`, whose JWKS the CLI pins (`DEFAULT_FEDERATION_TRUST_ANCHORS` in core). `--trust-anchor` configures the anchors instead: given once or more, its anchors replace the default, so to keep the Credimi federation next to another, give both. Each is an entity identifier and a file holding its public JWKS (`{ "keys": [...] }`, EC or RSA keys with a `kid`, no private key). The check never fetches an anchor's keys, since a fetched key would trust whoever answers: get the JWKS from the federation's operator, or with `trust-anchor fetch` (below), checking its key thumbprints with the operator. Of two anchors with the same entity identifier the last wins. `--no-federation` skips the check: no federation request, no `federation` step, no `trust:` line; with `--trust-anchor` it is a usage error. A bad value, an unreadable file or a JWKS that is not one is a usage error (exit `2`). There is no environment variable for either.
 
 ## Commands
 
@@ -35,6 +36,7 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 | `exchanges list [--kind <kind>]` | List the exchange log, newest first: status, issuer, offer, credentials, error, message count |
 | `exchanges show <id>`            | Show one exchange with every request and answer, in steps, tokens and credentials in clear    |
 | `exchanges delete <id>\|--all`   | Delete one exchange, or all of them; credentials stay in the wallet                           |
+| `trust-anchor fetch <entity-id>` | Print the public JWKS of a federation anchor's Entity Configuration, to check and pin         |
 
 Offers are accepted by value or by reference, with the schemes `openid-credential-offer://`, `eu-eaa-offer://` and `haip-vci://`.
 
@@ -93,7 +95,14 @@ trust: not in a known federation: https://federation.credimi.io has no Subordina
 trust: chain invalid: the statement of https://federation.credimi.io about https://… expired at … (exchanges show <id>)
 ```
 
-A trusted chain whose `openid_credential_issuer` metadata gives another value for a parameter medusa used adds `; the issuer metadata differs from the federation's in <parameters>`. A receive that fails prints its error instead; its exchange still holds the result.
+A trusted chain whose `openid_credential_issuer` metadata gives another value for a parameter medusa used adds `; the issuer metadata differs from the federation's in <parameters>`. A receive that fails prints its error instead; its exchange still holds the result. With `--no-federation` there is no check and no line.
+
+`trust-anchor fetch <entity-id>` gets an anchor's keys to pin. It fetches `<entity-id>/.well-known/openid-federation` directly (with `--insecure-http`, an http entity identifier too), checks it as a chain's statement (`typ`, `iss` = `sub` = the entity identifier, `iat`, `exp`, a `jwks` of EC or RSA public keys) signed by one of its own keys, and prints that JWKS on stdout, ready for `--trust-anchor`. It needs no wallet. stderr lists each key's RFC 7638 SHA-256 thumbprint and the statement's times: anyone could have answered, so compare the thumbprints with the federation's operator before pinning. A failure is `TrustAnchorError` (exit `1`).
+
+```sh
+medusa-wallet trust-anchor fetch https://federation.example > anchor-jwks.json
+medusa-wallet --trust-anchor https://federation.example=anchor-jwks.json receive '…'
+```
 
 When the issuer has a notification endpoint, `receive` and `receive --complete` tell it each credential was stored (`credential_accepted`; see `docs/architecture.md`, Notification). A notification that fails does not fail the command: the credentials are stored, stdout prints them, the exit code is `0`, and stderr says `warning: the issuer was not notified: <message> (exchanges show <id>)`, naming the exchange whose `notification` step holds the request and the answer.
 

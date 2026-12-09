@@ -1,7 +1,7 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS, DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   captureWalletUrl,
@@ -210,7 +210,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink, '--proof-type', 'attestation'], env)
-    // eu-pid-device-bound is a member of the Credimi federation: the built-in anchor vouches for it.
+    // eu-pid-device-bound is a member of the Credimi federation: the default anchor vouches for it.
     const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
     expect(received.stderr).toBe(`trust: trusted via https://federation.credimi.io (exchanges show ${exchange?.id})\n`)
     expect(exchange?.issuerTrust).toMatchObject({ status: 'trusted', anchor: 'https://federation.credimi.io' })
@@ -235,6 +235,32 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(JSON.parse(Buffer.from(payload ?? '', 'base64url').toString('utf8'))).toMatchObject({
       nonce: expect.any(String),
     })
+  })
+
+  it('pins the anchor keys trust-anchor fetch prints, and skips the check with --no-federation', async () => {
+    const [defaultAnchor] = DEFAULT_FEDERATION_TRUST_ANCHORS
+    const fetched = await runCli(['trust-anchor', 'fetch', 'https://federation.credimi.io'], env)
+    expect(fetched.code).toBe(0)
+    // The default pins the keys the anchor serves today.
+    expect(JSON.parse(fetched.stdout)).toEqual(defaultAnchor?.jwks)
+    const jwksFile = join(dir, 'credimi-jwks.json')
+    await writeFile(jwksFile, fetched.stdout)
+
+    const pinned = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
+    const trusted = await runCli(
+      [...httpFlags, '--trust-anchor', `https://federation.credimi.io=${jwksFile}`, 'receive', pinned.deeplink],
+      env,
+    )
+    expect(trusted.code).toBe(0)
+    expect(trusted.stderr).toMatch(/^trust: trusted via https:\/\/federation\.credimi\.io \(exchanges show /)
+
+    const unchecked = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
+    const received = await runCli([...httpFlags, '--no-federation', 'receive', unchecked.deeplink], env)
+    expect(received).toMatchObject({ code: 0, stderr: '' })
+    const [latest] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
+    const shown = JSON.parse((await runCli(['exchanges', 'show', latest?.id ?? ''], env)).stdout) as Exchange
+    expect(shown.issuerTrust).toBeUndefined()
+    expect(shown.steps.map((step) => step.name)).not.toContain('federation')
   })
 
   it('keeps --proof-type from --start to --complete', async () => {
