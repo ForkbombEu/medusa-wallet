@@ -145,6 +145,41 @@ describe('Receive', () => {
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { encrypt: true })
   })
 
+  it('asks core for authorization details when the switch under Advanced is on, after the other options', async () => {
+    const { stub } = setup()
+    const resolved = offer()
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    const switches = screen.getAllByRole('switch')
+    const details = screen.getByRole('switch', { name: 'Request by credential identifier (authorization_details)' })
+    expect(switches.at(-1)).toBe(details)
+    expect((details as HTMLInputElement).checked).toBe(false)
+    await user.click(details)
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { authorizationDetails: true })
+  })
+
+  it('keeps authorization details with the login session of the authorization code flow', async () => {
+    const { stub } = setup()
+    const resolved = offer({ grants: { authorizationCode: { issuerState: 'state-1' } } })
+    stub.resolveOffer.mockResolvedValue(resolved)
+    stub.startAuthorization.mockResolvedValue({ authorizationUrl: AUTHORIZATION_URL, session: session() })
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Advanced'))
+    await user.click(screen.getByRole('switch', { name: 'Request by credential identifier (authorization_details)' }))
+    await paste()
+
+    expect(await screen.findByText("Opening the issuer's login…")).toBeTruthy()
+    expect(stub.startAuthorization).toHaveBeenCalledWith(resolved, {
+      redirectUri: `${location.origin}/callback`,
+      authorizationDetails: true,
+    })
+  })
+
   it('keeps encryption and the proof type with the login session of the authorization code flow', async () => {
     const { stub, navigate } = setup()
     const resolved = offer({ grants: { authorizationCode: { issuerState: 'state-1' } } })

@@ -199,6 +199,35 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.getByRole('group', { name: 'Response body, decrypted' }).textContent()).toContain('credentials')
   }, 90_000)
 
+  it('requests by credential identifier when authorization_details is switched on', async () => {
+    const session = await createSession('pre_authorized_code')
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    await page.getByText('Advanced').click()
+    // The switch's native input is visually hidden: the user clicks its label.
+    await page.getByText('Request by credential identifier (authorization_details)').click()
+    expect(
+      await page.getByRole('switch', { name: 'Request by credential identifier (authorization_details)' }).isChecked(),
+    ).toBe(true)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+
+    // capture-wallet received authorization_details at the token endpoint and a credential request by identifier.
+    const requests = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}/requests`)).json()) as {
+      requests: Array<{ path: string; body: unknown }>
+    }
+    const token = requests.requests.find((request) => request.path.endsWith('/token'))
+    expect(JSON.stringify(token?.body)).toContain('authorization_details')
+    const credentialRequests = requests.requests.filter((request) => request.path.endsWith('/credential'))
+    expect(credentialRequests).toMatchObject([{ body: { credential_identifier: expect.any(String) } }])
+    expect(credentialRequests[0]?.body).not.toHaveProperty('credential_configuration_id')
+  }, 90_000)
+
   // capture-wallet's authorization server approves at once and redirects to any redirect_uri, here the preview's.
   it('receives an authorization code offer through the login and back to /callback', async () => {
     const authorizationOffer = await createOffer('authorization_code')

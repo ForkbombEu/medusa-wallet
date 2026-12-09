@@ -68,6 +68,8 @@ let txSpec = $state.raw<TxCodeSpec | undefined>()
 let txCode = $state('')
 /** Encrypt the credential request and ask for an encrypted response. */
 let encrypt = $state(false)
+/** Send authorization_details and request each credential_identifier the token response grants. */
+let authorizationDetails = $state(false)
 /** The log of the exchange that just failed. */
 let failedLog = $state<string | undefined>()
 /** The proof type to send; empty leaves it to core: jwt, or attestation when a configuration offers only that. */
@@ -130,6 +132,7 @@ async function run(resolved: ResolvedOffer, withTxCode?: string) {
       ...(withTxCode !== undefined && { txCode: withTxCode }),
       ...proofOptions,
       ...(encrypt && { encrypt: true }),
+      ...(authorizationDetails && { authorizationDetails: true }),
       ...(requested && { credentialConfigurationIds: requested }),
     })
     txSpec = undefined
@@ -147,6 +150,7 @@ async function logIn(resolved: ResolvedOffer) {
     redirectUri: callbackUri(location.origin, import.meta.env.BASE_URL),
     ...proofOptions,
     ...(encrypt && { encrypt: true }),
+    ...(authorizationDetails && { authorizationDetails: true }),
     ...(requested && { credentialConfigurationIds: requested }),
   })
   savePendingAuthorization(session, storage)
@@ -344,6 +348,23 @@ const txHint = $derived.by(() => {
           <p class="muted" id="encrypt-help">
             Sends the credential request as a JWE and asks the issuer for an encrypted response, or fails when the issuer
             does not support both. An issuer that requires encryption gets it either way.
+          </p>
+          <label class="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              name="authorizationDetails"
+              aria-describedby="authorization-details-help"
+              bind:checked={authorizationDetails}
+              disabled={busy || leaving || completing}
+            />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>Request by credential identifier (authorization_details)</span>
+          </label>
+          <p class="muted" id="authorization-details-help">
+            Names the credentials to request in authorization_details, at the issuer's login or with the token request,
+            then requests each credential identifier the issuer grants, or fails when it grants none. Identifiers an
+            issuer grants unasked are used either way.
           </p>
         </div>
       </details>
