@@ -27,6 +27,11 @@ export interface AuthorizationOptions {
   credentialConfigurationIds?: string[]
   /** Proof type to send; defaults to `jwt`, or `attestation` for a configuration that offers only that. */
   proofType?: ProofType
+  /**
+   * Encrypt the credential request and ask for an encrypted credential response (OpenID4VCI 1.0 §10), failing when
+   * the issuer does not support both. Defaults to false; an issuer's `encryption_required` applies regardless.
+   */
+  encrypt?: boolean
 }
 
 /**
@@ -49,6 +54,8 @@ export interface AuthorizationSession {
   resolvedOffer: Record<string, unknown>
   /** The pending exchange `completeAuthorization` appends to; without it, completing starts a new exchange. */
   exchangeId?: string
+  /** `AuthorizationOptions.encrypt`, applied to the credential request `completeAuthorization` sends. */
+  encrypt?: boolean
 }
 
 export interface StartedAuthorization {
@@ -73,6 +80,7 @@ export function toAuthorizationSession(
     dpop: dpop && { alg: dpop.alg, jwk: { ...dpop.jwk.toJson({ includeKid: true }) } },
     // A JSON round trip drops anything a frontend could not persist anyway.
     resolvedOffer: JSON.parse(JSON.stringify(resolvedOffer)) as Record<string, unknown>,
+    ...(options.encrypt && { encrypt: true }),
   }
 }
 

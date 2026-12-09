@@ -94,6 +94,21 @@ export async function getSessionEvents(sessionId: string): Promise<CaptureEvent[
   return json(await fetch(`${baseUrl()}/sessions/${sessionId}/events`))
 }
 
+/** An HTTP request capture-wallet received during a session, as `GET /sessions/<id>/requests` lists it. */
+export interface CaptureRequest {
+  method: string
+  path: string
+  headers: Record<string, unknown>
+  /** The request body; an encrypted credential request appears decrypted. Secrets are redacted. */
+  body: unknown
+  response?: { status: number; content_type?: string }
+}
+
+export async function getSessionRequests(sessionId: string): Promise<CaptureRequest[]> {
+  return (await json<{ requests: CaptureRequest[] }>(await fetch(`${baseUrl()}/sessions/${sessionId}/requests`)))
+    .requests
+}
+
 export interface CaptureIssuer {
   id: string
   credential_issuer: string

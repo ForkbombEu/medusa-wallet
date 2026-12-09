@@ -1,6 +1,7 @@
 import { AskarModule } from '@credo-ts/askar'
 import { Agent, ConsoleLogger, Kms, LogLevel, type X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
+import { getOid4vcDecryptJweCallback, getOid4vcEncryptJweCallback } from '@credo-ts/openid4vc'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
 export const ISSUER_URL = 'https://issuer.medusa.test'
@@ -80,6 +81,29 @@ export class TestIssuer {
       },
     })
     return mdoc.base64Url
+  }
+
+  /**
+   * A P-256 encryption key kept by Askar under `kid`, as an issuer publishes in `credential_request_encryption`: an
+   * implementation of ECDH-ES independent from medusa's.
+   */
+  async encryptionKey(kid: string): Promise<Record<string, unknown>> {
+    const { publicJwk } = await this.agent.kms.createKey({ keyId: kid, type: { kty: 'EC', crv: 'P-256' } })
+    return { ...publicJwk, kid, alg: 'ECDH-ES', use: 'enc' }
+  }
+
+  /** Decrypts a JWE sent to a key of `encryptionKey`, named by the `kid` in its header. */
+  async decrypt(jwe: string): Promise<string> {
+    const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe)
+    if (!result.decrypted) throw new Error('Askar could not decrypt the JWE')
+    return result.payload
+  }
+
+  /** Encrypts `payload` to `jwk` (which needs a `kid`) with ECDH-ES, through Askar. */
+  async encrypt(payload: string, jwk: Record<string, unknown>, enc: 'A128GCM' | 'A256GCM'): Promise<string> {
+    const encrypt = getOid4vcEncryptJweCallback(this.agent.context)
+    const { jwe } = await encrypt({ method: 'jwk', publicJwk: jwk as never, alg: 'ECDH-ES', enc }, payload)
+    return jwe
   }
 
   async close(): Promise<void> {

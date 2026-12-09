@@ -30,6 +30,8 @@ export interface ExchangeRequest {
   headers: Record<string, string>
   body?: string
   encoding?: 'base64'
+  /** The body before medusa encrypted it, when the request was sent as a JWE (credential request encryption). */
+  plaintext?: string
   /** ISO 8601 time the request was sent. */
   at: string
 }
@@ -41,6 +43,8 @@ export interface ExchangeResponse {
   headers: Record<string, string>
   body?: string
   encoding?: 'base64'
+  /** The body as medusa decrypted it, when the answer was a JWE (credential response encryption). */
+  plaintext?: string
   /** ISO 8601 time the response headers arrived. */
   at: string
 }

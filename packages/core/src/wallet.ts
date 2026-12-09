@@ -4,6 +4,7 @@ import { WalletOpenError } from './errors.js'
 import { createExchangeRecorder } from './exchanges/recorder.js'
 import { createExchangeStore } from './exchanges/store.js'
 import type { ExchangeLog } from './exchanges/types.js'
+import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 
@@ -22,7 +23,9 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
   const recorder = createExchangeRecorder(options.platform.dependencies.fetch)
-  const agent = createAgent(options, recorder.fetch)
+  // Above the recorder, so the log keeps credential requests and responses as encrypted on the wire.
+  const encryption = createCredentialEncryption(recorder)
+  const agent = createAgent(options, encryption.fetch)
   try {
     await agent.initialize()
   } catch (cause) {
@@ -31,7 +34,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const store = createExchangeStore(agent)
   return {
     credentials: createCredentialRepository(agent, store, createDeletionNotifier(agent, { recorder, store })),
-    issuance: createIssuance(agent, { recorder, store }),
+    issuance: createIssuance(agent, { recorder, store, encryption }),
     exchanges: {
       list: (filter) => store.list(filter),
       get: (id) => store.get(id),

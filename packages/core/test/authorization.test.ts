@@ -106,7 +106,12 @@ describe('authorization session', () => {
   it('survives a JSON round trip with the DPoP key id and the resolved offer', () => {
     const session = toAuthorizationSession(
       resolvedOffer,
-      { clientId: 'medusa-wallet', redirectUri: DEFAULT_REDIRECT_URI, credentialConfigurationIds: ['pid-sd-jwt'] },
+      {
+        clientId: 'medusa-wallet',
+        redirectUri: DEFAULT_REDIRECT_URI,
+        credentialConfigurationIds: ['pid-sd-jwt'],
+        encrypt: true,
+      },
       'verifier',
       { alg: 'ES256', jwk },
     )
@@ -117,6 +122,7 @@ describe('authorization session', () => {
       credentialIssuer: 'https://issuer.medusa.test',
       credentialConfigurationIds: ['pid-sd-jwt'],
       codeVerifier: 'verifier',
+      encrypt: true,
     })
     const restored = fromAuthorizationSession(persisted)
     expect(restored.resolvedCredentialOffer).toEqual(resolvedOffer)

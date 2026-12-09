@@ -50,6 +50,16 @@ Deleting a credential later can send `credential_deleted`, best effort and only 
 
 `credentials.import` stores a credential obtained outside an issuance flow **without** verifying its signature, issuer trust, validity or status.
 
+### Credential request and response encryption
+
+OpenID4VCI 1.0 §10 lets the wallet encrypt the credential request to a key the issuer publishes (`credential_request_encryption`) and ask for the response encrypted to a key of its own (`credential_response_encryption` in the request), and §8.2 requires an encrypted request whenever the response is to be encrypted. Credo 0.7.5 does neither on the holder side: its `requestCredentials` never passes `credentialResponseEncryption` to `@openid4vc/openid4vci` 0.6.0, which can decrypt a response but not encrypt a request, and Credo's JWE callbacks need key agreement from the KMS, which the browser platform does not offer. So core does it below Credo, in its fetch:
+
+- `issuance/encryption.ts` chooses, per credential request, what to encrypt from the issuer metadata and the `encrypt` option (`planEncryption`), and runs Credo's `requestCredentials` inside a fetch layer that turns each POST to the `credential_endpoint` into a JWE (`application/jwt`) carrying `credential_response_encryption`, then decrypts the `application/jwt` answer and hands Credo plain JSON. Error responses, never encrypted, pass through.
+- `issuance/jwe.ts` is compact JWE with ECDH-ES (direct key agreement, Concat KDF) on P-256 and AES GCM, on WebCrypto, so it runs on both platforms; the response key is a fresh non-extractable WebCrypto key per request. Tests check it against RFC 7518 Appendix C and against Credo's Askar implementation, both ways.
+- The layer sits above the exchange recorder: the log keeps both JWEs as they went over the wire, and the recorder adds the JSON beside them (`plaintext` on the request and the response, `ExchangeRecorder.reveal`).
+
+Credo 0.8.0 (alpha only, on `@openid4vc/openid4vci` 0.9) adds `credentialResponseEncryption: 'required' | 'preferred'` to `requestCredentials` and encrypts the request automatically, with KMS keys. Moving to it would retire this layer but needs key agreement in the browser KMS.
+
 ### Authorization-code flow without a browser
 
 `issuance.startAuthorization(offer)` pushes the authorization request (PAR) and returns the authorization URL plus an `AuthorizationSession`: plain JSON holding the PKCE verifier, the DPoP public key, the `client_id` and `redirect_uri`, and a snapshot of the resolved offer and issuer metadata. A frontend can persist it between the two steps; the DPoP private key stays in the wallet's KMS, so only the wallet that started a session can complete it. When a human step is needed, the frontend shows the URL and passes the URL the browser was redirected to, to `completeAuthorization(session, redirectUrl)`, which exchanges the code and stores the credentials exactly like the pre-authorized flow.
@@ -74,6 +84,7 @@ Both go through Credo's credential binding resolver (`keys/holder-binding.ts`). 
 - **One at a time.** The recorder belongs to the agent and has no way to tell whose request is whose, so core runs exchanges one at a time (a promise-chain mutex): a second issuance started while one runs waits for it.
 - **Storage.** Exchanges are Credo generic records tagged `medusa: exchange` and `kind`, so they live in whatever store the platform provides, with no platform code. A failure to store the log never replaces the flow's own result or error.
 - **Deletion.** Deleting a credential (`credentials.delete`) also deletes the log of every issuance that stored it; `credentials.deleteAll` deletes every credential and every issuance log, those that stored no credential included. Both keep `notification` exchanges, the logs of telling issuers about the deletion. Deleting an exchange (`exchanges.delete`, `exchanges.deleteAll`) leaves its credentials in place. The CLI and the web app both delete through these, so they follow one rule.
+- **Encrypted messages.** A credential request or response encrypted as a JWE (see Credential request and response encryption) is kept as sent, with the JSON medusa encrypted or decrypted in `plaintext` beside its `body`.
 - **In clear.** medusa is a test wallet: the log keeps every header and body verbatim, `Authorization` and `DPoP` headers, access tokens, authorization codes, PKCE verifiers and the credentials themselves. It is as protected as the wallet store (encrypted with the wallet key on Node.js) and readable by anyone holding the wallet; delete exchanges you do not want to keep.
 
 ## Trust
