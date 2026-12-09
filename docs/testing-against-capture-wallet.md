@@ -53,7 +53,7 @@ With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof
 
 ## Automatic per-issuer suite
 
-`packages/core/test/issuers.e2e.test.ts` discovers what to test instead of hardcoding it:
+The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, see [File layout](#file-layout)) discovers what to test instead of hardcoding it:
 
 1. `GET /issuers` lists the issuers. Each entry carries `credential_configuration_ids` and its metadata URLs.
 2. The issuer metadata gives each configuration's format and proof types. The authorization server's `grant_types_supported` gives the flows (`pre_authorized_code`, `authorization_code`).
@@ -113,6 +113,25 @@ capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: 
 - capture-wallet logged `issuance_response_scenario_applied`, for response scenarios
 
 The cases cover offers without `credential_issuer`, `credential_configuration_ids` or grants, with no or undefined configurations, from an issuer without metadata, with a wrong pre-authorized code or an added `tx_code`, and credential responses that are an error, a server error, not JSON, missing or empty `credentials`, an unparseable credential (both formats), or deferred (202 with `transaction_id`). Over the authorization code flow they cover offers without that grant or with a wrong `issuer_state`, and PAR responses that are an error, a server error, not JSON, or missing `request_uri`.
+
+### File layout
+
+The suite is split into files so Vitest runs them in parallel, one process each (the `forks` pool). Every file declares the same `capture-wallet issuers` describe, so test names read as they did in one file. The shared part lives in `packages/core/test/support/issuer-suite.ts`: the discovered combinations and representatives, `useNodeWallet` (a fresh wallet in its own temporary directory per test) and the flows each test runs. Each test creates its own capture-wallet session, so no state crosses files.
+
+| File (`packages/core/test/`)                 | Block                                                          |
+| -------------------------------------------- | -------------------------------------------------------------- |
+| `issuers-pre-authorized-code.e2e.test.ts`    | per-issuer combinations over `pre_authorized_code`             |
+| `issuers-authorization-code.e2e.test.ts`     | per-issuer combinations over `authorization_code`              |
+| `issuers-attestation-proof-type.e2e.test.ts` | attestation proof type                                         |
+| `issuers-session-options-sd-jwt.e2e.test.ts` | session options on the SD-JWT VC representative                |
+| `issuers-session-options-mdoc.e2e.test.ts`   | session options on the mdoc representative                     |
+| `issuers-browser-platform.e2e.test.ts`       | browser platform: receive, delete with notification, encrypted |
+| `issuers-deleting-credential.e2e.test.ts`    | deleting a received credential                                 |
+| `issuers-encryption.e2e.test.ts`             | encryption                                                     |
+| `issuers-credential-identifiers.e2e.test.ts` | credential identifiers                                         |
+| `issuers-misbehaving-issuer.e2e.test.ts`     | misbehaving issuer                                             |
+
+A run's wall time is the slowest file. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Put a new block in its own file when it would make an existing one the slowest.
 
 ## Writing an e2e test
 
