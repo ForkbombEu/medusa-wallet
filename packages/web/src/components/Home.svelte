@@ -6,6 +6,7 @@ import type { GetWallet } from '../lib/wallet.js'
 import ErrorAlert from './ErrorAlert.svelte'
 import Issuances from './Issuances.svelte'
 import PageHero from './PageHero.svelte'
+import Spinner from './Spinner.svelte'
 
 interface Props {
   tab: HomeTab
@@ -150,7 +151,7 @@ function onkeydown(event: KeyboardEvent) {
       {#if rows}
         <Issuances {rows} {getWallet} {notifications} onchange={() => version++} />
       {:else if !error}
-        <p class="muted" role="status">Loading issuances…</p>
+        <p class="muted" role="status"><Spinner />Loading issuances…</p>
       {/if}
     </div>
 

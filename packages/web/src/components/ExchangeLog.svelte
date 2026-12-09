@@ -10,6 +10,7 @@ import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
+import Spinner from './Spinner.svelte'
 
 let { id, getWallet }: { id: string; getWallet: GetWallet } = $props()
 
@@ -105,7 +106,7 @@ function download() {
           <a href={links.issuances}>See all issuances ↗</a>
         </Alert>
       {:else if exchange === undefined}
-        <p class="muted" role="status">Loading the log…</p>
+        <p class="muted" role="status"><Spinner />Loading the log…</p>
       {:else}
         {@render exchangeError()}
         <p class="muted">The wallet sent nothing in this exchange.</p>

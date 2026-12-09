@@ -6,6 +6,7 @@ import { outlinePath } from '../lib/outline.js'
 import ClaimsTable from './ClaimsTable.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import JsonView from './JsonView.svelte'
+import Spinner from './Spinner.svelte'
 
 let { credential, rows }: { credential: Pick<Credential, 'format' | 'raw'>; rows: ClaimRow[] } = $props()
 
@@ -207,7 +208,7 @@ const matchText = {
     {#if error}
       <div class="enc-wide"><ErrorAlert {error} /></div>
     {:else if !anatomy}
-      <p class="muted enc-wide" role="status">Decoding the credential…</p>
+      <p class="muted enc-wide" role="status"><Spinner />Decoding the credential…</p>
     {:else}
       <section class="enc-column enc-encoded" aria-labelledby="enc-encoded-title">
         <div class="enc-heading">

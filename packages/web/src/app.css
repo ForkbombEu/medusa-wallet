@@ -148,6 +148,39 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* --- Loading (DESIGN.md section 10): a plain indigo ring beside the text that names what is loading --- */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: var(--space-2);
+  vertical-align: -0.125em;
+  border: 2px solid var(--brand-primary);
+  border-right-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: spinner-turn 750ms linear infinite;
+}
+/* In a button the gap spaces it, and on an indigo or red fill it takes the label's colour, as indigo would vanish. */
+.btn .spinner {
+  margin-inline-end: 0;
+}
+.btn-primary .spinner,
+.btn-destructive .spinner {
+  border-color: var(--fg-on-primary);
+  border-right-color: transparent;
+}
+@keyframes spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
 .test-table a {
   font-weight: 600;
 }

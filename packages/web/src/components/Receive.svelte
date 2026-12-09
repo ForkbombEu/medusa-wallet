@@ -21,6 +21,7 @@ import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import NotificationWarning from './NotificationWarning.svelte'
 import PageHero from './PageHero.svelte'
+import Spinner from './Spinner.svelte'
 
 interface Props {
   getWallet: GetWallet
@@ -352,7 +353,7 @@ const txHint = $derived.by(() => {
           type="submit"
           disabled={busy || leaving || completing || offerText.trim() === '' || (choosing && chosen.length === 0)}
         >
-          {(busy && !txSpec) || leaving ? 'Receiving…' : 'Receive'}
+          {#if (busy && !txSpec) || leaving}<Spinner />Receiving…{:else}Receive{/if}
         </button>
       </div>
     </form>
@@ -364,8 +365,8 @@ const txHint = $derived.by(() => {
           : `The offer lists ${offer.credentialConfigurations.length} credentials: Receive requests the ones switched on.`}
       </p>
     {/if}
-    {#if leaving}<p class="muted" role="status">Opening the issuer's login…</p>{/if}
-    {#if completing}<p class="muted" role="status">Completing the login with the issuer…</p>{/if}
+    {#if leaving}<p class="muted" role="status"><Spinner />Opening the issuer's login…</p>{/if}
+    {#if completing}<p class="muted" role="status"><Spinner />Completing the login with the issuer…</p>{/if}
 
     {#if noLogin}
       <Alert variant="warning" title="No login waiting">
@@ -395,7 +396,7 @@ const txHint = $derived.by(() => {
         {#if txHint}<p class="muted" id="tx-hint">{txHint}</p>{/if}
         <div class="action-row">
           <button class="btn btn-lg btn-primary" type="submit" disabled={busy || txCode === ''}>
-            {busy ? 'Receiving…' : 'Receive with code'}
+            {#if busy}<Spinner />Receiving…{:else}Receive with code{/if}
           </button>
         </div>
       </form>

@@ -9,6 +9,7 @@ import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 import PageHero from './PageHero.svelte'
+import Spinner from './Spinner.svelte'
 
 interface Props {
   id: string
@@ -153,7 +154,7 @@ async function remove() {
           {/if}
           <div class="action-row">
             <button class="btn btn-md btn-destructive" type="button" disabled={deleting} onclick={remove}>
-              {deleting ? 'Deleting…' : 'Delete issuance'}
+              {#if deleting}<Spinner />Deleting…{:else}Delete issuance{/if}
             </button>
             <button class="btn btn-md btn-outline" type="button" disabled={deleting} onclick={() => (confirming = false)}>
               Cancel
@@ -166,7 +167,7 @@ async function remove() {
         {/if}
       </div>
     {:else if !error}
-      <p class="muted" role="status">Loading issuance…</p>
+      <p class="muted" role="status"><Spinner />Loading issuance…</p>
     {/if}
   </div>
 </section>
