@@ -21,6 +21,23 @@ export function warnUnlinkedSigner(io: Io, checked: CredentialStatus): void {
   )
 }
 
+/**
+ * With `--aggregation`: the Status List Aggregation missing, or not fetched, is a warning; the status stands. Its
+ * request and answer are in the check's exchange.
+ */
+export function warnAggregation(io: Io, checked: CredentialStatus): void {
+  const { aggregation } = checked
+  if (!aggregation) {
+    io.stderr(
+      'warning: no status list aggregation is advertised (no aggregation_uri in the status list, no status_list_aggregation_endpoint in the issuer metadata)\n',
+    )
+  } else if (aggregation.error) {
+    io.stderr(
+      `warning: the status list aggregation could not be fetched: ${aggregation.error.message} (exchanges show ${checked.exchangeId})\n`,
+    )
+  }
+}
+
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
   id,
   format,
@@ -66,9 +83,12 @@ export function registerCredentials(program: Command, io: Io): void {
     .command('status')
     .description("fetch the credential's Token Status List afresh and report its status and who signed the list")
     .argument('<id>', 'credential id')
-    .action(async (id: string) => {
-      const checked = await withWallet(io, flags(), (wallet) => wallet.credentials.checkStatus(id))
+    .option('--aggregation', "also fetch the issuer's Status List Aggregation and list its Status List URIs")
+    .action(async (id: string, options: { aggregation?: boolean }) => {
+      const aggregation = Boolean(options.aggregation)
+      const checked = await withWallet(io, flags(), (wallet) => wallet.credentials.checkStatus(id, { aggregation }))
       warnUnlinkedSigner(io, checked)
+      if (aggregation) warnAggregation(io, checked)
       io.stdout(toJson(checked))
     })
 
