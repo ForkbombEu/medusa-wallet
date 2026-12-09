@@ -16,11 +16,14 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  * - `federation`: resolving the issuer's OpenID Federation trust chain (entity statements). Report only: whatever it
  *   finds, kept in `Exchange.issuerTrust`, the flow goes on.
  * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).
- * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials (e.g. status lists).
+ * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials.
  * - `storage`: storing the received credentials.
  * - `notification`: telling the issuer which credentials were stored (OpenID4VCI notification endpoint). Its error
  *   does not fail the exchange: the credentials are stored already.
- * - `status`: fetching a credential's Status List Token, the only step of a `status` exchange.
+ * - `status`: fetching a credential's Status List Token (and its aggregation), the only step of a `status` exchange;
+ *   in an `issuance` exchange, the check of the received credentials that point at a status list, before any is
+ *   stored. Without `enforceStatus` what it finds wrong is its error, a warning that does not fail the exchange; with
+ *   it, a refused credential fails the step and the exchange with IssuanceError.
  * - `other`: requests made during an exchange outside any of the above.
  */
 export type ExchangeStepName =

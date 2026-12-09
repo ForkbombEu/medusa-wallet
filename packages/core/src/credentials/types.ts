@@ -1,4 +1,26 @@
-import type { StatusReference } from './status-list.js'
+import type { StatusName, StatusReference } from './status-list.js'
+
+/**
+ * What the status check on receipt found, for a credential that points at a Token Status List. Without status
+ * enforced, every problem is one of `warnings` and the credential is stored all the same; with it, the credential was
+ * stored only because its status is VALID and its list breaks no MUST, so only SHOULD-level `warnings` are left.
+ */
+export interface StatusOnReceipt {
+  checkedAt: Date
+  /** Whether status was enforced (`enforceStatus`) when the credential was received. */
+  enforced: boolean
+  /** The status read; absent when none could be established. */
+  status?: StatusName
+  /** The raw value at `idx`. */
+  value?: number
+  /** Whether the list is signed by the key that signed the credential (see `CredentialStatus`). Never a warning. */
+  signerLinkedToIssuer?: boolean
+  /**
+   * A status that is not VALID, each rule the Status List Token or its answer breaks (naming the rule and how hard),
+   * or why no status could be established. Empty when the status is VALID and the list follows every rule.
+   */
+  warnings: string[]
+}
 
 export type CredentialFormat = 'dc+sd-jwt' | 'mso_mdoc'
 
@@ -27,6 +49,8 @@ export interface Credential {
    * `status` claim also stays in `claims`, as issued.
    */
   statusList?: StatusReference
+  /** What the status check on receipt found, when the credential pointed at a status list as it was received. */
+  statusOnReceipt?: StatusOnReceipt
   /** The credential as issued: compact SD-JWT VC or base64url IssuerSigned. */
   raw: string
 }

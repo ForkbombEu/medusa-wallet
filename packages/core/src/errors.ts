@@ -1,3 +1,5 @@
+import type { CredentialStatus } from './credentials/status.js'
+
 /** Base class for every error core throws, so frontends can tell expected failures from bugs. */
 export class MedusaError extends Error {
   override name = 'MedusaError'
@@ -68,6 +70,23 @@ export class StatusCheckError extends MedusaError {
     super(message, errorOptions)
     this.exchangeId = exchangeId
     this.response = response
+  }
+}
+
+/**
+ * Status is enforced (`enforceStatus`) and the credential's status, established from its Status List Token, is not
+ * VALID: INVALID (revoked), SUSPENDED or application-specific. `status` is the whole result of the check, and
+ * `exchangeId` the `status` exchange that logged it.
+ */
+export class StatusNotValidError extends MedusaError {
+  override name = 'StatusNotValidError'
+  readonly exchangeId: string
+
+  constructor(readonly status: CredentialStatus) {
+    super(
+      `Status is enforced, and the credential's status is ${status.status} (0x${status.value.toString(16).padStart(2, '0')}) in ${status.uri} at index ${status.idx}`,
+    )
+    this.exchangeId = status.exchangeId
   }
 }
 
