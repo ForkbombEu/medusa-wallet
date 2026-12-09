@@ -22,5 +22,8 @@
   },
   "web": {
     "proxyUrl": "https://it.proxy.credimi.io/"
+  },
+  "status": {
+    "enforce": false
   }
 }

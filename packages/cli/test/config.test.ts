@@ -22,6 +22,8 @@ describe('config', () => {
       'https://federation.credimi.io',
     ])
     expect(DEFAULT_CONFIG.web.proxyUrl).toBe('https://it.proxy.credimi.io/')
+    // Status is only warned about unless a config or a flag enforces it.
+    expect(DEFAULT_CONFIG.status).toEqual({ enforce: false })
   })
 
   it('keeps the default of each section a file leaves out, and replaces a section it gives as a whole', () => {
@@ -29,6 +31,11 @@ describe('config', () => {
     expect(parseConfig({ federation: { trustAnchors: [anchor] } }, DEFAULT_CONFIG)).toEqual({
       federation: { enabled: true, trustAnchors: [anchor] },
       web: DEFAULT_CONFIG.web,
+      status: DEFAULT_CONFIG.status,
+    })
+    expect(parseConfig({ status: { enforce: true } }, DEFAULT_CONFIG)).toEqual({
+      ...DEFAULT_CONFIG,
+      status: { enforce: true },
     })
     expect(parseConfig({ federation: { enabled: false, trustAnchors: [] } }, DEFAULT_CONFIG).federation).toEqual({
       enabled: false,
@@ -48,6 +55,9 @@ describe('config', () => {
       '"federation.trustAnchors[0]": http://anchor.example is not an https URL',
     ],
     [{ web: { proxyUrl: 1 } }, '"web.proxyUrl" must be a string'],
+    [{ status: { enforce: 'yes' } }, '"status.enforce" must be true or false'],
+    [{ status: {} }, '"status.enforce" must be true or false'],
+    [{ status: { enforce: true, strict: true } }, '"status" has an unknown setting "strict"'],
   ])('refuses %j', (value, message) => {
     expect(() => parseConfig(value, DEFAULT_CONFIG)).toThrow(ConfigError)
     expect(() => parseConfig(value, DEFAULT_CONFIG)).toThrow(message)
@@ -88,6 +98,7 @@ describe('config file', () => {
     const parsed = (trustAnchors: unknown[]) => ({
       federation: { enabled: true, trustAnchors },
       web: DEFAULT_CONFIG.web,
+      status: DEFAULT_CONFIG.status,
     })
     const vars = { MEDUSA_WALLET_DIR: dir }
 
@@ -114,7 +125,11 @@ describe('config file', () => {
     await writeFile(file, JSON.stringify({ federation: { trustAnchors: [anchor] } }))
 
     const { config } = await loadConfig(io({ MEDUSA_WALLET_DIR: dir }), { configFile: file })
-    expect(config).toEqual({ federation: { enabled: true, trustAnchors: [anchor] }, web: DEFAULT_CONFIG.web })
+    expect(config).toEqual({
+      federation: { enabled: true, trustAnchors: [anchor] },
+      web: DEFAULT_CONFIG.web,
+      status: DEFAULT_CONFIG.status,
+    })
   })
 
   it('names the file it read on stderr, before the result; nothing with the defaults only', async () => {

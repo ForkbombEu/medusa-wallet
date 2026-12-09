@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CredentialStatus } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { warnAggregation, warnUnlinkedSigner } from '../src/commands/credentials.js'
+import { warnAggregation, warnNotValid, warnUnlinkedSigner } from '../src/commands/credentials.js'
 import type { Io } from '../src/io.js'
 import { runCli } from './support/run-cli.js'
 
@@ -84,7 +84,10 @@ describe('credentials status', () => {
     const result = await runCli(['--insecure-http', 'credentials', 'status', id], env)
 
     expect(result.code).toBe(0)
-    expect(result.stderr).toMatch(/^warning: the status list is not signed by the credential's issuer key: [\w-]+\n$/)
+    // Reported, and warned about: a status that is not VALID never fails the check.
+    expect(result.stderr).toMatch(
+      /^warning: the credential's status is INVALID \(0x01\)\nwarning: the status list is not signed by the credential's issuer key: [\w-]+\n$/,
+    )
     const printed = JSON.parse(result.stdout) as Record<string, unknown>
     expect(printed).toMatchObject({
       credentialId: id,
@@ -139,6 +142,29 @@ describe('credentials status', () => {
     )
     const listed = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout)
     expect(listed).toMatchObject([{ kind: 'status', status: 'failed', counterparty: uri }])
+  })
+
+  it('fails a status that is not VALID with --enforce-status or the config, unless --no-enforce-status', async () => {
+    const id = await imported({ status_list: { uri, idx: 1 } })
+    const token = await statusListToken(uri, [0, 1])
+    answer = () => ({ status: 200, body: token })
+    const refused =
+      /^error: StatusNotValidError: Status is enforced, and the credential's status is INVALID \(0x01\) in http:[^ ]+ at index 1 \(exchanges show [\w-]+\)\n$/
+
+    const flagged = await runCli(['--insecure-http', '--enforce-status', 'credentials', 'status', id], env)
+    expect(flagged).toMatchObject({ code: 1, stdout: '' })
+    expect(flagged.stderr).toMatch(refused)
+
+    const config = join(dir, 'enforce.json')
+    await writeFile(config, JSON.stringify({ status: { enforce: true } }))
+    const configured = await runCli(['--insecure-http', '--config-file', config, 'credentials', 'status', id], env)
+    expect(configured.code).toBe(1)
+    expect(configured.stderr).toMatch(new RegExp(`^config: ${config}\n${refused.source.slice(1)}`))
+
+    const relaxed = ['--insecure-http', '--config-file', config, '--no-enforce-status', 'credentials', 'status', id]
+    expect(await runCli(relaxed, env)).toMatchObject({ code: 0 })
+    const listed = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout)
+    expect(listed.map(({ status }: { status: string }) => status)).toEqual(['succeeded', 'failed', 'failed'])
   })
 
   it('refuses a plain-http list without --insecure-http, and a credential with no reference', async () => {
@@ -198,5 +224,24 @@ describe('warnAggregation', () => {
       aggregation: { source: 'status_list', uri: 'https://a.test/', statusLists: [] },
     } as unknown as CredentialStatus)
     expect(lines).toEqual(['warning: the status list aggregation could not be fetched: down (exchanges show ex-1)\n'])
+  })
+})
+
+describe('warnNotValid', () => {
+  it('warns about every status but VALID, with its raw value', () => {
+    const lines: string[] = []
+    const io = { stderr: (text: string) => lines.push(text) } as unknown as Io
+    warnNotValid(io, { status: 'VALID', value: 0, warnings: [] } as unknown as CredentialStatus)
+    warnNotValid(io, { status: 'SUSPENDED', value: 2, warnings: [] } as unknown as CredentialStatus)
+    warnNotValid(io, {
+      status: 'APPLICATION_SPECIFIC',
+      value: 12,
+      warnings: ['the Status List Token expired at 2026-01-01T00:00:00.000Z'],
+    } as unknown as CredentialStatus)
+    expect(lines).toEqual([
+      "warning: the credential's status is SUSPENDED (0x02)\n",
+      "warning: the credential's status is APPLICATION_SPECIFIC (0x0c)\n",
+      'warning: the Status List Token expired at 2026-01-01T00:00:00.000Z\n',
+    ])
   })
 })

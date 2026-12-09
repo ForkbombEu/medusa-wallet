@@ -7,7 +7,8 @@ import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/c
  * ```json
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
- *   "web": { "proxyUrl": "https://…/" }
+ *   "web": { "proxyUrl": "https://…/" },
+ *   "status": { "enforce": false }
  * }
  * ```
  *
@@ -22,6 +23,10 @@ export interface Config {
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
+  status: {
+    /** Enforce credential status as the Token Status List draft has a relying party do (core `enforceStatus`). */
+    enforce: boolean
+  }
 }
 
 /** A config file that is not one, with the reason. */
@@ -60,19 +65,28 @@ function webSection(value: unknown): Config['web'] {
   return { proxyUrl: value.proxyUrl }
 }
 
+function statusSection(value: unknown): Config['status'] {
+  if (!isObject(value)) throw new ConfigError('"status" must be an object')
+  onlyKeys(value, ['enforce'], '"status"')
+  if (typeof value.enforce !== 'boolean') throw new ConfigError('"status.enforce" must be true or false')
+  return { enforce: value.enforce }
+}
+
 /**
  * Reads `value`, a parsed config file, over `base`: each section it gives replaces that of `base` as a whole. Throws
  * ConfigError, with the reason, when it is not a config.
  */
 export function parseConfig(value: unknown, base: Config | undefined, { allowInsecureHttp = false } = {}): Config {
   if (!isObject(value)) throw new ConfigError('a config is a JSON object')
-  onlyKeys(value, ['federation', 'web'], 'the config')
+  onlyKeys(value, ['federation', 'web', 'status'], 'the config')
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
+  const status = value.status === undefined ? base?.status : statusSection(value.status)
   if (!web) throw new ConfigError('the config has no "web"')
-  return { federation, web }
+  if (!status) throw new ConfigError('the config has no "status"')
+  return { federation, web, status }
 }
 
 const require = createRequire(import.meta.url)

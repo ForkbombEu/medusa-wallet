@@ -97,7 +97,8 @@ export function reportTrust(io: Io, exchange: Exchange | undefined): void {
 
 /**
  * What core left on the issuance exchange that stored `credentials`, on stderr: the issuer's federation trust, then
- * a notification that failed, which does not fail the issuance either.
+ * what the status check on receipt warned about, then a notification that failed; neither of the last two fails the
+ * issuance.
  */
 export async function reportIssuance(io: Io, wallet: Wallet, credentials: Credential[]): Promise<void> {
   const [first] = credentials
@@ -106,8 +107,11 @@ export async function reportIssuance(io: Io, wallet: Wallet, credentials: Creden
     const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((exchange) => exchange.credentialIds.includes(first.id))
     reportTrust(io, stored)
-    const failed = stored?.steps.find((step) => step.name === 'notification')?.error
-    if (stored && failed) io.stderr(unnotified(failed.message, stored.id))
+    if (!stored) return
+    const status = stored.steps.find((step) => step.name === 'status')?.error
+    if (status) io.stderr(`warning: status: ${status.message} (exchanges show ${stored.id})\n`)
+    const failed = stored.steps.find((step) => step.name === 'notification')?.error
+    if (failed) io.stderr(unnotified(failed.message, stored.id))
   } catch {
     // Nothing to report, then: the credentials are stored either way.
   }
