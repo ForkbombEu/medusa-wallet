@@ -10,17 +10,47 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 
 ## Configuration
 
-| Setting            | Source                                               | Default                                 |
-| ------------------ | ---------------------------------------------------- | --------------------------------------- |
-| Wallet key         | `MEDUSA_WALLET_KEY` (environment only)               | required                                |
-| Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`          | `~/.medusa-wallet`                      |
-| Plain-http issuers | `--insecure-http`                                    | off                                     |
-| Issuer trust check | `--no-federation` turns it off                       | on                                      |
-| Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable | `https://federation.credimi.io`, pinned |
+| Setting            | Source                                                                                 | Default                                 |
+| ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------- |
+| Wallet key         | `MEDUSA_WALLET_KEY` (environment only)                                                 | required                                |
+| Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`                                            | `~/.medusa-wallet`                      |
+| Plain-http issuers | `--insecure-http`                                                                      | off                                     |
+| Config file        | `--config-file <file>` or `MEDUSA_WALLET_CONFIG`                                       | none: `packages/config/defaults.json`   |
+| Issuer trust check | `--no-federation` turns it off; config `federation.enabled`                            | on                                      |
+| Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable; config `federation.trustAnchors` | `https://federation.credimi.io`, pinned |
 
 The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
 
-The federation settings are flags on each command, like the others: the CLI keeps no settings file. With none, the issuer trust check resolves chains to the default federation, `https://federation.credimi.io`, whose JWKS the CLI pins (`packages/config/defaults.json`). `--trust-anchor` configures the anchors instead: given once or more, its anchors replace the default, so to keep the Credimi federation next to another, give both. Each is an entity identifier and a file holding its public JWKS (`{ "keys": [...] }`, EC or RSA keys with a `kid`, no private key). The check never fetches an anchor's keys, since a fetched key would trust whoever answers: get the JWKS from the federation's operator, or with `trust-anchor fetch` (below), checking its key thumbprints with the operator. Of two anchors with the same entity identifier the last wins. `--no-federation` skips the check: no federation request, no `federation` step, no `trust:` line; with `--trust-anchor` it is a usage error. A bad value, an unreadable file or a JWKS that is not one is a usage error (exit `2`). There is no environment variable for either.
+### Config file
+
+The federation comes from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. A user config file, named by `--config-file <file>` or else `MEDUSA_WALLET_CONFIG`, has the same format:
+
+```json
+{
+  "federation": {
+    "enabled": true,
+    "trustAnchors": [
+      {
+        "entityId": "https://federation.example",
+        "jwks": { "keys": [{ "kty": "EC", "kid": "…", "crv": "P-256", "x": "…", "y": "…" }] }
+      }
+    ]
+  },
+  "web": { "proxyUrl": "https://proxy.example/" }
+}
+```
+
+- Every section is optional. A section the file gives replaces the default's **as a whole**: a `federation` section with one anchor trusts that anchor only, and nothing of the default federation is kept.
+- `federation.trustAnchors` (required in the section): the anchors, each an entity identifier (https; http too with `--insecure-http`) and its public JWKS, EC or RSA keys with a `kid` and no private key. An empty list checks no issuer.
+- `federation.enabled` (optional, `true`): `false` skips the check.
+- `web.proxyUrl` (a string): the web app's CORS proxy; the CLI reads it for nothing.
+- Any other key is an error. A file that cannot be read, is not JSON or is not a config is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet.
+
+The CLI keeps no config file of its own and never writes one: set `MEDUSA_WALLET_CONFIG` in the shell to use one every time.
+
+### Federation flags
+
+The flags decide over any config. `--trust-anchor` gives the anchors: given once or more, its anchors replace the configured ones as a whole, defaults included, so to keep the Credimi federation next to another, give both. Each is an entity identifier and a file holding its public JWKS (`{ "keys": [...] }`, EC or RSA keys with a `kid`, no private key). The check never fetches an anchor's keys, since a fetched key would trust whoever answers: get the JWKS from the federation's operator, or with `trust-anchor fetch` (below), checking its key thumbprints with the operator. Of two anchors with the same entity identifier the last wins. `--no-federation` skips the check: no federation request, no `federation` step, no `trust:` line; with `--trust-anchor` it is a usage error. Neither flag has an environment variable. A bad value, an unreadable file or a JWKS that is not one is a usage error (exit `2`).
 
 ## Commands
 

@@ -101,6 +101,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Fetch a federation anchor's keys     | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                |
 | Use another federation               | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
 | Skip the issuer trust check          | `task run -- --no-federation receive '…'`                                                 |
+| Use a config file                    | `MEDUSA_WALLET_CONFIG=medusa.json task run -- receive '…'` (or `--config-file`)           |
 | See the issuer's federation trust    | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)   |
 | List credentials                     | `task run -- credentials list`                                                            |
 | Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
