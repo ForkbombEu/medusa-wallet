@@ -39,17 +39,18 @@ Offers are accepted by value or by reference, with the schemes `openid-credentia
 
 `receive` picks the flow from the offer's grants: the pre-authorized code flow when the offer has that grant, otherwise the authorization code flow (PAR, PKCE `S256`, DPoP). Any authorization option below selects the authorization code flow even when the offer has both grants.
 
-| Option                 | Flow               | Effect                                                                                                                |
-| ---------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `--tx-code <code>`     | pre-authorized     | transaction code, when the offer requires one                                                                         |
-| `--config <id...>`     | both               | request only these credential configuration ids                                                                       |
-| `--proof-type <type>`  | both               | `jwt` or `attestation` (see Proof types below); default `jwt`, or `attestation` when a configuration offers only that |
-| `--encrypt`            | both               | encrypt the credential request and ask for an encrypted credential response (see Encryption below)                    |
-| `--manual-login`       | authorization code | print the login URL to stderr, then read the URL the browser was redirected to from stdin                             |
-| `--start`              | authorization code | print `{ "authorizationUrl": … }` on stdout and keep the session for `--complete`                                     |
-| `--complete <url>`     | authorization code | finish the pending `--start` with the URL the browser was redirected to; takes no offer                               |
-| `--redirect-uri <uri>` | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                                                |
-| `--client-id <id>`     | authorization code | OAuth `client_id`, default `medusa-wallet`                                                                            |
+| Option                    | Flow               | Effect                                                                                                                     |
+| ------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `--tx-code <code>`        | pre-authorized     | transaction code, when the offer requires one                                                                              |
+| `--config <id...>`        | both               | request only these credential configuration ids                                                                            |
+| `--proof-type <type>`     | both               | `jwt` or `attestation` (see Proof types below); default `jwt`, or `attestation` when a configuration offers only that      |
+| `--encrypt`               | both               | encrypt the credential request and ask for an encrypted credential response (see Encryption below)                         |
+| `--authorization-details` | both               | send `authorization_details` and request each `credential_identifier` the issuer grants (see Credential identifiers below) |
+| `--manual-login`          | authorization code | print the login URL to stderr, then read the URL the browser was redirected to from stdin                                  |
+| `--start`                 | authorization code | print `{ "authorizationUrl": … }` on stdout and keep the session for `--complete`                                          |
+| `--complete <url>`        | authorization code | finish the pending `--start` with the URL the browser was redirected to; takes no offer                                    |
+| `--redirect-uri <uri>`    | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                                                     |
+| `--client-id <id>`        | authorization code | OAuth `client_id`, default `medusa-wallet`                                                                                 |
 
 Without `--manual-login` or `--start`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` or `--start` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it.
 
@@ -81,7 +82,7 @@ task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&c
 
 When the issuer has a notification endpoint, `receive` and `receive --complete` tell it each credential was stored (`credential_accepted`; see `docs/architecture.md`, Notification). A notification that fails does not fail the command: the credentials are stored, stdout prints them, the exit code is `0`, and stderr says `warning: the issuer was not notified: <message> (exchanges show <id>)`, naming the exchange whose `notification` step holds the request and the answer.
 
-`--start` keeps one pending authorization, `<wallet-dir>/pending-authorization.json` (mode 0600). A second `--start` replaces it, with a warning on stderr. `--complete` takes `--redirect-uri`, `--client-id`, `--config`, `--proof-type` and `--encrypt` from it, so they go with `--start`. A URL that is not a redirect to the session's `redirect_uri` is a usage error and leaves the session pending; any other outcome spends the code and deletes the file. `--manual-login` cannot be combined with `--start` or `--complete`, nor `--tx-code` with either.
+`--start` keeps one pending authorization, `<wallet-dir>/pending-authorization.json` (mode 0600). A second `--start` replaces it, with a warning on stderr. `--complete` takes `--redirect-uri`, `--client-id`, `--config`, `--proof-type`, `--encrypt` and `--authorization-details` from it, so they go with `--start`. A URL that is not a redirect to the session's `redirect_uri` is a usage error and leaves the session pending; any other outcome spends the code and deletes the file. `--manual-login` cannot be combined with `--start` or `--complete`, nor `--tx-code` with either.
 
 The file holds what `AuthorizationSession` holds: the PKCE code verifier, useful only with this session's code and only until the token request; the DPoP public key, whose private key stays in the encrypted wallet store; the `client_id`, `redirect_uri` and the resolved offer. Nothing in it can obtain a credential without the wallet key.
 
@@ -91,6 +92,14 @@ The file holds what `AuthorizationSession` holds: the PKCE code verifier, useful
 
 ```sh
 task run -- receive "$OFFER" --encrypt
+```
+
+### Credential identifiers
+
+`--authorization-details` names the requested configurations (`--config`, or every offered one) as `authorization_details` of type `openid_credential` (OpenID4VCI 1.0 §5.1.1): in the PAR request of the authorization code flow, with `--start` too, or in the token request of the pre-authorized flow. The token response then grants `credential_identifiers` per configuration, and medusa sends one credential request per identifier, carrying `credential_identifier` and no `credential_configuration_id` (§8.2), and stores every credential. When the token response grants none for a requested configuration, `receive` exits with `1` and `IssuanceError` before any credential request. Without the option, medusa still uses identifiers an issuer grants unasked, as §8.2 requires. `exchanges show` prints `authorization_details` in the PAR or token form body, `credential_identifiers` in the token response and `credential_identifier` in each credential request.
+
+```sh
+task run -- receive "$OFFER" --authorization-details
 ```
 
 ## Exchange log

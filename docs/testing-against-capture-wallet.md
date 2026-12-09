@@ -100,7 +100,7 @@ Every capture-wallet issuer advertises `credential_request_encryption` (a P-256 
 
 ### Credential identifiers
 
-capture-wallet accepts `authorization_details` at PAR and at the token endpoint, and its token response then grants `credential_identifiers`. The suite's `credential identifiers` block receives each representative configuration with `authorizationDetails` over both flows. Beyond the base assertions it checks medusa's log (`authorization_details` naming the configuration in the PAR form body for the authorization code flow, in the token form body for the pre-authorized one; the token response granting one `credential_identifier` for it) and, from `GET /sessions/<id>/requests`, that capture-wallet received a single credential request carrying that `credential_identifier` and no `credential_configuration_id`.
+capture-wallet accepts `authorization_details` at PAR and at the token endpoint, and its token response then grants `credential_identifiers`. The suite's `credential identifiers` block receives each representative configuration with `authorizationDetails` over both flows. Beyond the base assertions it checks medusa's log (`authorization_details` naming the configuration in the PAR form body for the authorization code flow, in the token form body for the pre-authorized one; the token response granting one `credential_identifier` for it) and, from `GET /sessions/<id>/requests`, that capture-wallet received a single credential request carrying that `credential_identifier` and no `credential_configuration_id`. The CLI suite runs `receive --authorization-details` and `receive --start --authorization-details` then `--complete`.
 
 ### Misbehaving issuer
 

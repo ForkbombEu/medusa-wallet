@@ -58,6 +58,7 @@ describe('receive modes', () => {
     expect(receiveMode(uri, {})).toEqual({ mode: 'receive', offer: uri })
     expect(receiveMode(uri, { manualLogin: true })).toEqual({ mode: 'receive', offer: uri })
     expect(receiveMode(uri, { encrypt: true })).toEqual({ mode: 'receive', offer: uri })
+    expect(receiveMode(uri, { authorizationDetails: true })).toEqual({ mode: 'receive', offer: uri })
     expect(
       receiveMode(uri, { start: true, redirectUri: 'https://wallet.medusa.test/cb', config: ['pid'], encrypt: true }),
     ).toEqual({
@@ -77,6 +78,12 @@ describe('receive modes', () => {
     ['--complete with --config', undefined, { complete: redirect, config: ['pid'] }, /--start/],
     ['--complete with --proof-type', undefined, { complete: redirect, proofType: 'attestation' }, /--start/],
     ['--complete with --encrypt', undefined, { complete: redirect, encrypt: true }, /--start/],
+    [
+      '--complete with --authorization-details',
+      undefined,
+      { complete: redirect, authorizationDetails: true },
+      /--start/,
+    ],
     ['no offer', undefined, {}, /missing the offer/],
   ])('refuses %s', (_name, offer, flags, message) => {
     expect(() => receiveMode(offer, flags)).toThrow(UsageError)

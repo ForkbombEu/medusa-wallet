@@ -244,6 +244,73 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(Object.keys((await credentialRequestBody()).proofs ?? {})).toEqual(['attestation'])
   })
 
+  // What capture-wallet received at its credential endpoint, and the token answer medusa logged.
+  async function identifierEvidence(sessionId: string) {
+    const credentialRequests = (await getSessionRequests(sessionId)).filter((candidate) =>
+      candidate.path.endsWith('/credential'),
+    )
+    const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
+    const messages = shown.steps.flatMap((step) => step.messages)
+    const token = messages.find((message) => message.request.url.endsWith('/token'))
+    const granted = (
+      JSON.parse(token?.response?.body ?? '{}') as {
+        authorization_details?: Array<{ credential_identifiers?: string[] }>
+      }
+    ).authorization_details
+    return { credentialRequests, messages, granted }
+  }
+
+  it('sends authorization_details with --authorization-details and requests the credential_identifier', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'pre_authorized_code',
+    })
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink, '--authorization-details'], env)
+    expect(received.stderr).toBe('')
+    expect(received.code).toBe(0)
+    expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
+
+    const { credentialRequests, messages, granted } = await identifierEvidence(session.session_id)
+    expect(messages.find((message) => message.request.url.endsWith('/token'))?.request.body).toContain(
+      'authorization_details=',
+    )
+    const [identifier] = granted?.[0]?.credential_identifiers ?? []
+    expect(identifier).toEqual(expect.any(String))
+    expect(credentialRequests).toMatchObject([{ body: { credential_identifier: identifier } }])
+    expect(credentialRequests[0]?.body).not.toHaveProperty('credential_configuration_id')
+  })
+
+  it('keeps --authorization-details from --start to --complete', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'authorization_code',
+    })
+
+    const started = await runCli([...httpFlags, 'receive', session.deeplink, '--start', '--authorization-details'], env)
+    expect(started.code).toBe(0)
+    let redirectUrl = (JSON.parse(started.stdout) as { authorizationUrl: string }).authorizationUrl
+    while (!redirectUrl.startsWith(DEFAULT_REDIRECT_URI)) {
+      const response = await fetch(redirectUrl, { redirect: 'manual' })
+      redirectUrl = new URL(response.headers.get('location') ?? '', redirectUrl).toString()
+    }
+
+    const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
+    expect(completed.stderr).toBe('')
+    expect(completed.code).toBe(0)
+    const { credentialRequests, messages, granted } = await identifierEvidence(session.session_id)
+    expect(messages.find((message) => message.request.url.endsWith('/par'))?.request.body).toContain(
+      'authorization_details=',
+    )
+    const [identifier] = granted?.[0]?.credential_identifiers ?? []
+    expect(identifier).toEqual(expect.any(String))
+    expect(credentialRequests).toMatchObject([{ body: { credential_identifier: identifier } }])
+    expect(credentialRequests[0]?.body).not.toHaveProperty('credential_configuration_id')
+  })
+
   it('refuses --proof-type attestation for a configuration that offers only jwt proofs', async () => {
     const session = await createIssuanceSession({
       issuer_configuration_id: 'eu-pid-jwt-proof-only',
