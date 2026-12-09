@@ -18,6 +18,7 @@ import {
   TxCodeRequiredError,
   type Wallet,
 } from '../src/index.js'
+import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
@@ -348,7 +349,8 @@ describe('exchange log storage failure', () => {
     await platform.prepare?.()
     const recorder = createExchangeRecorder(platform.dependencies.fetch)
     const encryption = createCredentialEncryption(recorder)
-    const agent = createAgent({ platform }, encryption.fetch)
+    const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
+    const agent = createAgent({ platform }, authorizationDetails.fetch)
     await agent.initialize()
     const broken = new Error('storage is down')
     const store = {
@@ -357,7 +359,7 @@ describe('exchange log storage failure', () => {
       },
     } as unknown as ExchangeStore
     try {
-      const issuance = createIssuance(agent, { recorder, store, encryption })
+      const issuance = createIssuance(agent, { recorder, store, encryption, authorizationDetails })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
       await expect(issuance.receivePreAuthorized(offer)).rejects.toThrow(/^Token request failed/)
 

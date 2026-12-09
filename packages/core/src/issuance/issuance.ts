@@ -19,6 +19,14 @@ import {
   type StartedAuthorization,
   toAuthorizationSession,
 } from './authorization.js'
+import {
+  type AuthorizationDetailsFetch,
+  authorizationDetailsFor,
+  credentialIdentifiers,
+  planCredentialRequests,
+  type RequestRewrite,
+  withAuthorizationDetails,
+} from './authorization-details.js'
 import { type CredentialEncryption, planEncryption } from './encryption.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
@@ -31,6 +39,8 @@ export interface ReceivePreAuthorizedOptions {
   proofType?: ProofType
   /** As `AuthorizationOptions.encrypt`: encrypt the credential request and ask for an encrypted response. */
   encrypt?: boolean
+  /** As `AuthorizationOptions.authorizationDetails`, sent with the token request (OpenID4VCI 1.0 §6.1). */
+  authorizationDetails?: boolean
 }
 
 export interface Issuance {
@@ -77,6 +87,8 @@ export interface IssuanceExchanges {
   store: ExchangeStore
   /** The wallet's fetch layer that encrypts credential requests. */
   encryption: CredentialEncryption
+  /** The wallet's fetch layer that adds `authorization_details` and `credential_identifier` to requests. */
+  authorizationDetails: AuthorizationDetailsFetch
 }
 
 /**
@@ -86,7 +98,7 @@ export interface IssuanceExchanges {
  */
 export function createIssuance(
   agent: MedusaAgent,
-  { recorder, store: exchanges, encryption }: IssuanceExchanges,
+  { recorder, store: exchanges, encryption, authorizationDetails: details }: IssuanceExchanges,
 ): Issuance {
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
@@ -151,6 +163,32 @@ export function createIssuance(
 
   type CredoOffer = ReturnType<typeof credoOfferFor>
   type Token = Awaited<ReturnType<typeof holder.requestToken>>
+  type CredentialResponse = Awaited<ReturnType<typeof holder.requestCredentials>>
+  /** What the credential requests of one issuance returned, together. */
+  interface Issued {
+    credentials: CredentialResponse['credentials']
+    deferredCredentials: CredentialResponse['deferredCredentials']
+    dpop: CredentialResponse['dpop'] | undefined
+  }
+
+  /**
+   * `authorization_details` for the requested configurations, added to the form body of a POST to one of the
+   * authorization servers' `endpoint`s.
+   */
+  function authorizationDetailsRewrite(
+    resolvedCredentialOffer: CredoOffer,
+    credentialConfigurationIds: string[] | undefined,
+    endpoint: 'token_endpoint' | 'pushed_authorization_request_endpoint',
+  ): Extract<RequestRewrite, { kind: 'authorization_details' }> {
+    const requested = credentialConfigurationIds ?? Object.keys(resolvedCredentialOffer.offeredCredentialConfigurations)
+    return {
+      kind: 'authorization_details',
+      endpoints: resolvedCredentialOffer.metadata.authorizationServers
+        .map((server) => server[endpoint])
+        .filter((url) => url !== undefined),
+      authorizationDetails: authorizationDetailsFor(requested),
+    }
+  }
 
   // Shared by both grants: the credential request and what medusa accepts as its outcome.
   async function requestAndStore(
@@ -162,28 +200,56 @@ export function createIssuance(
       clientId?: string
       proofType?: ProofType
       encrypt?: boolean
+      authorizationDetails?: boolean
     },
   ): Promise<Credential[]> {
-    const response = await recorder.step('issuance', async () => {
-      const plan = planEncryption(resolvedCredentialOffer.metadata.credentialIssuer, options.encrypt === true)
-      try {
-        return await encryption.during(plan, () =>
-          holder.requestCredentials({
-            resolvedCredentialOffer,
-            accessToken: token.accessToken,
-            ...(token.cNonce !== undefined && { cNonce: token.cNonce }),
-            ...(token.dpop !== undefined && { dpop: token.dpop }),
-            ...(options.clientId !== undefined && { clientId: options.clientId }),
-            ...(options.credentialConfigurationIds && {
-              credentialConfigurationIds: options.credentialConfigurationIds,
-            }),
-            allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-            credentialBindingResolver: p256JwkBinding(attester, options.proofType),
-          }),
-        )
-      } catch (cause) {
-        throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
+    const response = await recorder.step('issuance', async (): Promise<Issued> => {
+      const { metadata, offeredCredentialConfigurations } = resolvedCredentialOffer
+      const plan = planEncryption(metadata.credentialIssuer, options.encrypt === true)
+      const targets = planCredentialRequests(
+        options.credentialConfigurationIds,
+        Object.keys(offeredCredentialConfigurations),
+        credentialIdentifiers(token.accessTokenResponse),
+        options.authorizationDetails === true,
+      )
+      const issued: Issued = { credentials: [], deferredCredentials: [], dpop: token.dpop }
+      let cNonce = token.cNonce
+      for (const { credentialConfigurationIds, credentialIdentifier } of targets) {
+        const rewrite: RequestRewrite | undefined = credentialIdentifier
+          ? {
+              kind: 'credential_identifier',
+              credentialEndpoint: metadata.credentialIssuer.credential_endpoint,
+              credentialIdentifier,
+            }
+          : undefined
+        let response: CredentialResponse
+        try {
+          response = await details.during(rewrite, () =>
+            encryption.during(plan, () =>
+              holder.requestCredentials({
+                resolvedCredentialOffer,
+                accessToken: token.accessToken,
+                ...(cNonce !== undefined && { cNonce }),
+                ...(issued.dpop !== undefined && { dpop: issued.dpop }),
+                ...(options.clientId !== undefined && { clientId: options.clientId }),
+                ...(credentialConfigurationIds && { credentialConfigurationIds }),
+                allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
+                credentialBindingResolver: p256JwkBinding(attester, options.proofType),
+              }),
+            ),
+          )
+        } catch (cause) {
+          throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), {
+            cause,
+          })
+        }
+        // The next request carries the nonces this one moved on.
+        cNonce = response.cNonce
+        issued.dpop = response.dpop ?? issued.dpop
+        issued.credentials.push(...response.credentials)
+        issued.deferredCredentials.push(...response.deferredCredentials)
       }
+      return issued
     })
 
     const credentials: Credential[] = []
@@ -217,8 +283,6 @@ export function createIssuance(
     return credentials
   }
 
-  type CredentialResponse = Awaited<ReturnType<typeof holder.requestCredentials>>
-
   /**
    * Tells the issuer's notification endpoint (OpenID4VCI 1.0 Section 11) what became of each credential response
    * that carries a `notification_id`: the first `stored` were stored (`credential_accepted`), the rest were not
@@ -228,7 +292,7 @@ export function createIssuance(
   async function notify(
     resolvedCredentialOffer: CredoOffer,
     token: Token,
-    response: CredentialResponse,
+    response: Issued,
     stored: number,
   ): Promise<void> {
     const { metadata } = resolvedCredentialOffer
@@ -270,12 +334,21 @@ export function createIssuance(
 
     return recorder.step('authorization', async () => {
       let request: Awaited<ReturnType<typeof holder.resolveOpenId4VciAuthorizationRequest>>
+      const rewrite = options.authorizationDetails
+        ? authorizationDetailsRewrite(
+            resolvedCredentialOffer,
+            options.credentialConfigurationIds,
+            'pushed_authorization_request_endpoint',
+          )
+        : undefined
       try {
-        request = await holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
-          clientId: sessionOptions.clientId,
-          redirectUri: sessionOptions.redirectUri,
-          ...(scope && { scope }),
-        })
+        request = await details.during(rewrite, () =>
+          holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
+            clientId: sessionOptions.clientId,
+            redirectUri: sessionOptions.redirectUri,
+            ...(scope && { scope }),
+          }),
+        )
       } catch (cause) {
         throw new IssuanceError(`Authorization request failed: ${errorMessage(cause)}`, issuerResponse(cause), {
           cause,
@@ -288,7 +361,9 @@ export function createIssuance(
         )
       }
       return {
-        authorizationUrl: request.authorizationRequestUrl,
+        authorizationUrl: rewrite
+          ? withAuthorizationDetails(request.authorizationRequestUrl, rewrite.authorizationDetails)
+          : request.authorizationRequestUrl,
         session: toAuthorizationSession(resolvedCredentialOffer, sessionOptions, request.codeVerifier, request.dpop),
       }
     })
@@ -359,12 +434,17 @@ export function createIssuance(
         }
         if (preAuthorized.txCode && options.txCode === undefined) throw new TxCodeRequiredError(preAuthorized.txCode)
 
+        const rewrite = options.authorizationDetails
+          ? authorizationDetailsRewrite(resolvedCredentialOffer, options.credentialConfigurationIds, 'token_endpoint')
+          : undefined
         const token = await recorder.step('authorization', async () => {
           try {
-            return await holder.requestToken({
-              resolvedCredentialOffer,
-              ...(options.txCode !== undefined && { txCode: options.txCode }),
-            })
+            return await details.during(rewrite, () =>
+              holder.requestToken({
+                resolvedCredentialOffer,
+                ...(options.txCode !== undefined && { txCode: options.txCode }),
+              }),
+            )
           } catch (cause) {
             throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
           }
