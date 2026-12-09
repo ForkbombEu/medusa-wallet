@@ -70,7 +70,7 @@ describe('config file', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-config-'))
-    file = join(dir, 'config.json')
+    file = join(dir, 'user.json')
     jwksFile = join(dir, 'jwks.json')
     await writeFile(jwksFile, JSON.stringify(other.jwks))
     env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
@@ -79,16 +79,64 @@ describe('config file', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  it('is the defaults without one, else --config-file, else MEDUSA_WALLET_CONFIG', async () => {
-    await writeFile(file, JSON.stringify({ federation: { trustAnchors: [anchor] } }))
-    const fromFile = { federation: { enabled: true, trustAnchors: [anchor] }, web: DEFAULT_CONFIG.web }
+  it('reads one file: --config-file, else MEDUSA_WALLET_CONFIG, else <wallet-dir>/config.json, else none', async () => {
+    const walletDirFile = join(dir, 'config.json')
+    const envFile = join(dir, 'env.json')
+    const config = (trustAnchors: unknown[]) => ({ federation: { trustAnchors } })
+    await writeFile(file, JSON.stringify(config([anchor])))
+    await writeFile(envFile, JSON.stringify(config([other])))
+    const parsed = (trustAnchors: unknown[]) => ({
+      federation: { enabled: true, trustAnchors },
+      web: DEFAULT_CONFIG.web,
+    })
+    const vars = { MEDUSA_WALLET_DIR: dir }
 
-    expect(await loadConfig(io(), {})).toBe(DEFAULT_CONFIG)
-    expect(await loadConfig(io({ MEDUSA_WALLET_CONFIG: '' }), {})).toBe(DEFAULT_CONFIG)
-    expect(await loadConfig(io({ MEDUSA_WALLET_CONFIG: file }), {})).toEqual(fromFile)
-    expect(await loadConfig(io({ MEDUSA_WALLET_CONFIG: join(dir, 'none.json') }), { configFile: file })).toEqual(
-      fromFile,
-    )
+    // No file in the wallet dir: the defaults, and no file named.
+    expect(await loadConfig(io(vars), {})).toEqual({ config: DEFAULT_CONFIG })
+    expect(await loadConfig(io({ ...vars, MEDUSA_WALLET_CONFIG: '' }), {})).toEqual({ config: DEFAULT_CONFIG })
+
+    await writeFile(walletDirFile, JSON.stringify(config([])))
+    expect(await loadConfig(io(vars), {})).toEqual({ config: parsed([]), file: walletDirFile })
+    expect(await loadConfig(io({ ...vars, MEDUSA_WALLET_CONFIG: envFile }), {})).toEqual({
+      config: parsed([other]),
+      file: envFile,
+    })
+    expect(await loadConfig(io({ ...vars, MEDUSA_WALLET_CONFIG: envFile }), { configFile: file })).toEqual({
+      config: parsed([anchor]),
+      file,
+    })
+    // --wallet-dir moves the file looked for with it.
+    expect(await loadConfig(io(), { walletDir: join(dir, 'elsewhere') })).toEqual({ config: DEFAULT_CONFIG })
+  })
+
+  it('never merges files: the one read replaces the default sections, the others are not read', async () => {
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ web: { proxyUrl: 'https://wallet-dir.example/' } }))
+    await writeFile(file, JSON.stringify({ federation: { trustAnchors: [anchor] } }))
+
+    const { config } = await loadConfig(io({ MEDUSA_WALLET_DIR: dir }), { configFile: file })
+    expect(config).toEqual({ federation: { enabled: true, trustAnchors: [anchor] }, web: DEFAULT_CONFIG.web })
+  })
+
+  it('names the file it read on stderr, before the result; nothing with the defaults only', async () => {
+    expect(await runCli(['credentials', 'list'], env)).toEqual({ code: 0, stdout: '[]\n', stderr: '' })
+
+    const walletDirFile = join(dir, 'config.json')
+    await writeFile(walletDirFile, JSON.stringify({ federation: { enabled: false, trustAnchors: [] } }))
+    expect(await runCli(['credentials', 'list'], env)).toEqual({
+      code: 0,
+      stdout: '[]\n',
+      stderr: `config: ${walletDirFile}\n`,
+    })
+  })
+
+  it('refuses an invalid <wallet-dir>/config.json as a usage error', async () => {
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ federation: { trustAnchors: 'none' } }))
+    const result = await runCli(['credentials', 'list'], env)
+    expect(result).toEqual({
+      code: 2,
+      stdout: '',
+      stderr: `error: config ${join(dir, 'config.json')}: "federation.trustAnchors" must be an array of anchors\n`,
+    })
   })
 
   it('gives the anchors unless a flag decides: --no-federation, then --trust-anchor, replacing them whole', async () => {
@@ -108,12 +156,12 @@ describe('config file', () => {
     expect(await runCli(['--config-file', file, 'credentials', 'list'], env)).toEqual({
       code: 0,
       stdout: '[]\n',
-      stderr: '',
+      stderr: `config: ${file}\n`,
     })
   })
 
   it.each([
-    ['{nope', /^error: config .*config\.json: cannot read a JSON config: /],
+    ['{nope', /^error: config .*user\.json: cannot read a JSON config: /],
     [JSON.stringify({ federation: { trustAnchors: 'none' } }), /"federation\.trustAnchors" must be an array/],
     [
       JSON.stringify({ federation: { trustAnchors: [{ ...anchor, entityId: 'http://a.example' }] } }),

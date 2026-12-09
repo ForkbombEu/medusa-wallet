@@ -86,7 +86,7 @@ Decoding lives in pure modules under `src/lib`: `cbor.ts` (a CBOR walker that ke
 
 ## Settings and the proxy
 
-Browsers block most cross-origin requests to issuers, so by default every cross-origin http(s) request goes through a CORS proxy, `https://it.proxy.credimi.io/`, as `<proxy>?url=<target>`. The default proxy, like the default federation, comes from `packages/config/defaults.json` (`web.proxyUrl`), which first-run values and **Restore defaults** use. Settings are stored in `localStorage` under `medusa-web:settings`: `proxyUrl`, `allowInsecureHttp`, `federation` and `trustAnchors` (each `{ entityId, jwks }`). The **Network** section holds:
+Browsers block most cross-origin requests to issuers, so by default every cross-origin http(s) request goes through a CORS proxy, `https://it.proxy.credimi.io/`, as `<proxy>?url=<target>`. The default proxy, like the default federation, comes from `packages/config/defaults.json` (`web.proxyUrl`), which first-run values and **Restore defaults** use. It is written in the one config format both apps share, the format of the CLI's config file (`docs/cli.md`, Config file). Settings are stored in `localStorage` under `medusa-web:settings`: `proxyUrl`, `allowInsecureHttp`, `federation` and `trustAnchors` (each `{ entityId, jwks }`). The **Network** section holds:
 
 - **CORS proxy URL**: empty sends requests directly, which works only when the issuer allows this page's origin.
 - **Allow insecure http**: core's `allowInsecureHttp`, for a capture-wallet on `http://localhost`.

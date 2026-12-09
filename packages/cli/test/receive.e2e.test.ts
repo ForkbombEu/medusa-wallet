@@ -276,7 +276,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       MEDUSA_WALLET_CONFIG: configFile,
     })
     expect(fromConfig.code).toBe(0)
-    expect(fromConfig.stderr).toMatch(/^trust: trusted via https:\/\/federation\.credimi\.io \(exchanges show /)
+    // stderr names the config file first, then the trust note.
+    const [configLine, trustLine] = fromConfig.stderr.split('\n')
+    expect(configLine).toBe(`config: ${configFile}`)
+    expect(trustLine).toMatch(/^trust: trusted via https:\/\/federation\.credimi\.io \(exchanges show /)
   })
 
   it('keeps --proof-type from --start to --complete', async () => {
