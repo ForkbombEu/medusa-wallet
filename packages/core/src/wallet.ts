@@ -4,12 +4,22 @@ import { WalletOpenError } from './errors.js'
 import { createExchangeRecorder } from './exchanges/recorder.js'
 import { createExchangeStore } from './exchanges/store.js'
 import type { ExchangeLog } from './exchanges/types.js'
+import { trustAnchorProblem } from './federation/anchors.js'
+import { createIssuerTrustCheck } from './federation/issuer-trust.js'
+import type { FederationTrustAnchor } from './federation/types.js'
 import { createAuthorizationDetailsFetch } from './issuance/authorization-details.js'
 import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 
-export type WalletOptions = AgentOptions
+export interface WalletOptions extends AgentOptions {
+  /**
+   * OpenID Federation trust anchors to resolve issuer trust chains to, besides the built-in
+   * `https://federation.credimi.io`; one with the same `entityId` replaces its pinned keys. Report only: an issuer
+   * outside every federation is still received from (see `Exchange.issuerTrust`).
+   */
+  federationTrustAnchors?: FederationTrustAnchor[]
+}
 
 export interface Wallet {
   readonly credentials: CredentialRepository
@@ -21,6 +31,10 @@ export interface Wallet {
 
 /** Opens the platform's persistent wallet store, creating it on first use. Call `close()` when done. */
 export async function openWallet(options: WalletOptions): Promise<Wallet> {
+  for (const anchor of options.federationTrustAnchors ?? []) {
+    const problem = trustAnchorProblem(anchor, { allowInsecureHttp: options.allowInsecureHttp ?? false })
+    if (problem) throw new TypeError(`Invalid federation trust anchor: ${problem}`)
+  }
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
   const recorder = createExchangeRecorder(options.platform.dependencies.fetch)
@@ -37,7 +51,18 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const store = createExchangeStore(agent)
   return {
     credentials: createCredentialRepository(agent, store, createDeletionNotifier(agent, { recorder, store })),
-    issuance: createIssuance(agent, { recorder, store, encryption, authorizationDetails }),
+    issuance: createIssuance(agent, {
+      recorder,
+      store,
+      encryption,
+      authorizationDetails,
+      issuerTrust: createIssuerTrustCheck({
+        recorder,
+        fetch: agent.config.agentDependencies.fetch,
+        ...(options.federationTrustAnchors && { anchors: options.federationTrustAnchors }),
+        allowInsecureHttp: options.allowInsecureHttp ?? false,
+      }),
+    }),
     exchanges: {
       list: (filter) => store.list(filter),
       get: (id) => store.get(id),

@@ -1,0 +1,258 @@
+import { type DecodedJws, decodeJws, verifyJws } from './jws.js'
+import type { FederationJwk } from './types.js'
+
+/**
+ * OpenID Federation 1.0 trust chain resolution, bottom-up: the leaf's Entity Configuration, then for each
+ * of its `authority_hints` the superior's Entity Configuration and the Subordinate Statement it serves about the leaf
+ * from its `federation_fetch_endpoint`, and so on up to a trust anchor whose keys are pinned. Each statement is checked
+ * for its `typ`, `iss`, `sub`, `iat` and `exp`, and verified with the keys the statement above it gives for its issuer,
+ * the pinned keys for the anchor's.
+ */
+
+export const ENTITY_STATEMENT_TYPE = 'entity-statement+jwt'
+const WELL_KNOWN = '/.well-known/openid-federation'
+// Tolerated clock difference for `iat`, in seconds.
+const CLOCK_SKEW = 60
+const DEFAULT_MAX_SUPERIORS = 5
+const DEFAULT_TIMEOUT_MS = 10_000
+
+export interface ChainResolutionOptions {
+  /** Every federation request goes through it, so the exchange log records it. */
+  fetch: typeof globalThis.fetch
+  /** Trust anchors by Entity Identifier, with their pinned keys. */
+  anchors: ReadonlyMap<string, readonly FederationJwk[]>
+  allowInsecureHttp?: boolean
+  /** Milliseconds since the epoch; defaults to the clock. */
+  now?: () => number
+  /** How many superiors a chain may climb; defaults to 5. */
+  maxSuperiors?: number
+  /** Per request; defaults to 10 s. */
+  timeoutMs?: number
+}
+
+/** A verified entity statement: its signed JWS and its claims. */
+export interface EntityStatement {
+  jws: DecodedJws
+  iss: string
+  sub: string
+  exp: number
+  payload: Record<string, unknown>
+}
+
+export type ChainResolution =
+  | { status: 'trusted'; anchor: string; statements: EntityStatement[] }
+  | { status: 'unknown' | 'invalid'; reason: string }
+
+type Failure = Extract<ChainResolution, { reason: string }>
+
+/** Ends resolution along one path, with what the result reports. */
+class ChainFailure extends Error {
+  constructor(
+    readonly status: Failure['status'],
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const unknown = (reason: string) => new ChainFailure('unknown', reason)
+const invalid = (reason: string) => new ChainFailure('invalid', reason)
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+export const entityConfigurationUrl = (entityId: string) => `${entityId.replace(/\/$/, '')}${WELL_KNOWN}`
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function jwksKeys(statement: EntityStatement): FederationJwk[] {
+  const keys = (statement.payload.jwks as { keys?: unknown } | undefined)?.keys
+  return Array.isArray(keys) ? (keys as FederationJwk[]) : []
+}
+
+export async function resolveTrustChain(entityId: string, options: ChainResolutionOptions): Promise<ChainResolution> {
+  const {
+    fetch,
+    anchors,
+    allowInsecureHttp = false,
+    now = Date.now,
+    maxSuperiors = DEFAULT_MAX_SUPERIORS,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+  } = options
+
+  function checkUrl(url: string, what: string): URL {
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw invalid(`${what} ${url} is not a URL`)
+    }
+    if (parsed.protocol !== 'https:' && !(allowInsecureHttp && parsed.protocol === 'http:')) {
+      throw invalid(`${what} ${url} is not https`)
+    }
+    return parsed
+  }
+
+  /** Fetches an entity statement; `missing` says what an HTTP error answer means for the chain. */
+  async function fetchStatement(url: URL, missing: (status: number) => ChainFailure): Promise<DecodedJws> {
+    let response: Response
+    try {
+      response = await fetch(url.toString(), {
+        headers: { accept: `application/${ENTITY_STATEMENT_TYPE}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+    } catch (cause) {
+      throw invalid(`could not fetch ${url}: ${errorMessage(cause)}`)
+    }
+    if (!response.ok) throw missing(response.status)
+    let jws: DecodedJws
+    try {
+      jws = decodeJws(await response.text())
+    } catch (cause) {
+      throw invalid(`${url} answered no entity statement (${errorMessage(cause)})`)
+    }
+    if (jws.header.typ !== ENTITY_STATEMENT_TYPE) {
+      throw invalid(`${url} answered a statement of typ ${String(jws.header.typ)}, not ${ENTITY_STATEMENT_TYPE}`)
+    }
+    return jws
+  }
+
+  /** Checks the claims every entity statement must carry and returns it; its signature is checked separately. */
+  function statementOf(jws: DecodedJws, iss: string, sub: string, what: string): EntityStatement {
+    const { payload } = jws
+    if (payload.iss !== iss) throw invalid(`${what} is issued by ${String(payload.iss)}, not ${iss}`)
+    if (payload.sub !== sub) throw invalid(`${what} is about ${String(payload.sub)}, not ${sub}`)
+    const seconds = Math.floor(now() / 1000)
+    if (typeof payload.iat !== 'number') throw invalid(`${what} has no iat`)
+    if (payload.iat > seconds + CLOCK_SKEW) throw invalid(`${what} is issued in the future`)
+    if (typeof payload.exp !== 'number') throw invalid(`${what} has no exp`)
+    if (payload.exp <= seconds) throw invalid(`${what} expired at ${new Date(payload.exp * 1000).toISOString()}`)
+    const statement: EntityStatement = { jws, iss, sub, exp: payload.exp, payload }
+    if (jwksKeys(statement).length === 0) throw invalid(`${what} has no jwks`)
+    // Extensions medusa does not implement must not be silently ignored.
+    if (jws.header.crit !== undefined) throw invalid(`${what} has critical header parameters medusa does not support`)
+    if (payload.crit !== undefined) throw invalid(`${what} has critical claims medusa does not support`)
+    return statement
+  }
+
+  async function verify(statement: EntityStatement, keys: readonly FederationJwk[], what: string): Promise<void> {
+    try {
+      await verifyJws(statement.jws, keys)
+    } catch (cause) {
+      throw invalid(`${what}: ${errorMessage(cause)}`)
+    }
+  }
+
+  /** An entity's Entity Configuration, self-signed: with its pinned keys for an anchor, its own `jwks` otherwise. */
+  async function entityConfiguration(
+    id: string,
+    missing: (status: number) => ChainFailure,
+    what: string,
+  ): Promise<EntityStatement> {
+    const url = checkUrl(entityConfigurationUrl(id), what)
+    const statement = statementOf(await fetchStatement(url, missing), id, id, what)
+    const pinned = anchors.get(id)
+    await verify(statement, pinned ?? jwksKeys(statement), pinned ? `${what} is not signed by its pinned keys` : what)
+    return statement
+  }
+
+  type Climb = { anchor: string; statements: EntityStatement[] }
+
+  /**
+   * From `subject`, whose Entity Configuration is verified as self-signed, to an anchor through `superiorId`. Returns
+   * the Subordinate Statement about `subject` and every statement above it, the anchor's Entity Configuration last.
+   */
+  async function climb(subject: EntityStatement, superiorId: string, visited: string[]): Promise<Climb> {
+    if (visited.length > maxSuperiors) throw invalid(`the chain climbs more than ${maxSuperiors} superiors`)
+    if (visited.includes(superiorId)) throw invalid(`the authority_hints loop through ${superiorId}`)
+    const subjectId = subject.sub
+    const superior = await entityConfiguration(
+      superiorId,
+      (status) => invalid(`authority hint ${superiorId} publishes no Entity Configuration (HTTP ${status})`),
+      `the Entity Configuration of ${superiorId}`,
+    )
+    const federation = superior.payload.metadata as { federation_entity?: { federation_fetch_endpoint?: unknown } }
+    const endpoint = federation?.federation_entity?.federation_fetch_endpoint
+    if (typeof endpoint !== 'string') throw invalid(`${superiorId} has no federation_fetch_endpoint`)
+    const fetchUrl = checkUrl(endpoint, `the federation_fetch_endpoint of ${superiorId}`)
+    fetchUrl.searchParams.set('sub', subjectId)
+    const what = `the statement of ${superiorId} about ${subjectId}`
+    const statement = statementOf(
+      await fetchStatement(fetchUrl, (status) =>
+        status === 404
+          ? unknown(`${superiorId} has no Subordinate Statement about ${subjectId} (HTTP 404)`)
+          : invalid(`${superiorId} answered HTTP ${status} for its statement about ${subjectId}`),
+      ),
+      superiorId,
+      subjectId,
+      what,
+    )
+    // The superior vouches for the subject's keys: the subject's own Entity Configuration must be signed by one.
+    await verify(
+      subject,
+      jwksKeys(statement),
+      `the Entity Configuration of ${subjectId} is not signed by a key ${superiorId} vouches for`,
+    )
+
+    const pinned = anchors.get(superiorId)
+    if (pinned) {
+      await verify(statement, pinned, what)
+      return { anchor: superiorId, statements: [statement, superior] }
+    }
+    const hints = stringArray(superior.payload.authority_hints)
+    if (hints.length === 0) throw unknown(`the chain ends at ${superiorId}, which is not a trusted anchor`)
+    const above = await firstChain(hints, (hint) => climb(superior, hint, [...visited, superiorId]))
+    // Signed with the keys the statement above gives for the superior, not with whatever its own configuration lists.
+    await verify(statement, jwksKeys(above.statements[0] as EntityStatement), what)
+    return { anchor: above.anchor, statements: [statement, ...above.statements] }
+  }
+
+  /** The first hint that leads to an anchor; else the first broken path, or the first one that ends nowhere known. */
+  async function firstChain(hints: string[], attempt: (hint: string) => Promise<Climb>): Promise<Climb> {
+    const failures: ChainFailure[] = []
+    for (const hint of hints) {
+      try {
+        return await attempt(hint)
+      } catch (error) {
+        if (!(error instanceof ChainFailure)) throw error
+        failures.push(error)
+      }
+    }
+    throw failures.find((failure) => failure.status === 'invalid') ?? (failures[0] as ChainFailure)
+  }
+
+  try {
+    const leaf = await entityConfiguration(
+      entityId,
+      (status) => unknown(`${entityId} publishes no Entity Configuration (HTTP ${status})`),
+      `the Entity Configuration of ${entityId}`,
+    )
+    if (anchors.has(entityId)) return { status: 'trusted', anchor: entityId, statements: [leaf] }
+    const hints = stringArray(leaf.payload.authority_hints)
+    if (hints.length === 0) throw unknown(`the Entity Configuration of ${entityId} names no authority_hints`)
+    const { anchor, statements } = await firstChain(hints, (hint) => climb(leaf, hint, []))
+    return { status: 'trusted', anchor, statements: [leaf, ...statements] }
+  } catch (error) {
+    if (error instanceof ChainFailure) return { status: error.status, reason: error.message }
+    return { status: 'invalid', reason: errorMessage(error) }
+  }
+}
+
+/**
+ * The metadata of `entityType` the chain gives the leaf: its Entity Configuration's, with the parameters the
+ * Subordinate Statement about it sets in `metadata` overriding them. `metadata_policy` is not
+ * applied; `policyIgnored` says whether the chain has one.
+ */
+export function chainMetadata(
+  statements: readonly EntityStatement[],
+  entityType: string,
+): { metadata: Record<string, unknown> | undefined; policyIgnored: boolean } {
+  const of = (statement: EntityStatement | undefined, claim: string) =>
+    (statement?.payload[claim] as Record<string, Record<string, unknown> | undefined> | undefined)?.[entityType]
+  const [leaf, superior] = statements
+  const own = of(leaf, 'metadata')
+  const overrides = of(superior, 'metadata')
+  const metadata = own || overrides ? { ...own, ...overrides } : undefined
+  const policyIgnored = statements.slice(1).some((statement) => statement.payload.metadata_policy !== undefined)
+  return { metadata, policyIgnored }
+}

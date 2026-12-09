@@ -4,7 +4,10 @@ import { join } from 'node:path'
 import { nodePlatform } from '@medusa-wallet/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  CREDIMI_TRUST_ANCHOR,
   type Credential,
+  describeIssuerTrust,
+  type Exchange,
   type IssuanceError,
   openWallet,
   type ProofType,
@@ -19,6 +22,7 @@ import {
   getSessionEvents,
   getSessionRequests,
   type IssuerCase,
+  listFederationMembers,
   type SessionOptions,
 } from './capture-wallet.js'
 import { allowsEs256, expectedType, type Flow } from './issuer-matrix.js'
@@ -43,6 +47,8 @@ export const representativeRows = representatives.map(
   (representative) => [representative.configurationId, representative] as const,
 )
 export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
+// The issuers the Credimi federation's anchor lists: their chains must come out trusted.
+export const federationMembers = captureWalletUrl ? await listFederationMembers(CREDIMI_TRUST_ANCHOR.entityId) : []
 // Every runnable combination that also offers the attestation proof type, run once more with it.
 export const attestationCases = cases.filter(
   (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
@@ -220,9 +226,10 @@ export async function receivesAndStores(
     offer: session.deeplink,
     credentialIds: [credential?.id],
   })
-  for (const name of ['offer', 'authorization', 'issuance'] as const) {
+  for (const name of ['offer', 'federation', 'authorization', 'issuance'] as const) {
     expect(exchange?.steps.find((step) => step.name === name)?.messages, name).not.toEqual([])
   }
+  expectIssuerTrust(exchange, issuerCase.credentialIssuer)
 
   const issued = await getSession(session.session_id)
   expect(issued.status).toBe('credential_issued')
@@ -256,6 +263,29 @@ export async function receivesAndStores(
     .map((event) => event.detail.state)
   expect(issuerStates.at(-1)).toBe('Completed')
   return { credential, exchange, sessionId: session.session_id }
+}
+
+// Every capture-wallet issuer names the Credimi federation in its authority_hints; those its anchor lists are trusted
+// through it, with the issuer metadata medusa used, and the others are reported outside it, never refused.
+function expectIssuerTrust(exchange: Exchange | undefined, credentialIssuer: string): void {
+  const anchor = CREDIMI_TRUST_ANCHOR.entityId
+  if (!federationMembers.includes(credentialIssuer)) {
+    expect(exchange?.issuerTrust).toMatchObject({ status: 'unknown' })
+    return
+  }
+  expect(exchange?.issuerTrust).toMatchObject({
+    status: 'trusted',
+    anchor,
+    chain: [
+      { iss: credentialIssuer, sub: credentialIssuer },
+      { iss: anchor, sub: credentialIssuer },
+      { iss: anchor, sub: anchor },
+    ],
+    metadata: { matches: true, differences: [] },
+  })
+  expect(describeIssuerTrust(exchange?.issuerTrust ?? { status: 'invalid', reason: 'none', checkedAt: '' })).toBe(
+    `trusted via ${anchor}`,
+  )
 }
 
 // The log keeps the JWEs as sent and received with their plaintext; capture-wallet saw an encrypted request asking for

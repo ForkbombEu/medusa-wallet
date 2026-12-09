@@ -117,6 +117,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     const steps = await page.getByRole('heading', { level: 2 }).allTextContents()
     expect(steps.map((step) => step.trim())).toEqual([
       'Offer and metadata',
+      'Federation trust',
       'Authorization',
       'Issuance',
       'Storage',

@@ -1,3 +1,5 @@
+import type { IssuerTrust } from '../federation/types.js'
+
 /**
  * What the wallet was doing: receiving credentials (OpenID4VCI), telling an issuer later what became of one
  * (`notification`: the OpenID4VCI notification endpoint, today `credential_deleted`), or, later, presenting them
@@ -11,6 +13,8 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
 /**
  * The phase of a flow a message belongs to:
  * - `offer`: resolving the credential offer and the issuer and authorization server metadata.
+ * - `federation`: resolving the issuer's OpenID Federation trust chain (entity statements). Report only: whatever it
+ *   finds, kept in `Exchange.issuerTrust`, the flow goes on.
  * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).
  * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials (e.g. status lists).
  * - `storage`: storing the received credentials.
@@ -18,7 +22,14 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  *   does not fail the exchange: the credentials are stored already.
  * - `other`: requests made during an exchange outside any of the above.
  */
-export type ExchangeStepName = 'offer' | 'authorization' | 'issuance' | 'storage' | 'notification' | 'other'
+export type ExchangeStepName =
+  | 'offer'
+  | 'federation'
+  | 'authorization'
+  | 'issuance'
+  | 'storage'
+  | 'notification'
+  | 'other'
 
 /**
  * A request as the wallet sent it, to the counterparty's own URL. Header names are lowercase; every header is kept,
@@ -93,6 +104,8 @@ export interface Exchange {
    */
   credentialIds: string[]
   error?: ExchangeError
+  /** For an issuance: what the issuer's OpenID Federation trust chain says of it, once the `federation` step ran. */
+  issuerTrust?: IssuerTrust
   steps: ExchangeStep[]
 }
 

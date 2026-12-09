@@ -3,6 +3,7 @@ import { parseJson } from './exchanges.js'
 
 export const STEP_TITLES: Record<ExchangeStepName, string> = {
   offer: 'Offer and metadata',
+  federation: 'Federation trust',
   authorization: 'Authorization',
   issuance: 'Issuance',
   storage: 'Storage',

@@ -61,7 +61,8 @@ The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, see [File layo
    - what medusa stored: format and type (`vct` / `doctype`)
    - the session status `credential_issued`
    - the last Credo issuer state `Completed`
-   - the exchange medusa logged: `succeeded`, naming the stored credential, with messages in its `offer`, `authorization` and `issuance` steps
+   - the exchange medusa logged: `succeeded`, naming the stored credential, with messages in its `offer`, `federation`, `authorization` and `issuance` steps
+   - the issuer's federation trust (`exchange.issuerTrust`, see Federation below): `trusted via https://federation.credimi.io` with the three-statement chain and matching metadata for an issuer the anchor lists, `unknown` for any other
    - the notification, when the issuer metadata has a `notification_endpoint` (every capture-wallet issuer does): one request to it in the exchange's `notification` step, with no error, and the session's `notifications` holding one `credential_accepted` report for the configuration
 
 On each representative configuration (see Session options), on the Node.js and the browser platform, the suite also receives twice and deletes each credential right away, within the access token's 10 minutes: a plain delete must leave capture-wallet with `credential_accepted` only and no exchange; a delete with `notifyIssuer` must leave one `notification` exchange that succeeded, and the session's `notifications` with `credential_accepted` then `credential_deleted`. The CLI e2e tests do the same through `credentials delete` with and without `--notify-issuer`.
@@ -102,6 +103,12 @@ Every capture-wallet issuer advertises `credential_request_encryption` (a P-256 
 
 capture-wallet accepts `authorization_details` at PAR and at the token endpoint, and its token response then grants `credential_identifiers`. The suite's `credential identifiers` block receives each representative configuration with `authorizationDetails` over both flows. Beyond the base assertions it checks medusa's log (`authorization_details` naming the configuration in the PAR form body for the authorization code flow, in the token form body for the pre-authorized one; the token response granting one `credential_identifier` for it) and, from `GET /sessions/<id>/requests`, that capture-wallet received a single credential request carrying that `credential_identifier` and no `credential_configuration_id`. The CLI suite runs `receive --authorization-details` and `receive --start --authorization-details` then `--complete`; the web smoke test turns on the switch under **Advanced**.
 
+### Federation
+
+Every capture-wallet issuer publishes an OpenID Federation Entity Configuration at `<credential_issuer>/.well-known/openid-federation` (`application/entity-statement+jwt`), with its credential issuer and authorization server metadata and `authority_hints: ["https://federation.credimi.io"]`. The anchor exposes `federation_fetch_endpoint` (`https://federation.credimi.io/federation_fetch?sub=<issuer>`) and `federation_list_endpoint` (`/federation_list`). Naming the anchor is not membership: on 2026-12-09 the anchor lists `eu-pid-device-bound` and `attestbook-experimental` (and two `beta-capture-wallet` issuers) and answers 404 `not_found` for `eu-pid-jwt-proof-only` and `eu-pid-jwt-key-attestation`, which medusa therefore reports as `not in a known federation`.
+
+The suite takes the anchor's `federation_list` as its oracle (`listFederationMembers`): a listed issuer must come out `trusted via https://federation.credimi.io`, with the chain issuer → anchor's statement about it → anchor, and `metadata.matches` (the Entity Configuration repeats the well-known metadata, plus a `jwks`); any other issuer must come out `unknown`, and is still received from. These checks live in `support/issuer-suite.ts` (`federationMembers`, and `receivesAndStores`, which every receiving test of the suite goes through), so every file that receives checks the issuer's trust. A guard test in `issuers-pre-authorized-code.e2e.test.ts` fails if no capture-wallet issuer is listed, so the trusted path cannot go unexercised. The browser platform block checks the same through IndexedDB. Unit tests (`packages/core/test/federation.test.ts`) use a fake federation (`test/support/fake-federation.ts`): fresh P-256 keys, statements signed on request, for trusted chains (direct, through an intermediate, the anchor itself) and each way a chain fails.
+
 ### Misbehaving issuer
 
 capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.par` and `.credential` replace the PAR and Credential Endpoint responses. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:
@@ -116,20 +123,20 @@ The cases cover offers without `credential_issuer`, `credential_configuration_id
 
 ### File layout
 
-The suite is split into files so Vitest runs them in parallel, one process each (the `forks` pool). Every file declares the same `capture-wallet issuers` describe, so test names read as they did in one file. The shared part lives in `packages/core/test/support/issuer-suite.ts`: the discovered combinations and representatives, `useNodeWallet` (a fresh wallet in its own temporary directory per test) and the flows each test runs. Each test creates its own capture-wallet session, so no state crosses files.
+The suite is split into files so Vitest runs them in parallel, one process each (the `forks` pool). Every file declares the same `capture-wallet issuers` describe, so test names read as they did in one file. The shared part lives in `packages/core/test/support/issuer-suite.ts`: the discovered combinations and representatives, the Credimi federation's members, `useNodeWallet` (a fresh wallet in its own temporary directory per test) and the flows each test runs. Each test creates its own capture-wallet session, so no state crosses files.
 
-| File (`packages/core/test/`)                 | Block                                                          |
-| -------------------------------------------- | -------------------------------------------------------------- |
-| `issuers-pre-authorized-code.e2e.test.ts`    | per-issuer combinations over `pre_authorized_code`             |
-| `issuers-authorization-code.e2e.test.ts`     | per-issuer combinations over `authorization_code`              |
-| `issuers-attestation-proof-type.e2e.test.ts` | attestation proof type                                         |
-| `issuers-session-options-sd-jwt.e2e.test.ts` | session options on the SD-JWT VC representative                |
-| `issuers-session-options-mdoc.e2e.test.ts`   | session options on the mdoc representative                     |
-| `issuers-browser-platform.e2e.test.ts`       | browser platform: receive, delete with notification, encrypted |
-| `issuers-deleting-credential.e2e.test.ts`    | deleting a received credential                                 |
-| `issuers-encryption.e2e.test.ts`             | encryption                                                     |
-| `issuers-credential-identifiers.e2e.test.ts` | credential identifiers                                         |
-| `issuers-misbehaving-issuer.e2e.test.ts`     | misbehaving issuer                                             |
+| File (`packages/core/test/`)                 | Block                                                                                          |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `issuers-pre-authorized-code.e2e.test.ts`    | per-issuer combinations over `pre_authorized_code`; guards: runnable cases, federation members |
+| `issuers-authorization-code.e2e.test.ts`     | per-issuer combinations over `authorization_code`                                              |
+| `issuers-attestation-proof-type.e2e.test.ts` | attestation proof type                                                                         |
+| `issuers-session-options-sd-jwt.e2e.test.ts` | session options on the SD-JWT VC representative                                                |
+| `issuers-session-options-mdoc.e2e.test.ts`   | session options on the mdoc representative                                                     |
+| `issuers-browser-platform.e2e.test.ts`       | browser platform: receive, delete with notification, encrypted                                 |
+| `issuers-deleting-credential.e2e.test.ts`    | deleting a received credential                                                                 |
+| `issuers-encryption.e2e.test.ts`             | encryption                                                                                     |
+| `issuers-credential-identifiers.e2e.test.ts` | credential identifiers                                                                         |
+| `issuers-misbehaving-issuer.e2e.test.ts`     | misbehaving issuer                                                                             |
 
 A run's wall time is the slowest file. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Put a new block in its own file when it would make an existing one the slowest.
 

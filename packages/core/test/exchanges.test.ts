@@ -96,11 +96,14 @@ describe('exchange log', () => {
       credentialIds: [credential?.id],
     })
     expect(exchange?.error).toBeUndefined()
-    expect(stepNames(exchange)).toEqual(['offer', 'authorization', 'issuance', 'storage'])
+    expect(stepNames(exchange)).toEqual(['offer', 'federation', 'authorization', 'issuance', 'storage'])
     expect(urls(exchange, 'offer')).toContain(`${FAKE_ISSUER}/.well-known/openid-credential-issuer`)
+    // The fake issuer is in no federation: reported, and the issuance goes on.
+    expect(urls(exchange, 'federation')).toEqual([`${FAKE_ISSUER}/.well-known/openid-federation`])
+    expect(exchange?.issuerTrust).toMatchObject({ status: 'unknown', reason: expect.stringContaining('HTTP 404') })
     expect(urls(exchange, 'authorization')).toEqual([`${FAKE_ISSUER}/token`])
     expect(urls(exchange, 'issuance')).toEqual([`${FAKE_ISSUER}/nonce`, `${FAKE_ISSUER}/credential`])
-    const credentialMessage = exchange?.steps[2]?.messages[1]
+    const credentialMessage = exchange?.steps[3]?.messages[1]
     expect(credentialMessage?.request.headers).toMatchObject({
       authorization: 'DPoP access-token',
       dpop: expect.any(String),
@@ -132,8 +135,8 @@ describe('exchange log', () => {
       },
     })
     expect(exchange?.finishedAt).toBeDefined()
-    expect(stepNames(exchange)).toEqual(['offer', 'authorization'])
-    expect(exchange?.steps[1]).toMatchObject({
+    expect(stepNames(exchange)).toEqual(['offer', 'federation', 'authorization'])
+    expect(exchange?.steps[2]).toMatchObject({
       error: { name: 'IssuanceError' },
       messages: [
         {
@@ -166,9 +169,9 @@ describe('exchange log', () => {
 
     const [retry, first] = await wallet.exchanges.list()
     expect(first).toMatchObject({ status: 'failed', error: { name: 'TxCodeRequiredError', detail: {} } })
-    expect(stepNames(first)).toEqual(['offer'])
+    expect(stepNames(first)).toEqual(['offer', 'federation'])
     expect(retry?.id).not.toBe(first?.id)
-    expect(stepNames(retry)).toEqual(['offer', 'authorization'])
+    expect(stepNames(retry)).toEqual(['offer', 'federation', 'authorization'])
     expect(retry?.steps[0]).toEqual(first?.steps[0])
   })
 
@@ -180,7 +183,8 @@ describe('exchange log', () => {
     expect(pending).toMatchObject({ status: 'pending', counterparty: FAKE_ISSUER })
     expect(pending?.finishedAt).toBeUndefined()
     expect(urls(pending, 'authorization')).toEqual([`${FAKE_ISSUER}/par`])
-    expect(pending?.steps[1]?.messages[0]?.request.headers.dpop).toBeDefined()
+    expect(pending?.steps[2]?.messages[0]?.request.headers.dpop).toBeDefined()
+    expect(pending?.issuerTrust?.status).toBe('unknown')
 
     // As the CLI does with --start and --complete: another process opens the wallet to complete.
     await wallet.close()
@@ -196,9 +200,11 @@ describe('exchange log', () => {
     expect(rest).toEqual([])
     expect(exchange?.id).toBe(session.exchangeId)
     expect(exchange).toMatchObject({ status: 'failed', error: { name: 'IssuanceError' } })
-    expect(stepNames(exchange)).toEqual(['offer', 'authorization'])
+    // The trust start reported is kept: completing does not check it again.
+    expect(stepNames(exchange)).toEqual(['offer', 'federation', 'authorization'])
+    expect(urls(exchange, 'federation')).toHaveLength(1)
     expect(urls(exchange, 'authorization')).toEqual([`${FAKE_ISSUER}/par`, `${FAKE_ISSUER}/token`])
-    expect(exchange?.steps[1]?.messages[1]?.request.body).toContain('the-code')
+    expect(exchange?.steps[2]?.messages[1]?.request.body).toContain('the-code')
   })
 
   it('records a headless authorization code flow as one exchange', async () => {
@@ -215,7 +221,7 @@ describe('exchange log', () => {
       expect.stringMatching(/\/authorize\?/),
       `${FAKE_ISSUER}/token`,
     ])
-    expect(exchange?.steps[1]?.messages[1]?.response).toMatchObject({ status: 302, headers: { location: CALLBACK } })
+    expect(exchange?.steps[2]?.messages[1]?.response).toMatchObject({ status: 302, headers: { location: CALLBACK } })
   })
 
   it('lists newest first, filters by kind and deletes all', async () => {

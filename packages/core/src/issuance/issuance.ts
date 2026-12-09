@@ -6,6 +6,7 @@ import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCr
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
+import type { IssuerTrustCheck } from '../federation/issuer-trust.js'
 import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import {
@@ -89,6 +90,8 @@ export interface IssuanceExchanges {
   encryption: CredentialEncryption
   /** The wallet's fetch layer that adds `authorization_details` and `credential_identifier` to requests. */
   authorizationDetails: AuthorizationDetailsFetch
+  /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. */
+  issuerTrust?: IssuerTrustCheck
 }
 
 /**
@@ -98,7 +101,7 @@ export interface IssuanceExchanges {
  */
 export function createIssuance(
   agent: MedusaAgent,
-  { recorder, store: exchanges, encryption, authorizationDetails: details }: IssuanceExchanges,
+  { recorder, store: exchanges, encryption, authorizationDetails: details, issuerTrust }: IssuanceExchanges,
 ): Issuance {
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
@@ -427,6 +430,7 @@ export function createIssuance(
       const resolvedCredentialOffer = credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
+        await issuerTrust?.(exchange, resolvedCredentialOffer)
         const preAuthorized = offer.grants.preAuthorizedCode
         if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
         if (options.proofType) {
@@ -459,6 +463,7 @@ export function createIssuance(
       return run(
         exchange,
         async () => {
+          await issuerTrust?.(exchange, credoOfferFor(offer))
           const { authorizationUrl, session } = await authorize(offer, options)
           return { authorizationUrl, session: { ...session, exchangeId: exchange.id } }
         },
@@ -473,13 +478,19 @@ export function createIssuance(
         throw new IssuanceError(`${redirectUrl} is not a redirect to ${session.redirectUri}`, undefined)
       }
       const exchange = await resume(session)
-      return run(exchange, () => complete(exchange, session, redirectUrl))
+      return run(exchange, async () => {
+        // Checked by startAuthorization, unless its exchange is gone.
+        if (!exchange.issuerTrust)
+          await issuerTrust?.(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
+        return complete(exchange, session, redirectUrl)
+      })
     },
 
     async receiveWithAuthorization(offer, options = {}) {
       credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
+        await issuerTrust?.(exchange, credoOfferFor(offer))
         const { authorizationUrl, session } = await authorize(offer, options)
         const redirectUrl = await recorder.step('authorization', () =>
           followAuthorizationRedirects(authorizationUrl, session.redirectUri, {

@@ -30,6 +30,15 @@ export type {
   ExchangeStep,
   ExchangeStepName,
 } from './exchanges/types.js'
+export { CREDIMI_TRUST_ANCHOR, trustAnchorProblem } from './federation/anchors.js'
+export {
+  describeIssuerTrust,
+  type FederationJwk,
+  type FederationMetadataCheck,
+  type FederationTrustAnchor,
+  type IssuerTrust,
+  type TrustChainStatement,
+} from './federation/types.js'
 export {
   type AuthorizationOptions,
   type AuthorizationSession,
