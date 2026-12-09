@@ -18,12 +18,13 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Config file        | `--config-file <file>`, `MEDUSA_WALLET_CONFIG` or `<wallet-dir>/config.json`           | none: `packages/config/defaults.json`   |
 | Issuer trust check | `--no-federation` turns it off; config `federation.enabled`                            | on                                      |
 | Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable; config `federation.trustAnchors` | `https://federation.credimi.io`, pinned |
+| Status enforcement | `--enforce-status` / `--no-enforce-status`; config `status.enforce`                    | off: status problems are warnings       |
 
 The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
 
 ### Config file
 
-The federation comes from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. The CLI reads at most **one** user config file, the first of:
+The federation and status enforcement come from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. The CLI reads at most **one** user config file, the first of:
 
 1. `--config-file <file>`;
 2. `MEDUSA_WALLET_CONFIG` (empty counts as unset);
@@ -42,7 +43,8 @@ The file chosen is the only one read: files are never merged with each other, on
       }
     ]
   },
-  "web": { "proxyUrl": "https://proxy.example/" }
+  "web": { "proxyUrl": "https://proxy.example/" },
+  "status": { "enforce": false }
 }
 ```
 
@@ -50,6 +52,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - `federation.trustAnchors` (required in the section): the anchors, each an entity identifier (https; http too with `--insecure-http`) and its public JWKS, EC or RSA keys with a `kid` and no private key. An empty list checks no issuer.
 - `federation.enabled` (optional, `true`): `false` skips the check.
 - `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
+- `status.enforce` (`true` or `false`, required in the section): enforce credential status (see Status below). The web app's Settings switch starts from the defaults' value.
 - Any other key is an error. A named file (flag or environment) that is missing, and any chosen file that cannot be read, is not JSON or is not a config, is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet; a missing `<wallet-dir>/config.json` just means the defaults.
 
 The CLI never writes a config file: put one at `<wallet-dir>/config.json` (by default `~/.medusa-wallet/config.json`) to use it every time.
@@ -197,18 +200,35 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
     "bits": 1,
     "aggregationUri": "https://tsl.credimi.io/token_status_list/aggregation"
   },
+  "warnings": [],
   "checkedAt": "…",
   "exchangeId": "…"
 }
 ```
 
-`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. The exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signer.method` is `x5c` or `jwk` for a JWT list, `x5chain` for a CWT list; `list.format` says which it was, and `list.aggregationUri` is the list's `aggregation_uri`, when it has one. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential (the SD-JWT VC's `x5c` leaf, or the mdoc's issuer certificate); when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one that fails verification (content type, signature, `typ`, `sub`, `iat`, `exp`, `lst`, an index beyond the list, a JWT list for an mdoc). `--aggregation` also fetches the Status List Aggregation, from the list's `aggregation_uri` or else the issuer metadata's `status_list_aggregation_endpoint` (kept when the credential was received), and adds it as `aggregation`: `{ "source": "status_list" | "issuer_metadata", "uri", "statusLists": [<Status List Token URIs>] }`. It never changes the exit code: when none is advertised stderr says `warning: no status list aggregation is advertised (…)` and `aggregation` is absent; when it cannot be fetched or read (an HTTP error, not `application/json`, no `status_lists` array of URIs) `aggregation.error` says why and stderr says `warning: the status list aggregation could not be fetched: <message> (exchanges show <id>)`.
+`status` is `VALID` (`0`), `INVALID` (`1`, revoked), `SUSPENDED` (`2`) or `APPLICATION_SPECIFIC`, with the raw `value`. Without status enforced the exit code is `0` whatever the status: it is a report, and the credential stays in the wallet. `signer.method` is `x5c` or `jwk` for a JWT list, `x5chain` for a CWT list; `list.format` says which it was, and `list.aggregationUri` is the list's `aggregation_uri`, when it has one. `signerLinkedToIssuer` is true only when the list is signed by the key that signed the credential (the SD-JWT VC's `x5c` leaf, or the mdoc's issuer certificate); when it is not, stderr says `warning: the status list is not signed by the credential's issuer key: <subject or thumbprint>`. A status that cannot be established exits with `1` and `StatusCheckError`: no reference, a plain-http `uri` without `--insecure-http`, a list that cannot be fetched or answers an error (its body follows under `response`), or one no status can be read from (a body that is neither a CWT nor a JWT, no key to verify it with, a signature or chain that does not verify, `lst`, an index beyond the list). `--aggregation` also fetches the Status List Aggregation, from the list's `aggregation_uri` or else the issuer metadata's `status_list_aggregation_endpoint` (kept when the credential was received), and adds it as `aggregation`: `{ "source": "status_list" | "issuer_metadata", "uri", "statusLists": [<Status List Token URIs>] }`. It never changes the exit code: when none is advertised stderr says `warning: no status list aggregation is advertised (…)` and `aggregation` is absent; when it cannot be fetched or read (an HTTP error, not `application/json`, no `status_lists` array of URIs) `aggregation.error` says why and stderr says `warning: the status list aggregation could not be fetched: <message> (exchanges show <id>)`.
 
 ```sh
 task run -- credentials status <id> --aggregation
 ```
 
-Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Receiving never checks the status (see `docs/architecture.md`, Token Status List).
+Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Without status enforced, a status that is not `VALID` is reported and warned about, never a failure: stderr says `warning: the credential's status is INVALID (0x01)` and the exit code stays `0`. So is a list the status could still be read from but that breaks a rule: `warnings` lists what, each message naming its rule and how hard, e.g. `the Status List Token expired at … (Token Status List §8.3: MUST)`, and stderr says `warning: <each>`. The rule table of every check, with its outcome in each mode and its reference, is in `STANDARDS.md` (Token Status List rules).
+
+### Enforcing the status
+
+`--enforce-status` (or `"status": { "enforce": true }` in the config file; `--no-enforce-status` turns it off over the config) makes medusa refuse a credential as draft-ietf-oauth-status-list has a relying party refuse it. `credentials status` then exits with `1`: `error: StatusNotValidError: Status is enforced, and the credential's status is INVALID (0x01) in <uri> at index <idx> (exchanges show <id>)` for a status that is not `VALID`, or `error: StatusCheckError: Status is enforced, and no statement about the status can be made: <what breaks a MUST> (exchanges show <id>)` for a list that breaks a MUST of the draft; stdout stays empty and the credential stays in the wallet. Problems that break only a SHOULD (an `iat` in the future) stay warnings, and so does a list signed by another key than the credential's: the draft leaves trust in the list's signer to the ecosystem (§11.3).
+
+```sh
+task run -- --enforce-status credentials status <id>
+```
+
+### Checking the status on receipt
+
+Every `receive` (and `receive --complete`) checks every received credential that points at a status list before it is stored, exactly as `credentials status` does, as the `status` step of the issuance exchange, between `issuance` and `storage`; a credential without a reference is not checked. stdout prints each credential with `statusOnReceipt`, what the check found: `{ "checkedAt", "enforced", "status", "value", "signerLinkedToIssuer", "warnings" }` (`status` and `value` absent when none could be established), also kept for `credentials show`. Without status enforced it never fails: the credentials are stored, the exit code is `0`, and when anything was wrong (a status that is not `VALID`, a rule the list breaks, or a status that cannot be established at all) stderr says `warning: status: <what was found> (exchanges show <id>)`, after the `trust:` line, e.g. `warning: status: The credential's status is INVALID (0x01) in <uri> at index <idx> (exchanges show <id>)` or `warning: status: The credential's status list reference is malformed: … (exchanges show <id>)`. With `--enforce-status` the same findings, but for SHOULD-level ones, fail the receive: exit `1`, `error: IssuanceError: Status is enforced, and nothing was stored: <what was found>`, nothing is stored, the issuer is told `credential_failure`, and the issuance exchange is logged as failed.
+
+```sh
+task run -- --enforce-status receive "$OFFER"
+```
 
 ## Deleting
 
