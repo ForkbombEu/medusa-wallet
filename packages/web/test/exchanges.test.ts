@@ -4,6 +4,7 @@ import {
   deleteIssuanceRow,
   deletionNotice,
   issuanceRows,
+  notificationWarnings,
   offeredConfigurations,
 } from '../src/lib/exchanges.js'
 import { describeBody, formatClock, formatDuration, statusOf } from '../src/lib/log.js'
@@ -86,10 +87,12 @@ describe('issuanceRows', () => {
     const legacy = rows.find((row) => row.key === 'credential:old') as never
     const [empty] = issuanceRows([exchange({ credentialIds: [] })], []) as [never]
     expect(deletionNotice(stored)).toMatch(/log of this issuance and the 1 credential it stored/)
-    expect(deletionNotice(legacy)).toBe('The wallet forgets this credential for good. The issuer is not told.')
+    expect(deletionNotice(legacy)).toBe(
+      'The wallet forgets this credential for good. If the issuer asked to be notified, the wallet tells it, while the access token of the issuance is still valid.',
+    )
     expect(deletionNotice(empty)).toBe('The wallet forgets the log of this issuance for good.')
     expect(deleteAllNotice([stored, legacy, empty])).toBe(
-      'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers are not told.',
+      'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers that asked to be notified are told, while the access tokens of their issuances are still valid.',
     )
   })
 })
@@ -101,6 +104,26 @@ describe('deleting', () => {
     await deleteIssuanceRow(await getWallet(), row as never)
     expect(stub.delete).toHaveBeenCalledWith('cred-1')
     expect(stub.exchanges.delete).toHaveBeenCalledWith('ex-1')
+  })
+
+  it('returns what core told the issuers, and warns only about what they did not get', async () => {
+    const { stub, getWallet } = stubWallet()
+    const refused = {
+      credentialId: 'cred-1',
+      event: 'credential_deleted' as const,
+      exchangeId: 'n-1',
+      error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: expired (HTTP 401)' },
+    }
+    stub.delete.mockResolvedValue(refused)
+    const [row] = issuanceRows([exchange()], [credential()])
+
+    const notifications = await deleteIssuanceRow(await getWallet(), row as never)
+
+    expect(notifications).toEqual([refused])
+    const sent = { credentialId: 'cred-0', event: 'credential_deleted' as const, exchangeId: 'n-0' }
+    expect(notificationWarnings([sent, ...notifications])).toEqual([
+      { message: 'Notification (credential_deleted) failed: expired (HTTP 401)', log: '#/notifications/n-1/log' },
+    ])
   })
 })
 

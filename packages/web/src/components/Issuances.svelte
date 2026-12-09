@@ -1,9 +1,11 @@
 <script lang="ts">
+import type { IssuerNotification } from '@medusa-wallet/core'
 import {
   deleteAllNotice,
   deleteIssuanceRow,
   deletionNotice,
   type IssuanceRow,
+  notificationWarnings,
   STATUS_LABELS,
 } from '../lib/exchanges.js'
 import { formatDateTime, formatLabel } from '../lib/format.js'
@@ -11,15 +13,22 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import NotificationWarning from './NotificationWarning.svelte'
 
 interface Props {
   rows: IssuanceRow[]
   getWallet: GetWallet
   /** Called after a delete, so the owner reloads the rows. */
   onchange: () => void
+  /** What a delete made elsewhere (a credential or issuance page) told the issuers, until a delete here. */
+  notifications?: IssuerNotification[] | undefined
 }
 
-let { rows, getWallet, onchange }: Props = $props()
+let { rows, getWallet, onchange, notifications = [] }: Props = $props()
+
+/** What the last delete here told the issuers (`credential_deleted`). */
+let notified = $state.raw<IssuerNotification[] | undefined>()
+const warnings = $derived(notificationWarnings(notified ?? notifications))
 
 /** The row whose delete waits for confirmation, or `all` for Delete all. */
 let confirming = $state<string | undefined>()
@@ -34,11 +43,12 @@ function formats(row: IssuanceRow): string {
 // Names a row for assistive technology, so every Log and Delete button in the table says which row it acts on.
 const rowName = (row: IssuanceRow) => `${row.items[0]?.label ?? 'issuance'}, ${formatDateTime(row.date)}`
 
-async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<void>) {
+async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<IssuerNotification[]>) {
   deleting = true
   error = undefined
+  notified = []
   try {
-    await task(await getWallet())
+    notified = await task(await getWallet())
   } catch (cause) {
     error = cause
   } finally {
@@ -53,6 +63,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<voi
   {#if error}
     <ErrorAlert {error} ondismiss={() => (error = undefined)} />
   {/if}
+  <NotificationWarning {warnings} ondismiss={() => (notified = [])} />
 
   {#if rows.length === 0}
     <!-- DESIGN.md section 9: both empty-state illustrations are unusable (hitl-0004), so copy carries the state. -->

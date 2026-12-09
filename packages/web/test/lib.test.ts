@@ -327,6 +327,8 @@ describe('route', () => {
     expect(parseRoute('#/issuances/ex-1')).toEqual({ name: 'issuance', id: 'ex-1' })
     expect(parseRoute('#/issuances/ex-1/log')).toEqual({ name: 'log', kind: 'issuance', id: 'ex-1' })
     expect(parseRoute('#/verifications/ex-2/log')).toEqual({ name: 'log', kind: 'verification', id: 'ex-2' })
+    expect(parseRoute('#/notifications/n-1/log')).toEqual({ name: 'log', kind: 'notification', id: 'n-1' })
+    expect(parseRoute('#/notifications/n-1')).toEqual({ name: 'home', tab: 'issuances' })
     expect(parseRoute('#/settings')).toEqual({ name: 'settings' })
     expect(parseRoute('#/unknown')).toEqual({ name: 'home', tab: 'issuances' })
   })
@@ -339,6 +341,7 @@ describe('route', () => {
     expect(parseRoute(links.issuance('x/y'))).toEqual({ name: 'issuance', id: 'x/y' })
     expect(parseRoute(links.log('issuance', 'x/y'))).toEqual({ name: 'log', kind: 'issuance', id: 'x/y' })
     expect(parseRoute(links.log('verification', 'v'))).toEqual({ name: 'log', kind: 'verification', id: 'v' })
+    expect(parseRoute(links.log('notification', 'n'))).toEqual({ name: 'log', kind: 'notification', id: 'n' })
   })
 })
 

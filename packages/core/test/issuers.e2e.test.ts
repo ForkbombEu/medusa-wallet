@@ -115,6 +115,17 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       '%s',
       (_configurationId, representative) => {
         it('receives and stores the credential', () => receivesAndStores(browserWallet, representative))
+        it('tells the issuer when the credential is deleted', () => deletesAndNotifies(browserWallet, representative))
+      },
+    )
+  })
+
+  // capture-wallet's access tokens live 10 minutes and come with no refresh token: delete right after receiving.
+  describe('deleting a received credential', () => {
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        it('tells the issuer, and keeps the log of it', () => deletesAndNotifies(wallet, representative))
       },
     )
   })
@@ -172,8 +183,29 @@ async function refuses(wallet: Wallet, issuerCase: IssuerCase, scenario: Negativ
   }
 }
 
+async function deletesAndNotifies(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+  const { credential, sessionId } = await receivesAndStores(wallet, issuerCase)
+
+  const notification = await wallet.credentials.delete(credential?.id ?? '')
+
+  expect(await wallet.credentials.list()).toEqual([])
+  expect(notification).toMatchObject({ credentialId: credential?.id, event: 'credential_deleted' })
+  expect(notification?.error).toBeUndefined()
+  const [exchange, ...others] = await wallet.exchanges.list()
+  expect(others).toEqual([])
+  expect(exchange).toMatchObject({
+    id: notification?.exchangeId,
+    kind: 'notification',
+    status: 'succeeded',
+    credentialIds: [credential?.id],
+  })
+  expect(exchange?.steps.map((step) => step.name)).toEqual(['notification'])
+  const [reported] = (await getSession(sessionId)).notifications ?? []
+  expect(reported?.received.map((report) => report.event)).toEqual(['credential_accepted', 'credential_deleted'])
+}
+
 async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: SessionVariant): Promise<void> {
-  const credential = await receivesAndStores(wallet, issuerCase, variant.options)
+  const { credential } = await receivesAndStores(wallet, issuerCase, variant.options)
   const claims = variant.claims?.[issuerCase.configuration.format as keyof typeof variant.claims]
   if (claims) expect(credential?.claims).toMatchObject(claims)
 }
@@ -258,5 +290,5 @@ async function receivesAndStores(
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)
   expect(issuerStates.at(-1)).toBe('Completed')
-  return credential
+  return { credential, sessionId: session.session_id }
 }

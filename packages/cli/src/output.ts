@@ -7,3 +7,7 @@ function toJsonValue(_key: string, value: unknown): unknown {
 }
 
 export const toJson = (value: unknown): string => `${JSON.stringify(value, toJsonValue, 2)}\n`
+
+/** The stderr line for a notification the issuer did not get; the exchange holds its request and answer. */
+export const unnotified = (message: string, exchangeId: string): string =>
+  `warning: the issuer was not notified: ${message} (exchanges show ${exchangeId})\n`

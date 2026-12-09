@@ -13,10 +13,12 @@ import {
   loadPendingAuthorization,
   savePendingAuthorization,
 } from '../lib/authorization.js'
+import type { NotificationWarning as Warning } from '../lib/exchanges.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import NotificationWarning from './NotificationWarning.svelte'
 import PageHero from './PageHero.svelte'
 
 interface Props {
@@ -66,7 +68,7 @@ const PROOF_CHOICES: { value: ProofType | ''; label: string }[] = [
 ]
 const proofOptions = $derived(proofType === '' ? {} : { proofType })
 /** Why the issuer was not told the credentials were stored, with the log of the issuance that stored them. */
-let unnotified = $state.raw<{ message: string; log: string } | undefined>()
+let unnotified = $state.raw<Warning | undefined>()
 
 function reset() {
   offer = undefined
@@ -324,12 +326,7 @@ const txHint = $derived.by(() => {
         </ul>
         <a href={links.issuances}>See all issuances ↗</a>
       </Alert>
-      {#if unnotified}
-        <Alert variant="warning" title="The issuer was not notified">
-          <span class="error-message">{unnotified.message}</span>
-          <a href={unnotified.log}>See the exchange log ↗</a>
-        </Alert>
-      {/if}
+      <NotificationWarning warnings={unnotified ? [unnotified] : []} />
     {/if}
   </div>
 </section>

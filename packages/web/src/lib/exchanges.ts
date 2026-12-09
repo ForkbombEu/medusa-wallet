@@ -1,4 +1,4 @@
-import type { Credential, Exchange, ExchangeStatus } from '@medusa-wallet/core'
+import type { Credential, Exchange, ExchangeStatus, IssuerNotification } from '@medusa-wallet/core'
 import { links } from './route.js'
 import type { WalletLike } from './wallet.js'
 
@@ -153,24 +153,49 @@ export function issuanceRows(exchanges: Exchange[], credentials: Credential[]): 
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
+/** Deleting a credential tells its issuer (`credential_deleted`) only with the access token of its issuance. */
+export const ISSUER_TOLD =
+  'If the issuer asked to be notified, the wallet tells it, while the access token of the issuance is still valid.'
+
 /** What deleting the row forgets, in the words of its confirmation. */
 export function deletionNotice(row: IssuanceRow): string {
-  if (!row.exchange) return 'The wallet forgets this credential for good. The issuer is not told.'
+  if (!row.exchange) return `The wallet forgets this credential for good. ${ISSUER_TOLD}`
   if (row.credentialIds.length === 0) return 'The wallet forgets the log of this issuance for good.'
-  return `The wallet forgets the log of this issuance and the ${plural(row.credentialIds.length, 'credential', 'credentials')} it stored, for good. The issuer is not told.`
+  return `The wallet forgets the log of this issuance and the ${plural(row.credentialIds.length, 'credential', 'credentials')} it stored, for good. ${ISSUER_TOLD}`
 }
 
 /** What Delete all forgets: every issuance log and every held credential. */
 export function deleteAllNotice(rows: IssuanceRow[]): string {
   const logs = rows.filter((row) => row.exchange).length
   const credentials = rows.reduce((total, row) => total + row.credentialIds.length, 0)
-  return `The wallet forgets ${plural(logs, 'issuance log', 'issuance logs')} and ${plural(credentials, 'credential', 'credentials')} for good. Issuers are not told.`
+  return `The wallet forgets ${plural(logs, 'issuance log', 'issuance logs')} and ${plural(credentials, 'credential', 'credentials')} for good. Issuers that asked to be notified are told, while the access tokens of their issuances are still valid.`
 }
 
-/** Deletes the row's held credentials, which core deletes with the logs that stored them, then its exchange. */
-export async function deleteIssuanceRow(wallet: WalletLike, row: IssuanceRow): Promise<void> {
-  for (const id of row.credentialIds) await wallet.credentials.delete(id)
+/**
+ * Deletes the row's held credentials, which core deletes with the logs that stored them, then its exchange. Returns
+ * what core told the issuers (`credential_deleted`).
+ */
+export async function deleteIssuanceRow(wallet: WalletLike, row: IssuanceRow): Promise<IssuerNotification[]> {
+  const notifications: IssuerNotification[] = []
+  for (const id of row.credentialIds) {
+    const notification = await wallet.credentials.delete(id)
+    if (notification) notifications.push(notification)
+  }
   if (row.exchange) await wallet.exchanges.delete(row.exchange.id)
+  return notifications
+}
+
+/** A notification the issuer did not get: why, and the log of its request and answer. */
+export interface NotificationWarning {
+  message: string
+  log: string
+}
+
+/** The notifications that failed; a failed notification never fails the deletion that sent it. */
+export function notificationWarnings(notifications: IssuerNotification[]): NotificationWarning[] {
+  return notifications.flatMap(({ error, exchangeId }) =>
+    error ? [{ message: error.message, log: links.log('notification', exchangeId) }] : [],
+  )
 }
 
 /** The issuance exchanges that stored this credential, newest first. */

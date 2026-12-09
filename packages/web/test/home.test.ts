@@ -185,7 +185,9 @@ describe('Home', () => {
 
     expect(screen.getByText('Delete every issuance and credential?')).toBeTruthy()
     expect(
-      screen.getByText('The wallet forgets 2 issuance logs and 2 credentials for good. Issuers are not told.'),
+      screen.getByText(
+        'The wallet forgets 2 issuance logs and 2 credentials for good. Issuers that asked to be notified are told, while the access tokens of their issuances are still valid.',
+      ),
     ).toBeTruthy()
     expect(stub.deleteAll).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Delete everything' }))
@@ -209,5 +211,53 @@ describe('Home', () => {
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('WalletOpenError')).toBeTruthy()
     expect(within(alert).getByText('Could not open the wallet store')).toBeTruthy()
+  })
+})
+
+describe('Home after a delete the issuer did not get', () => {
+  const refused = {
+    credentialId: 'cred-1',
+    event: 'credential_deleted' as const,
+    exchangeId: 'n-1',
+    error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: expired (HTTP 401)' },
+  }
+
+  it('warns once an issuance is deleted, linking to the log of the notification', async () => {
+    const { stub } = setup()
+    stub.delete.mockResolvedValue(refused)
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Issuances' })
+    await user.click(within(table).getByRole('button', { name: /^Delete urn:eudi:pid:1/ }))
+    await user.click(screen.getByRole('button', { name: 'Delete issuance' }))
+
+    const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
+    expect(within(warning).getByText(refused.error.message)).toBeTruthy()
+    expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/notifications/n-1/log',
+    )
+    await user.click(within(warning).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('The issuer was not notified')).toBeNull()
+  })
+
+  it('warns after Delete all for each issuer that did not get it', async () => {
+    const { stub } = setup()
+    stub.deleteAll.mockResolvedValue([refused, { credentialId: 'old', event: 'credential_deleted', exchangeId: 'n-2' }])
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Issuances' })
+    await user.click(screen.getByRole('button', { name: 'Delete all' }))
+    await user.click(screen.getByRole('button', { name: 'Delete everything' }))
+
+    const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
+    expect(
+      within(warning)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['#/notifications/n-1/log'])
+  })
+
+  it('shows what a delete on another page told the issuers', async () => {
+    const { getWallet } = stubWallet()
+    render(Home, { tab: 'issuances', getWallet, notifications: [refused] })
+    expect(await screen.findByText('The issuer was not notified')).toBeTruthy()
   })
 })

@@ -32,19 +32,25 @@ afterAll(async () => {
   await testIssuer.close()
 })
 
-// Issues an SD-JWT VC bound to the key in the proof the wallet sends, with a notification_id.
-async function issueToProof(request: Request): Promise<Response> {
-  const body = (await request.json()) as { proofs?: { jwt?: string[] } }
-  const [header] = (body.proofs?.jwt?.[0] ?? '').split('.')
-  const { jwk } = JSON.parse(atob((header ?? '').replace(/-/g, '+').replace(/_/g, '/'))) as { jwk: unknown }
-  return Response.json({
-    credentials: [{ credential: await testIssuer.sdJwtVc(undefined, Kms.PublicJwk.fromUnknown(jwk)) }],
-    notification_id: 'notification-1',
-  })
-}
+// Issues an SD-JWT VC bound to the key in the proof the wallet sends, with `notificationId` unless undefined.
+const issueToProof =
+  (notificationId: string | undefined) =>
+  async (request: Request): Promise<Response> => {
+    const body = (await request.json()) as { proofs?: { jwt?: string[] } }
+    const [header] = (body.proofs?.jwt?.[0] ?? '').split('.')
+    const { jwk } = JSON.parse(atob((header ?? '').replace(/-/g, '+').replace(/_/g, '/'))) as { jwk: unknown }
+    return Response.json({
+      credentials: [{ credential: await testIssuer.sdJwtVc(undefined, Kms.PublicJwk.fromUnknown(jwk)) }],
+      ...(notificationId !== undefined && { notification_id: notificationId }),
+    })
+  }
 
 // Makes the fake issuer advertise a notification endpoint and issue a credential with a notification_id.
-function issuing(issuer: FakeIssuer, notification: (request: Request) => Response | Promise<Response>) {
+function issuing(
+  issuer: FakeIssuer,
+  notification: (request: Request) => Response | Promise<Response>,
+  { withNotificationId = true } = {},
+) {
   const metadata = issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`]
   issuer.routes[`${FAKE_ISSUER}/.well-known/openid-credential-issuer`] = async (request) =>
     Response.json({
@@ -54,7 +60,7 @@ function issuing(issuer: FakeIssuer, notification: (request: Request) => Respons
   issuer.routes[`${FAKE_ISSUER}/token`] = () =>
     Response.json({ access_token: 'access-token', token_type: 'DPoP', expires_in: 60 })
   issuer.routes[`${FAKE_ISSUER}/nonce`] = () => Response.json({ c_nonce: 'nonce-1' })
-  issuer.routes[`${FAKE_ISSUER}/credential`] = issueToProof
+  issuer.routes[`${FAKE_ISSUER}/credential`] = issueToProof(withNotificationId ? 'notification-1' : undefined)
   issuer.routes[`${FAKE_ISSUER}/authorize`] = () => new Response(null, { status: 302, headers: { location: CALLBACK } })
   issuer.routes[NOTIFICATION_ENDPOINT] = notification
 }
@@ -213,5 +219,143 @@ describe('notification of a credential the wallet could not store', () => {
       await agent.shutdown()
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+const accepted = () => new Response(null, { status: 204 })
+const eventOf = async (request: Request | undefined) => ((await request?.clone().json()) as { event?: string })?.event
+const dpopJwk = (request: Request | undefined) => {
+  const [header] = (request?.headers.get('dpop') ?? '').split('.')
+  return (JSON.parse(atob((header ?? '').replace(/-/g, '+').replace(/_/g, '/'))) as { jwk: unknown }).jwk
+}
+
+describe('credential_deleted', () => {
+  let dir: string
+  let path: string
+  let issuer: FakeIssuer
+  let wallet: Wallet
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'medusa-notification-test-'))
+    path = join(dir, 'wallet.db')
+    issuer = new FakeIssuer()
+    wallet = await openWallet({ platform: issuer.platform(path) })
+  })
+  afterEach(async () => {
+    await wallet.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const receive = async () => {
+    const [credential] = await wallet.issuance.receivePreAuthorized(
+      await wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code')),
+    )
+    return credential?.id ?? ''
+  }
+
+  it('tells the issuer, with the access token and DPoP key of the issuance, and keeps the log of it', async () => {
+    issuing(issuer, accepted)
+    const id = await receive()
+    // As the CLI does: another process opens the wallet to delete.
+    await wallet.close()
+    wallet = await openWallet({ platform: issuer.platform(path) })
+
+    const notification = await wallet.credentials.delete(id)
+
+    expect(await wallet.credentials.list()).toEqual([])
+    const [acceptedRequest, deletedRequest, ...others] = notificationRequests(issuer)
+    expect(others).toEqual([])
+    expect(await eventOf(acceptedRequest)).toBe('credential_accepted')
+    expect(await deletedRequest?.json()).toEqual({ notification_id: 'notification-1', event: 'credential_deleted' })
+    expect(deletedRequest?.headers.get('authorization')).toBe('DPoP access-token')
+    expect(jwtPayload(deletedRequest?.headers.get('dpop') ?? undefined)).toMatchObject({
+      htm: 'POST',
+      htu: NOTIFICATION_ENDPOINT,
+    })
+    const token = issuer.requests.find((request) => request.url === `${FAKE_ISSUER}/token`)
+    expect(dpopJwk(deletedRequest)).toEqual(dpopJwk(token))
+
+    const [logged, ...rest] = await wallet.exchanges.list()
+    expect(rest).toEqual([])
+    expect(notification).toEqual({ credentialId: id, event: 'credential_deleted', exchangeId: logged?.id })
+    expect(logged).toMatchObject({
+      kind: 'notification',
+      status: 'succeeded',
+      counterparty: FAKE_ISSUER,
+      credentialIds: [id],
+    })
+    expect(stepNames(logged)).toEqual(['notification'])
+    expect(notificationStep(logged)?.messages[0]?.response?.status).toBe(204)
+  })
+
+  it('deletes the credential when the issuer refuses the expired access token, and says why', async () => {
+    issuing(issuer, async (request) =>
+      (await eventOf(request)) === 'credential_deleted'
+        ? Response.json(
+            { error: 'invalid_token' },
+            { status: 401, headers: { 'www-authenticate': 'DPoP error="invalid_token"' } },
+          )
+        : accepted(),
+    )
+    const id = await receive()
+
+    const notification = await wallet.credentials.delete(id)
+
+    expect(await wallet.credentials.list()).toEqual([])
+    expect(notification?.error).toEqual({
+      name: 'IssuanceError',
+      message: expect.stringMatching(/^Notification \(credential_deleted\) failed: .*\(HTTP 401\)$/),
+    })
+    const logged = await wallet.exchanges.get(notification?.exchangeId ?? '')
+    expect(logged).toMatchObject({ kind: 'notification', status: 'failed', error: notification?.error })
+    expect(notificationStep(logged)?.messages[0]?.response).toMatchObject({ status: 401 })
+  })
+
+  it('deletes the credential when the issuer cannot be reached', async () => {
+    let reachable = true
+    issuing(issuer, () => {
+      if (reachable) return accepted()
+      throw new TypeError('fetch failed')
+    })
+    const id = await receive()
+    reachable = false
+
+    const notification = await wallet.credentials.delete(id)
+
+    expect(await wallet.credentials.list()).toEqual([])
+    expect(notification?.error?.message).toMatch(/^Notification \(credential_deleted\) failed: /)
+  })
+
+  it('sends nothing for a credential the issuer gave no notification_id, or one that was imported', async () => {
+    issuing(issuer, accepted, { withNotificationId: false })
+    const id = await receive()
+    const imported = await wallet.credentials.import(await testIssuer.sdJwtVc())
+
+    expect(await wallet.credentials.delete(id)).toBeUndefined()
+    expect(await wallet.credentials.delete(imported.id)).toBeUndefined()
+
+    expect(notificationRequests(issuer)).toEqual([])
+    expect(await wallet.exchanges.list()).toEqual([])
+  })
+
+  it('deletes everything first, then tells each issuer, keeping those logs', async () => {
+    issuing(issuer, accepted)
+    const first = await receive()
+    const second = await receive()
+    await wallet.credentials.import(await testIssuer.sdJwtVc())
+
+    const notifications = await wallet.credentials.deleteAll()
+
+    expect(await wallet.credentials.list()).toEqual([])
+    expect(notifications.map(({ credentialId, error }) => ({ credentialId, error }))).toEqual(
+      expect.arrayContaining([
+        { credentialId: first, error: undefined },
+        { credentialId: second, error: undefined },
+      ]),
+    )
+    expect(notifications).toHaveLength(2)
+    const logged = await wallet.exchanges.list()
+    expect(logged.map((exchange) => exchange.kind)).toEqual(['notification', 'notification'])
+    expect(logged.map((exchange) => exchange.id).sort()).toEqual(notifications.map((n) => n.exchangeId).sort())
   })
 })

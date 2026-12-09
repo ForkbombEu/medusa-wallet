@@ -23,6 +23,9 @@ const DEVICE_BOUND_SESSION = {
   credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required',
 }
 
+// The session of each offer, to read what capture-wallet heard.
+const sessions = new Map<string, string>()
+
 /** A capture-wallet session for `flow`, returning its id and offer deeplink. */
 async function createSession(
   flow: 'pre_authorized_code' | 'authorization_code',
@@ -39,7 +42,16 @@ async function createSession(
 
 /** A capture-wallet session for `flow`, returning its offer deeplink. */
 async function createOffer(flow: 'pre_authorized_code' | 'authorization_code'): Promise<string> {
-  return (await createSession(flow)).deeplink
+  const { deeplink, session_id } = await createSession(flow)
+  sessions.set(deeplink, session_id)
+  return deeplink
+}
+
+/** The events capture-wallet received at its notification endpoint for the offer's session. */
+async function notified(deeplink: string): Promise<string[] | undefined> {
+  const response = await fetch(`${captureWalletUrl}/sessions/${sessions.get(deeplink)}`)
+  const { notifications } = (await response.json()) as { notifications?: Array<{ received: Array<{ event: string }> }> }
+  return notifications?.flatMap((notification) => notification.received.map((report) => report.event))
 }
 
 describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
@@ -128,6 +140,13 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await page.getByRole('button', { name: /^Disclosure 1:/ }).waitFor()
     expect(await page.getByText('Digest not found in the signed part').count()).toBe(0)
     expect(await page.getByText('Digest matches the signed part').count()).toBeGreaterThan(0)
+
+    // Deleting it within the access token's lifetime tells the issuer, through the proxy.
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('button', { name: 'Delete credential' }).click()
+    await page.getByRole('table', { name: 'Issuances' }).or(page.getByText('No issuances yet')).first().waitFor()
+    await expect.poll(() => notified(offer)).toEqual(['credential_accepted', 'credential_deleted'])
+    expect(await page.getByText('The issuer was not notified').count()).toBe(0)
   }, 90_000)
 
   // capture-wallet's authorization server approves at once and redirects to any redirect_uri, here the preview's.

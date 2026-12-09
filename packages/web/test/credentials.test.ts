@@ -1,7 +1,7 @@
 import { WalletOpenError } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
 import { credential, exchange, stubWallet } from './support.js'
 
@@ -84,6 +84,25 @@ describe('CredentialDetail', () => {
     expect(stub.delete).toHaveBeenCalledWith('cred-1')
     await screen.findByText('Details')
     expect(deleted).toEqual(['cred-1'])
+  })
+
+  it('hands the app what deleting told the issuer', async () => {
+    const wallet = stubWallet()
+    wallet.stub.get.mockResolvedValue(credential())
+    const refused = {
+      credentialId: 'cred-1',
+      event: 'credential_deleted' as const,
+      exchangeId: 'n-1',
+      error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: expired (HTTP 401)' },
+    }
+    wallet.stub.delete.mockResolvedValue(refused)
+    const ondeleted = vi.fn()
+    render(CredentialDetail, { id: 'cred-1', getWallet: wallet.getWallet, ondeleted })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete credential' }))
+
+    await vi.waitFor(() => expect(ondeleted).toHaveBeenCalledWith([refused]))
   })
 
   it('shows a failed delete as an error and returns to the plain button', async () => {

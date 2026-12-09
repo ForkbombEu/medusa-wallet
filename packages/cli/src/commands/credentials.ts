@@ -1,9 +1,16 @@
 import { readFile } from 'node:fs/promises'
-import type { Credential, ExchangeLog } from '@medusa-wallet/core'
+import type { Credential, ExchangeLog, IssuerNotification } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
-import { toJson } from '../output.js'
+import { toJson, unnotified } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
+
+/** A `credential_deleted` notification the issuer did not get never fails the delete: it is a warning on stderr. */
+export function warnUndeleted(io: Io, notifications: Array<IssuerNotification | undefined>): void {
+  for (const notification of notifications) {
+    if (notification?.error) io.stderr(unnotified(notification.error.message, notification.exchangeId))
+  }
+}
 
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
   id,
@@ -66,11 +73,11 @@ export function registerCredentials(program: Command, io: Io): void {
         throw new UsageError('credentials delete: give a credential id or --all')
       const deleted = await withWallet(io, flags(), async (wallet) => {
         if (id !== undefined) {
-          await wallet.credentials.delete(id)
+          warnUndeleted(io, [await wallet.credentials.delete(id)])
           return id
         }
         const ids = (await wallet.credentials.list()).map((credential) => credential.id)
-        await wallet.credentials.deleteAll()
+        warnUndeleted(io, await wallet.credentials.deleteAll())
         return ids
       })
       io.stdout(toJson({ deleted }))

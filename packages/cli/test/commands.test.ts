@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { exchangeIdsOf } from '../src/commands/credentials.js'
+import { exchangeIdsOf, warnUndeleted } from '../src/commands/credentials.js'
+import type { Io } from '../src/io.js'
 import { runCli } from './support/run-cli.js'
 
 const base64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -118,5 +119,28 @@ describe('exchangeIdsOf', () => {
 
   it('lists nothing for a credential no issuance stored', async () => {
     expect(await exchangeIdsOf(log, 'imported')).toEqual([])
+  })
+})
+
+describe('warnUndeleted', () => {
+  it('warns on stderr for each credential_deleted the issuer did not get, naming its exchange', () => {
+    let stderr = ''
+    const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
+    const event = 'credential_deleted' as const
+
+    warnUndeleted(io, [
+      undefined,
+      { credentialId: 'cred-1', event, exchangeId: 'sent' },
+      {
+        credentialId: 'cred-2',
+        event,
+        exchangeId: 'refused',
+        error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: … (HTTP 401)' },
+      },
+    ])
+
+    expect(stderr).toBe(
+      'warning: the issuer was not notified: Notification (credential_deleted) failed: … (HTTP 401) (exchanges show refused)\n',
+    )
   })
 })

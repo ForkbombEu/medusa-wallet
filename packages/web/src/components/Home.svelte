@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Credential, Exchange } from '@medusa-wallet/core'
+import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
 import { issuanceRows } from '../lib/exchanges.js'
 import { type HomeTab, links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
@@ -7,7 +7,14 @@ import ErrorAlert from './ErrorAlert.svelte'
 import Issuances from './Issuances.svelte'
 import PageHero from './PageHero.svelte'
 
-let { tab, getWallet }: { tab: HomeTab; getWallet: GetWallet } = $props()
+interface Props {
+  tab: HomeTab
+  getWallet: GetWallet
+  /** What deleting on another page told the issuers, shown above the issuances. */
+  notifications?: IssuerNotification[] | undefined
+}
+
+let { tab, getWallet, notifications }: Props = $props()
 
 let exchanges = $state.raw<Exchange[] | undefined>()
 let credentials = $state.raw<Credential[] | undefined>()
@@ -141,7 +148,7 @@ function onkeydown(event: KeyboardEvent) {
 
     <div role="tabpanel" id="panel-issuances" aria-labelledby="tab-issuances" hidden={tab !== 'issuances'}>
       {#if rows}
-        <Issuances {rows} {getWallet} onchange={() => version++} />
+        <Issuances {rows} {getWallet} {notifications} onchange={() => version++} />
       {:else if !error}
         <p class="muted" role="status">Loading issuances…</p>
       {/if}
