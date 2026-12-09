@@ -16,6 +16,9 @@ import { runCli } from './support/run-cli.js'
 const notified = (session: IssuanceSession) =>
   session.notifications?.flatMap((notification) => notification.received.map((report) => report.event))
 
+// stderr holds only the note of the issuer's federation trust: no warning, no error.
+const ONLY_TRUST_NOTE = /^trust: [^\n]+ \(exchanges show [0-9a-f-]+\)\n$/
+
 describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet', () => {
   let dir: string
   let env: Record<string, string>
@@ -37,7 +40,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
-    expect(received.stderr).toBe('')
+    expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(received.code).toBe(0)
     const [credential] = JSON.parse(received.stdout) as Array<{ id: string; type: string }>
     expect(credential?.type).toBe('urn:eudi:pid:1')
@@ -78,7 +81,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink, '--encrypt'], env)
-    expect(received.stderr).toBe('')
+    expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(received.code).toBe(0)
     expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
     const [request] = (await getSessionRequests(session.session_id)).filter((candidate) =>
@@ -102,7 +105,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
-    expect(received.stderr).toBe('')
+    expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(received.code).toBe(0)
     const [credential] = JSON.parse(received.stdout) as Array<{ id: string; type: string }>
     expect(credential?.type).toBe('urn:eudi:pid:1')
@@ -155,7 +158,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
 
     // --encrypt is kept with the pending session, so --complete sends the credential request encrypted.
     const started = await runCli([...httpFlags, 'receive', session.deeplink, '--start', '--encrypt'], env)
-    expect(started.stderr).toBe('')
+    expect(started.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(started.code).toBe(0)
     const { authorizationUrl } = JSON.parse(started.stdout) as { authorizationUrl: string }
     expect((await stat(join(dir, 'pending-authorization.json'))).mode & 0o777).toBe(0o600)
@@ -168,7 +171,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     }
 
     const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
-    expect(completed.stderr).toBe('')
+    expect(completed.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(completed.code).toBe(0)
     const [credential] = JSON.parse(completed.stdout) as Array<{ id: string; type: string }>
     expect(credential?.type).toBe('urn:eudi:pid:1')
@@ -207,7 +210,18 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink, '--proof-type', 'attestation'], env)
-    expect(received.stderr).toBe('')
+    // eu-pid-device-bound is a member of the Credimi federation: the built-in anchor vouches for it.
+    const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
+    expect(received.stderr).toBe(`trust: trusted via https://federation.credimi.io (exchanges show ${exchange?.id})\n`)
+    expect(exchange?.issuerTrust).toMatchObject({ status: 'trusted', anchor: 'https://federation.credimi.io' })
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchange?.id ?? ''], env)).stdout) as Exchange
+    expect(
+      shown.steps.find((step) => step.name === 'federation')?.messages.map((message) => message.request.url),
+    ).toEqual([
+      `${exchange?.counterparty}/.well-known/openid-federation`,
+      'https://federation.credimi.io/.well-known/openid-federation',
+      `https://federation.credimi.io/federation_fetch?sub=${encodeURIComponent(exchange?.counterparty ?? '')}`,
+    ])
     expect(received.code).toBe(0)
     expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
     expect(await getSession(session.session_id)).toMatchObject({
@@ -231,6 +245,8 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       env,
     )
     expect(started.code).toBe(0)
+    // --start resolves the issuer's trust chain; --complete reports what it found.
+    expect(started.stderr).toMatch(/^trust: trusted via https:\/\/federation\.credimi\.io \(exchanges show /)
     let redirectUrl = (JSON.parse(started.stdout) as { authorizationUrl: string }).authorizationUrl
     while (!redirectUrl.startsWith(DEFAULT_REDIRECT_URI)) {
       const response = await fetch(redirectUrl, { redirect: 'manual' })
@@ -238,7 +254,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     }
 
     const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
-    expect(completed.stderr).toBe('')
+    expect(completed.stderr).toBe(started.stderr)
     expect(completed.code).toBe(0)
     expect((await getSession(session.session_id)).checks).toMatchObject({ proof_attestation_present: true })
     expect(Object.keys((await credentialRequestBody()).proofs ?? {})).toEqual(['attestation'])
@@ -269,7 +285,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     })
 
     const received = await runCli([...httpFlags, 'receive', session.deeplink, '--authorization-details'], env)
-    expect(received.stderr).toBe('')
+    expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(received.code).toBe(0)
     expect(JSON.parse(received.stdout)).toEqual([expect.objectContaining({ type: 'urn:eudi:pid:1' })])
 
@@ -299,7 +315,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     }
 
     const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
-    expect(completed.stderr).toBe('')
+    expect(completed.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(completed.code).toBe(0)
     const { credentialRequests, messages, granted } = await identifierEvidence(session.session_id)
     expect(messages.find((message) => message.request.url.endsWith('/par'))?.request.body).toContain(

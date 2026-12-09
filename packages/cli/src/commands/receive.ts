@@ -3,6 +3,7 @@ import {
   type Credential,
   DEFAULT_CLIENT_ID,
   DEFAULT_REDIRECT_URI,
+  type Exchange,
   isRedirectToWallet,
   PROOF_TYPES,
   type ProofType,
@@ -11,7 +12,7 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { toJson, unnotified } from '../output.js'
+import { toJson, trustNote, unnotified } from '../output.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
@@ -89,23 +90,32 @@ const authorizationOptions = (flags: ReceiveFlags): AuthorizationOptions => ({
   ...(flags.authorizationDetails && { authorizationDetails: true }),
 })
 
-// A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
-export async function warnUnnotified(io: Io, wallet: Wallet, credentials: Credential[]): Promise<void> {
+/** The issuer's federation trust that core left on `exchange`, as a note on stderr. */
+export function reportTrust(io: Io, exchange: Exchange | undefined): void {
+  if (exchange?.issuerTrust) io.stderr(trustNote(exchange.issuerTrust, exchange.id))
+}
+
+/**
+ * What core left on the issuance exchange that stored `credentials`, on stderr: the issuer's federation trust, then
+ * a notification that failed, which does not fail the issuance either.
+ */
+export async function reportIssuance(io: Io, wallet: Wallet, credentials: Credential[]): Promise<void> {
   const [first] = credentials
   if (!first) return
   try {
     const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((exchange) => exchange.credentialIds.includes(first.id))
+    reportTrust(io, stored)
     const failed = stored?.steps.find((step) => step.name === 'notification')?.error
     if (stored && failed) io.stderr(unnotified(failed.message, stored.id))
   } catch {
-    // No warning, then: the credentials are stored either way.
+    // Nothing to report, then: the credentials are stored either way.
   }
 }
 
 async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags) {
   const credentials = await receiveOffer(io, wallet, uri, flags)
-  await warnUnnotified(io, wallet, credentials)
+  await reportIssuance(io, wallet, credentials)
   return credentials
 }
 
@@ -138,6 +148,8 @@ async function start(io: Io, wallet: Wallet, dir: string, uri: string, flags: Re
   )
   const replaced = await savePendingAuthorization(dir, session)
   if (replaced !== undefined) io.stderr(`warning: replaced the pending authorization for ${replaced}\n`)
+  if (session.exchangeId !== undefined)
+    reportTrust(io, await wallet.exchanges.get(session.exchangeId).catch(() => undefined))
   return { authorizationUrl }
 }
 
@@ -155,7 +167,7 @@ async function complete(io: Io, flags: WalletFlags, dir: string, redirectUrl: st
     } finally {
       await deletePendingAuthorization(dir)
     }
-    await warnUnnotified(io, wallet, credentials)
+    await reportIssuance(io, wallet, credentials)
     return credentials
   })
 }

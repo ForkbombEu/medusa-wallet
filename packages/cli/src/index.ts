@@ -22,6 +22,11 @@ export function createProgram(io: Io = processIo): Command {
     .addHelpText('beforeAll', banner)
     .option('--wallet-dir <dir>', 'wallet storage directory (env MEDUSA_WALLET_DIR, default ~/.medusa-wallet)')
     .option('--insecure-http', 'allow plain-http issuer URLs, e.g. a local capture-wallet')
+    .option(
+      '--trust-anchor <entity-id=jwks-file>',
+      'also trust this OpenID Federation anchor, its public JWKS read from the file (repeatable; built in: https://federation.credimi.io)',
+      (value: string, previous: string[] | undefined) => [...(previous ?? []), value],
+    )
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
     .exitOverride()
   registerOffer(program, io)

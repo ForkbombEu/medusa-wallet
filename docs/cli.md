@@ -10,13 +10,16 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 
 ## Configuration
 
-| Setting            | Source                                      | Default            |
-| ------------------ | ------------------------------------------- | ------------------ |
-| Wallet key         | `MEDUSA_WALLET_KEY` (environment only)      | required           |
-| Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR` | `~/.medusa-wallet` |
-| Plain-http issuers | `--insecure-http`                           | off                |
+| Setting            | Source                                               | Default                                 |
+| ------------------ | ---------------------------------------------------- | --------------------------------------- |
+| Wallet key         | `MEDUSA_WALLET_KEY` (environment only)               | required                                |
+| Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`          | `~/.medusa-wallet`                      |
+| Plain-http issuers | `--insecure-http`                                    | off                                     |
+| Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable | `https://federation.credimi.io`, pinned |
 
 The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
+
+`--trust-anchor` adds an OpenID Federation trust anchor to the built-in one: its entity identifier, and a file holding its public JWKS (`{ "keys": [...] }`, EC or RSA keys with a `kid`, no private key). medusa never fetches an anchor's keys, since a fetched key would trust whoever answers: get the JWKS from the federation's operator, or fetch the anchor's Entity Configuration yourself and check its key thumbprints out of band. An anchor with the built-in entity identifier replaces its pinned keys. A bad value, an unreadable file or a JWKS that is not one is a usage error (exit `2`). There is no environment variable for it.
 
 ## Commands
 
@@ -80,6 +83,18 @@ task run -- receive "$OFFER" --start          # stdout: { "authorizationUrl": "h
 task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&code=…'   # stdout: the credentials
 ```
 
+### Issuer trust
+
+Every `receive` resolves the issuer's OpenID Federation trust chain first (see `docs/architecture.md`, Issuer trust) and reports it on stderr, report only: it never fails the command nor changes stdout. `receive`, `receive --start` and `receive --complete` print one line naming the exchange that holds the chain and the federation requests:
+
+```text
+trust: trusted via https://federation.credimi.io (exchanges show <id>)
+trust: not in a known federation: https://federation.credimi.io has no Subordinate Statement about https://… (HTTP 404) (exchanges show <id>)
+trust: chain invalid: the statement of https://federation.credimi.io about https://… expired at … (exchanges show <id>)
+```
+
+A trusted chain whose `openid_credential_issuer` metadata gives another value for a parameter medusa used adds `; the issuer metadata differs from the federation's in <parameters>`. A receive that fails prints its error instead; its exchange still holds the result.
+
 When the issuer has a notification endpoint, `receive` and `receive --complete` tell it each credential was stored (`credential_accepted`; see `docs/architecture.md`, Notification). A notification that fails does not fail the command: the credentials are stored, stdout prints them, the exit code is `0`, and stderr says `warning: the issuer was not notified: <message> (exchanges show <id>)`, naming the exchange whose `notification` step holds the request and the answer.
 
 `--start` keeps one pending authorization, `<wallet-dir>/pending-authorization.json` (mode 0600). A second `--start` replaces it, with a warning on stderr. `--complete` takes `--redirect-uri`, `--client-id`, `--config`, `--proof-type`, `--encrypt` and `--authorization-details` from it, so they go with `--start`. A URL that is not a redirect to the session's `redirect_uri` is a usage error and leaves the session pending; any other outcome spends the code and deletes the file. `--manual-login` cannot be combined with `--start` or `--complete`, nor `--tx-code` with either.
@@ -104,7 +119,7 @@ task run -- receive "$OFFER" --authorization-details
 
 ## Exchange log
 
-Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, or `notification` for a `credential_deleted` sent when a credential was deleted), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `authorization`, `issuance`, `storage`, `notification`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`.
+Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, or `notification` for a `credential_deleted` sent when a credential was deleted), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`), `issuerTrust` (an issuance's federation trust: `status` `trusted` with `anchor`, `chain` and `metadata`, or `unknown` or `invalid` with `reason`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `federation`, `authorization`, `issuance`, `storage`, `notification`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`.
 
 The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs and the credentials in clear inside the encrypted wallet: anyone with the wallet key can read them. `exchanges delete --all` clears it; deleting an exchange leaves its credentials in place. An unknown id exits with `1` and `ExchangeNotFoundError`.
 

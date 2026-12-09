@@ -3,22 +3,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type AuthorizationSession,
+  CREDIMI_TRUST_ANCHOR,
   type Credential,
   DEFAULT_REDIRECT_URI,
   type Exchange,
+  type IssuerTrust,
   type ResolvedOffer,
   type Wallet,
 } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chooseFlow, type ReceiveFlags, receiveMode, warnUnnotified } from '../src/commands/receive.js'
+import { chooseFlow, type ReceiveFlags, receiveMode, reportIssuance } from '../src/commands/receive.js'
 import type { Io } from '../src/io.js'
+import { trustNote } from '../src/output.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
   pendingAuthorizationPath,
   savePendingAuthorization,
 } from '../src/pending-authorization.js'
-import { UsageError } from '../src/wallet.js'
+import { trustAnchorsFrom, UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
 const offer = (grants: ResolvedOffer['grants']): ResolvedOffer => ({
@@ -106,7 +109,7 @@ describe('notification warning', () => {
   async function warning(list: () => Promise<Exchange[]>, credentials = received): Promise<string> {
     let stderr = ''
     const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
-    await warnUnnotified(io, { exchanges: { list } } as unknown as Wallet, credentials)
+    await reportIssuance(io, { exchanges: { list } } as unknown as Wallet, credentials)
     return stderr
   }
 
@@ -125,6 +128,115 @@ describe('notification warning', () => {
         throw new Error('store closed')
       }),
     ).toBe('')
+  })
+})
+
+describe('issuer trust note', () => {
+  const trusted: IssuerTrust = {
+    status: 'trusted',
+    anchor: 'https://federation.credimi.io',
+    chain: [],
+    metadata: { matches: true, differences: [], policyIgnored: false },
+    checkedAt: '2026-12-09T12:00:00.000Z',
+  }
+
+  it.each([
+    [trusted, 'trust: trusted via https://federation.credimi.io (exchanges show e-1)\n'],
+    [
+      {
+        ...trusted,
+        metadata: { matches: false, differences: ['credential_endpoint', 'display'], policyIgnored: false },
+      },
+      "trust: trusted via https://federation.credimi.io; the issuer metadata differs from the federation's in credential_endpoint, display (exchanges show e-1)\n",
+    ],
+    [
+      { status: 'unknown', reason: 'no hints', checkedAt: '' },
+      'trust: not in a known federation: no hints (exchanges show e-1)\n',
+    ],
+    [
+      { status: 'invalid', reason: 'bad signature', checkedAt: '' },
+      'trust: chain invalid: bad signature (exchanges show e-1)\n',
+    ],
+  ] as const)('%j', (trust, line) => {
+    expect(trustNote(trust as IssuerTrust, 'e-1')).toBe(line)
+  })
+
+  it('comes before the notification warning, from the exchange that stored the credential', async () => {
+    let stderr = ''
+    const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
+    const exchange: Exchange = {
+      id: 'stored',
+      kind: 'issuance',
+      status: 'succeeded',
+      startedAt: '2026-05-20T12:00:00.000Z',
+      credentialIds: ['cred-1'],
+      issuerTrust: trusted,
+      steps: [
+        {
+          name: 'notification',
+          startedAt: '2026-05-20T12:00:01.000Z',
+          messages: [],
+          error: { name: 'IssuanceError', message: 'refused' },
+        },
+      ],
+    }
+    await reportIssuance(io, { exchanges: { list: async () => [exchange] } } as unknown as Wallet, [
+      { id: 'cred-1' } as Credential,
+    ])
+    expect(stderr).toBe(
+      'trust: trusted via https://federation.credimi.io (exchanges show stored)\nwarning: the issuer was not notified: refused (exchanges show stored)\n',
+    )
+  })
+})
+
+describe('--trust-anchor', () => {
+  let dir: string
+  let jwksFile: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'medusa-cli-anchor-'))
+    jwksFile = join(dir, 'jwks.json')
+    await writeFile(jwksFile, JSON.stringify(CREDIMI_TRUST_ANCHOR.jwks))
+  })
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('reads the anchor JWKS from the file', async () => {
+    expect(await trustAnchorsFrom([`https://anchor.medusa.test=${jwksFile}`])).toEqual([
+      { entityId: 'https://anchor.medusa.test', jwks: CREDIMI_TRUST_ANCHOR.jwks },
+    ])
+  })
+
+  it.each([
+    ['https://anchor.medusa.test', /give <entity-id>=<jwks-file>/],
+    ['https://anchor.medusa.test=', /give <entity-id>=<jwks-file>/],
+    ['https://anchor.medusa.test=/no/such/file.json', /cannot read a JWKS from \/no\/such\/file\.json/],
+    ['http://anchor.medusa.test=JWKS', /is not an https URL/],
+  ])('refuses %s', async (value, message) => {
+    const values = [value.replace('=JWKS', `=${jwksFile}`)]
+    await expect(trustAnchorsFrom(values)).rejects.toThrow(UsageError)
+    await expect(trustAnchorsFrom(values)).rejects.toThrow(message)
+  })
+
+  it('refuses a JWKS holding a private key, as a usage error', async () => {
+    await writeFile(jwksFile, JSON.stringify({ keys: [{ kty: 'EC', kid: 'k', crv: 'P-256', x: 'x', y: 'y', d: 'd' }] }))
+    const result = await runCli(['--trust-anchor', `https://anchor.medusa.test=${jwksFile}`, 'credentials', 'list'], {
+      MEDUSA_WALLET_DIR: dir,
+      MEDUSA_WALLET_KEY: 'secret',
+    })
+    expect(result.code).toBe(2)
+    expect(result.stderr).toBe(
+      'error: --trust-anchor: the JWKS of https://anchor.medusa.test: key k holds private key material\n',
+    )
+  })
+
+  it('opens the wallet with an added anchor', async () => {
+    const result = await runCli(['--trust-anchor', `https://anchor.medusa.test=${jwksFile}`, 'credentials', 'list'], {
+      MEDUSA_WALLET_DIR: dir,
+      MEDUSA_WALLET_KEY: 'secret',
+    })
+    expect(result).toEqual({ code: 0, stdout: '[]\n', stderr: '' })
   })
 })
 

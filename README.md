@@ -96,6 +96,8 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Request by credential identifier     | `task run -- receive 'openid-credential-offer://…' --authorization-details`               |
 | Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
 | Send the attestation proof type      | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
+| Trust another federation anchor      | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
+| See the issuer's federation trust    | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)   |
 | List credentials                     | `task run -- credentials list`                                                            |
 | Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
 | Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
