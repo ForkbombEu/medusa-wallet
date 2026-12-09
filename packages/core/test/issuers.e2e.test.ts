@@ -19,6 +19,7 @@ import {
   discoverIssuerCases,
   getSession,
   getSessionEvents,
+  getSessionRequests,
   type IssuerCase,
   type SessionOptions,
 } from './support/capture-wallet.js'
@@ -75,7 +76,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
 
     for (const issuerCase of attestationCases) {
       it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
-        receivesAndStores(wallet, issuerCase, {}, 'attestation'))
+        receivesAndStores(wallet, issuerCase, {}, { proofType: 'attestation' }))
     }
   })
 
@@ -117,6 +118,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
         it('receives and stores the credential', () => receivesAndStores(browserWallet, representative))
         it('tells the issuer when the credential is deleted, if asked to', () =>
           deletesAndNotifies(browserWallet, representative))
+        it('receives it encrypted', () => receivesEncrypted(browserWallet, representative))
       },
     )
   })
@@ -128,6 +130,19 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       (_configurationId, representative) => {
         it('tells the issuer only if asked to, and keeps the log of it', () =>
           deletesAndNotifies(wallet, representative))
+      },
+    )
+  })
+
+  // capture-wallet's issuers advertise credential request and response encryption, optional: medusa encrypts on demand.
+  describe('encryption', () => {
+    describe.each(representatives.map((representative) => [representative.configurationId, representative] as const))(
+      '%s',
+      (_configurationId, representative) => {
+        for (const flow of ['pre_authorized_code', 'authorization_code'] as const) {
+          it(`encrypts the credential request and response via ${flow}`, () =>
+            receivesEncrypted(wallet, { ...representative, flow }))
+        }
       },
     )
   })
@@ -219,10 +234,17 @@ async function receivesVariant(wallet: Wallet, issuerCase: IssuerCase, variant: 
   if (claims) expect(credential?.claims).toMatchObject(claims)
 }
 
+// What the wallet is asked to send: the proof type and whether to encrypt the credential request and response.
+type ReceiveOptions = { proofType?: ProofType; encrypt?: boolean }
+
 // The pre-authorized flow, or the authorization code flow headless: capture-wallet's authorization server
 // approves without a login.
-async function receive(wallet: Wallet, offer: ResolvedOffer, flow: Flow, proofType?: ProofType): Promise<Credential[]> {
-  const options = proofType ? { proofType } : {}
+async function receive(
+  wallet: Wallet,
+  offer: ResolvedOffer,
+  flow: Flow,
+  options: ReceiveOptions = {},
+): Promise<Credential[]> {
   if (flow === 'pre_authorized_code') {
     expect(offer.grants.preAuthorizedCode).toBeDefined()
     return wallet.issuance.receivePreAuthorized(offer, options)
@@ -235,7 +257,7 @@ async function receivesAndStores(
   wallet: Wallet,
   issuerCase: IssuerCase,
   options: SessionOptions = {},
-  proofType?: ProofType,
+  receiveOptions: ReceiveOptions = {},
 ) {
   const { format } = issuerCase.configuration
   const type = expectedType(issuerCase.configuration)
@@ -250,7 +272,7 @@ async function receivesAndStores(
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
   expect(offer.credentialConfigurations).toEqual([{ id: issuerCase.configurationId, format, type }])
-  const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow, proofType)
+  const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow, receiveOptions)
 
   expect(rest).toEqual([])
   expect(credential).toMatchObject({ format, type })
@@ -272,7 +294,7 @@ async function receivesAndStores(
   expect(issued.status).toBe('credential_issued')
   // What the issuer checked of the proof medusa sent.
   expect(issued.checks).toMatchObject(
-    proofType === 'attestation'
+    receiveOptions.proofType === 'attestation'
       ? {
           proof_attestation_present: true,
           proof_jwt_present: false,
@@ -299,5 +321,38 @@ async function receivesAndStores(
     .filter((event) => event.type === 'credo_issuance_state_changed')
     .map((event) => event.detail.state)
   expect(issuerStates.at(-1)).toBe('Completed')
-  return { credential, sessionId: session.session_id }
+  return { credential, exchange, sessionId: session.session_id }
+}
+
+// The log keeps the JWEs as sent and received with their plaintext; capture-wallet saw an encrypted request asking for
+// an encrypted response, and answered with one.
+async function receivesEncrypted(wallet: Wallet, issuerCase: IssuerCase): Promise<void> {
+  const { credential, exchange, sessionId } = await receivesAndStores(wallet, issuerCase, {}, { encrypt: true })
+
+  const [message, ...more] =
+    exchange?.steps
+      .find((step) => step.name === 'issuance')
+      ?.messages.filter((candidate) => new URL(candidate.request.url).pathname.endsWith('/credential')) ?? []
+  expect(more).toEqual([])
+  expect(message?.request.headers['content-type']).toBe('application/jwt')
+  expect(JSON.parse(message?.request.plaintext ?? '{}')).toMatchObject({
+    credential_configuration_id: issuerCase.configurationId,
+    credential_response_encryption: { jwk: { kty: 'EC', crv: 'P-256', alg: 'ECDH-ES' }, enc: 'A256GCM' },
+  })
+  expect(message?.response?.headers['content-type']).toMatch(/^application\/jwt/)
+  expect(message?.response?.body?.split('.')).toHaveLength(5)
+  expect(JSON.parse(message?.response?.plaintext ?? '{}')).toMatchObject({ credentials: [expect.any(Object)] })
+  expect(message?.response?.plaintext).toContain(credential?.raw.split('~')[0])
+
+  const credentialRequests = (await getSessionRequests(sessionId)).filter((request) =>
+    request.path.endsWith('/credential'),
+  )
+  expect(credentialRequests).toMatchObject([
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/jwt' },
+      body: { credential_response_encryption: { enc: 'A256GCM' } },
+      response: { status: 200, content_type: expect.stringMatching(/^application\/jwt/) },
+    },
+  ])
 }

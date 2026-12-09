@@ -94,6 +94,10 @@ capture-wallet's start page has an "Advanced" section: `POST /sessions` options 
 
 Not run yet: `status_list_enabled` and `status_reference`. medusa does not trust the status list signer, which uses a different chain from the issuer.
 
+### Encryption
+
+Every capture-wallet issuer advertises `credential_request_encryption` (a P-256 `ECDH-ES` key) and `credential_response_encryption` (`ECDH-ES`, `A256GCM`), both optional. The suite's `encryption` block receives each representative configuration with `encrypt` over both flows, and the browser platform block once per format. Beyond the base assertions it checks the credential message in medusa's log (request `application/jwt` whose `plaintext` carries `credential_response_encryption`, response a five-part JWE whose `plaintext` holds the credential) and what capture-wallet saw, from `GET /sessions/<id>/requests` (`getSessionRequests`): a credential request with content type `application/jwt`, its body decrypted with `credential_response_encryption`, answered 200 with `application/jwt`.
+
 ### Misbehaving issuer
 
 capture-wallet's test-only (FCAF) options make the issuer misbehave on purpose: `offer_mutation` edits the by-value offer with JSON Pointers, and `issuance_response_scenario.par` and `.credential` replace the PAR and Credential Endpoint responses. The hosted instance enables them. `packages/core/test/support/negative-scenarios.ts` lists the cases, run on the representative configurations. Each asserts that:

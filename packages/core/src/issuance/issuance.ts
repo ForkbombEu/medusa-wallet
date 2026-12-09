@@ -19,6 +19,7 @@ import {
   type StartedAuthorization,
   toAuthorizationSession,
 } from './authorization.js'
+import { type CredentialEncryption, planEncryption } from './encryption.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 
@@ -28,6 +29,8 @@ export interface ReceivePreAuthorizedOptions {
   credentialConfigurationIds?: string[]
   /** Proof type to send; defaults to `jwt`, or `attestation` for a configuration that offers only that. */
   proofType?: ProofType
+  /** As `AuthorizationOptions.encrypt`: encrypt the credential request and ask for an encrypted response. */
+  encrypt?: boolean
 }
 
 export interface Issuance {
@@ -72,6 +75,8 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 export interface IssuanceExchanges {
   recorder: ExchangeRecorder
   store: ExchangeStore
+  /** The wallet's fetch layer that encrypts credential requests. */
+  encryption: CredentialEncryption
 }
 
 /**
@@ -79,7 +84,10 @@ export interface IssuanceExchanges {
  * recorded by `resolveOffer`, is stored with the flow call that uses the offer: an offer resolved and never received
  * leaves no exchange, unless resolving it failed.
  */
-export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges }: IssuanceExchanges): Issuance {
+export function createIssuance(
+  agent: MedusaAgent,
+  { recorder, store: exchanges, encryption }: IssuanceExchanges,
+): Issuance {
   const holder = agent.openid4vc.holder
   // Loaded once per wallet session; the resolver runs per credential configuration.
   let keyAttester: Promise<KeyAttester> | undefined
@@ -149,20 +157,30 @@ export function createIssuance(agent: MedusaAgent, { recorder, store: exchanges 
     exchange: Exchange,
     resolvedCredentialOffer: CredoOffer,
     token: Token,
-    options: { credentialConfigurationIds?: string[] | undefined; clientId?: string; proofType?: ProofType },
+    options: {
+      credentialConfigurationIds?: string[] | undefined
+      clientId?: string
+      proofType?: ProofType
+      encrypt?: boolean
+    },
   ): Promise<Credential[]> {
     const response = await recorder.step('issuance', async () => {
+      const plan = planEncryption(resolvedCredentialOffer.metadata.credentialIssuer, options.encrypt === true)
       try {
-        return await holder.requestCredentials({
-          resolvedCredentialOffer,
-          accessToken: token.accessToken,
-          ...(token.cNonce !== undefined && { cNonce: token.cNonce }),
-          ...(token.dpop !== undefined && { dpop: token.dpop }),
-          ...(options.clientId !== undefined && { clientId: options.clientId }),
-          ...(options.credentialConfigurationIds && { credentialConfigurationIds: options.credentialConfigurationIds }),
-          allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-          credentialBindingResolver: p256JwkBinding(attester, options.proofType),
-        })
+        return await encryption.during(plan, () =>
+          holder.requestCredentials({
+            resolvedCredentialOffer,
+            accessToken: token.accessToken,
+            ...(token.cNonce !== undefined && { cNonce: token.cNonce }),
+            ...(token.dpop !== undefined && { dpop: token.dpop }),
+            ...(options.clientId !== undefined && { clientId: options.clientId }),
+            ...(options.credentialConfigurationIds && {
+              credentialConfigurationIds: options.credentialConfigurationIds,
+            }),
+            allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
+            credentialBindingResolver: p256JwkBinding(attester, options.proofType),
+          }),
+        )
       } catch (cause) {
         throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
       }

@@ -57,6 +57,25 @@ describe('exchange recorder', () => {
     expect(Date.parse(message?.response?.at ?? '')).not.toBeNaN()
   })
 
+  it('adds the plaintext of an encrypted message to the message sent with that RequestInit', async () => {
+    const { fetch } = fakeFetch({
+      [`${ISSUER}/credential`]: () => new Response('a.b.c.d.e', { headers: { 'content-type': 'application/jwt' } }),
+    })
+    const recorder = createExchangeRecorder(fetch)
+    const exchange = newExchange('issuance')
+    const init: RequestInit = { method: 'POST', headers: { 'content-type': 'application/jwt' }, body: '1.2.3.4.5' }
+
+    await recorder.record(exchange, async () => {
+      await recorder.fetch(`${ISSUER}/credential`, init)
+      recorder.reveal(init, { request: '{"proofs":{}}', response: '{"credentials":[]}' })
+      recorder.reveal({}, { request: 'not recorded' })
+    })
+
+    const [message] = exchange.steps[0]?.messages ?? []
+    expect(message?.request).toMatchObject({ body: '1.2.3.4.5', plaintext: '{"proofs":{}}' })
+    expect(message?.response).toMatchObject({ body: 'a.b.c.d.e', plaintext: '{"credentials":[]}' })
+  })
+
   it('keeps binary bodies as base64 and reads Request bodies from a clone', async () => {
     const cbor = new Uint8Array([0xa1, 0x61, 0x61, 0xff])
     const { fetch, calls } = fakeFetch({

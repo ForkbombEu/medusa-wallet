@@ -17,6 +17,11 @@ export interface ExchangeRecorder {
    * same name. A failing `task` leaves its error on the step.
    */
   step<T>(name: ExchangeStepName, task: () => Promise<T>): Promise<T>
+  /**
+   * Adds the plaintext of encrypted bodies to the message `fetch` recorded for `init`, the RequestInit it was called
+   * with. Does nothing for a request that was not recorded.
+   */
+  reveal(init: RequestInit, plaintext: { request?: string; response?: string }): void
 }
 
 const now = () => new Date().toISOString()
@@ -58,6 +63,8 @@ export function createExchangeRecorder(platformFetch: typeof globalThis.fetch): 
   let queue: Promise<unknown> = Promise.resolve()
   let active: Exchange | undefined
   let current: ExchangeStep | undefined
+  // The message each recorded request was sent with, by its RequestInit, for `reveal`.
+  const sent = new WeakMap<RequestInit, ExchangeStep['messages'][number]>()
 
   // A new step, or the last one when it has the same name, so a flow split across calls keeps one step per phase.
   function enter(exchange: Exchange, name: ExchangeStepName): ExchangeStep {
@@ -77,6 +84,7 @@ export function createExchangeRecorder(platformFetch: typeof globalThis.fetch): 
     const step = current ?? enter(exchange, 'other')
     const message: ExchangeStep['messages'][number] = { request: await describeRequest(input, init) }
     step.messages.push(message)
+    if (init) sent.set(init, message)
     try {
       const response = await platformFetch(input, init)
       message.response = await describeResponse(response)
@@ -120,6 +128,13 @@ export function createExchangeRecorder(platformFetch: typeof globalThis.fetch): 
         step.finishedAt = now()
         current = outer
       }
+    },
+
+    reveal(init, plaintext) {
+      const message = sent.get(init)
+      if (!message) return
+      if (plaintext.request !== undefined) message.request.plaintext = plaintext.request
+      if (plaintext.response !== undefined && message.response) message.response.plaintext = plaintext.response
     },
   }
 }
