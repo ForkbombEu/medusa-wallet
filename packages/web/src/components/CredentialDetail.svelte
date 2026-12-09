@@ -39,6 +39,10 @@ let notifyIssuer = $state(false)
 let checked = $state.raw<CredentialStatus | undefined>()
 let checking = $state(false)
 let statusError = $state.raw<unknown>()
+/** Also fetch the issuer's Status List Aggregation with the next check; off unless the user turns it on. */
+let withAggregation = $state(false)
+/** Whether the last check asked for the aggregation, so a missing one can be told apart from one not asked for. */
+let askedAggregation = $state(false)
 /** The log of the last check, failed ones included when a request went out. */
 const statusLog = $derived.by(() => {
   const exchangeId =
@@ -50,7 +54,9 @@ async function checkStatus() {
   checking = true
   statusError = undefined
   try {
-    checked = await (await getWallet()).credentials.checkStatus(id)
+    const aggregation = withAggregation
+    checked = await (await getWallet()).credentials.checkStatus(id, { aggregation })
+    askedAggregation = aggregation
   } catch (cause) {
     checked = undefined
     statusError = cause
@@ -71,6 +77,7 @@ $effect(() => {
   error = undefined
   checked = undefined
   statusError = undefined
+  askedAggregation = false
   getWallet()
     .then((wallet) => Promise.all([wallet.credentials.get(id), exchangesOf(wallet, id)]))
     .then(([found, logged]) => {
@@ -188,6 +195,11 @@ async function remove() {
       {#if statusError}
         <ErrorAlert error={statusError} ondismiss={() => (statusError = undefined)} />
       {/if}
+      {#if checked?.aggregation?.error}
+        <Alert variant="warning" title="The status list aggregation could not be fetched">
+          {checked.aggregation.error.message}. The status above it stands; the exchange log holds the answer.
+        </Alert>
+      {/if}
       {#if checked && !checked.signerLinkedToIssuer}
         <Alert variant="warning" title="The status list is not signed by the issuer's key">
           {signerName(checked)} signed it, not the key that signed this credential.
@@ -208,8 +220,38 @@ async function remove() {
             <div><dt>Signed by</dt><dd class="data cell-wrap">{signerName(checked)}</dd></div>
             <div><dt>Issuer's key</dt><dd>{checked.signerLinkedToIssuer ? 'Yes' : 'No'}</dd></div>
             <div><dt>Checked</dt><dd class="data">{formatDateTime(checked.checkedAt)}</dd></div>
+            {#if checked.aggregation ?? checked.list.aggregationUri}
+              <div>
+                <dt>Aggregation</dt>
+                <dd class="data cell-wrap">{checked.aggregation?.uri ?? checked.list.aggregationUri}</dd>
+              </div>
+            {/if}
+            {#if checked.aggregation?.statusLists}
+              <div>
+                <dt>Status lists</dt>
+                <dd>
+                  <ul class="status-lists">
+                    {#each checked.aggregation.statusLists as listUri (listUri)}
+                      <li class="data cell-wrap">{listUri}</li>
+                    {/each}
+                  </ul>
+                </dd>
+              </div>
+            {/if}
           {/if}
         </dl>
+        {#if checked && askedAggregation && !checked.aggregation}
+          <p class="muted">
+            No status list aggregation is advertised: the status list has no aggregation_uri and the issuer metadata no
+            status_list_aggregation_endpoint.
+          </p>
+        {/if}
+        <!-- DESIGN.md, Switch: an on/off checkbox painted as a track. -->
+        <label class="switch">
+          <input type="checkbox" role="switch" name="aggregation" bind:checked={withAggregation} disabled={checking} />
+          <span class="switch-track" aria-hidden="true"></span>
+          Also list the issuer's status lists (aggregation)
+        </label>
         <div class="action-row">
           <button class="btn btn-md btn-outline" type="button" disabled={checking} onclick={checkStatus}>
             {#if checking}<Spinner />Checking…{:else}Check status{/if}

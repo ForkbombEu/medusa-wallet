@@ -139,6 +139,10 @@
   margin-bottom: var(--space-2);
   padding-left: var(--space-5);
 }
+
+.status-lists {
+  list-style: none;
+}
 .form-field-md input {
   max-width: 200px;
 }

@@ -195,7 +195,7 @@ describe('CredentialDetail', () => {
 
       await user.click(screen.getByRole('button', { name: 'Check status' }))
 
-      expect(stub.checkStatus).toHaveBeenCalledWith('cred-1')
+      expect(stub.checkStatus).toHaveBeenCalledWith('cred-1', { aggregation: false })
       const section = statusSection()
       expect(await within(section).findByText('Invalid (revoked)', { exact: false })).toBeTruthy()
       expect(within(section).getByText('0x01')).toBeTruthy()
@@ -234,6 +234,58 @@ describe('CredentialDetail', () => {
       expect(within(statusSection()).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
         '#/statuses/st-2/log',
       )
+    })
+    it("lists the issuer's status lists when asked for the aggregation", async () => {
+      const { stub } = setup(credential({ statusList }))
+      const aggregationUri = 'https://status.example/aggregation'
+      stub.checkStatus.mockResolvedValue(
+        checked({
+          list: { format: 'cwt', issuedAt: new Date(2026, 4, 22, 10, 0), bits: 1, aggregationUri },
+          aggregation: {
+            source: 'status_list',
+            uri: aggregationUri,
+            statusLists: [statusList.uri, `${statusList.uri}2`],
+          },
+        }),
+      )
+      const user = userEvent.setup()
+      await screen.findByRole('button', { name: 'Check status' })
+      await user.click(screen.getByRole('switch', { name: "Also list the issuer's status lists (aggregation)" }))
+      await user.click(screen.getByRole('button', { name: 'Check status' }))
+
+      expect(stub.checkStatus).toHaveBeenCalledWith('cred-1', { aggregation: true })
+      const section = statusSection()
+      await within(section).findByText('Status lists')
+      expect(within(section).getByText(aggregationUri)).toBeTruthy()
+      expect(
+        within(section)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent),
+      ).toEqual([statusList.uri, `${statusList.uri}2`])
+    })
+
+    it('says when no aggregation is advertised, and warns when it could not be fetched', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockResolvedValueOnce(checked())
+      const user = userEvent.setup()
+      await screen.findByRole('button', { name: 'Check status' })
+      await user.click(screen.getByRole('switch', { name: "Also list the issuer's status lists (aggregation)" }))
+      await user.click(screen.getByRole('button', { name: 'Check status' }))
+      expect(await within(statusSection()).findByText(/No status list aggregation is advertised/)).toBeTruthy()
+
+      stub.checkStatus.mockResolvedValueOnce(
+        checked({
+          aggregation: {
+            source: 'issuer_metadata',
+            uri: 'https://status.example/aggregation',
+            error: { name: 'StatusCheckError', message: 'The status list aggregation answered HTTP 503' },
+          },
+        }),
+      )
+      await user.click(screen.getByRole('button', { name: 'Check status' }))
+      expect(await within(statusSection()).findByText('The status list aggregation could not be fetched')).toBeTruthy()
+      expect(statusSection().textContent).toContain('answered HTTP 503')
+      expect(screen.queryByText(/No status list aggregation is advertised/)).toBeNull()
     })
   })
 })

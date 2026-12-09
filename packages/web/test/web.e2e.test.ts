@@ -427,9 +427,17 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await table.locator('tbody tr').first().getByRole('link', { name: 'urn:eudi:pid:1', exact: true }).click()
     const status = page.getByRole('region', { name: 'Status' })
     const check = status.getByRole('button', { name: 'Check status' })
+    // The service's lists carry an aggregation_uri, fetched through the proxy too.
+    // The switch's input is visually hidden (DESIGN.md): the label toggles it.
+    await status.locator('label.switch', { hasText: "Also list the issuer's status lists (aggregation)" }).click()
     await check.click()
     await status.getByText('0x00').waitFor({ timeout: 30_000 })
     expect(await status.textContent()).toContain('Valid')
+    const issued = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}`)).json()) as {
+      status_list_references?: Array<{ uri: string }>
+    }
+    const [reference] = issued.status_list_references ?? []
+    expect(await status.getByRole('listitem').allTextContents()).toContain(reference?.uri)
     // capture-wallet's Status List service signs with a certificate of its own.
     expect(await status.getByText("The status list is not signed by the issuer's key").count()).toBe(1)
 
@@ -446,6 +454,10 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
 
     await status.getByRole('link', { name: 'See the exchange log ↗' }).click()
     await page.getByRole('heading', { level: 2, name: 'Status list' }).waitFor()
-    expect(await page.locator('summary', { hasText: /GET .*token_status_list/ }).textContent()).toMatch(/200/)
+    expect(await page.locator('summary', { hasText: /GET .*token_status_list\/EU\// }).textContent()).toMatch(/200/)
+    // The switch stayed on: the aggregation was fetched in the same step.
+    expect(await page.locator('summary', { hasText: /GET .*token_status_list\/aggregation/ }).textContent()).toMatch(
+      /200/,
+    )
   }, 90_000)
 })
