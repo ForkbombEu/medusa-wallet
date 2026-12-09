@@ -1,6 +1,7 @@
 <script lang="ts">
 import {
   type Credential,
+  type IssuerTrust as IssuerTrustResult,
   type ProofType,
   type ResolvedOffer,
   TxCodeRequiredError,
@@ -19,6 +20,7 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import IssuerTrust from './IssuerTrust.svelte'
 import NotificationWarning from './NotificationWarning.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -82,6 +84,8 @@ const PROOF_CHOICES: { value: ProofType | ''; label: string }[] = [
 const proofOptions = $derived(proofType === '' ? {} : { proofType })
 /** Why the issuer was not told the credentials were stored, with the log of the issuance that stored them. */
 let unnotified = $state.raw<Warning | undefined>()
+/** What the issuer's federation trust chain said of it, with the log of the issuance that stored the credentials. */
+let issuerTrust = $state.raw<{ trust: IssuerTrustResult; log: string } | undefined>()
 
 function reset() {
   offer = undefined
@@ -96,6 +100,7 @@ function reset() {
   txCode = ''
   failedLog = undefined
   unnotified = undefined
+  issuerTrust = undefined
 }
 
 // core runs exchanges one at a time and stores each before the flow returns, so the newest one is the one that failed.
@@ -110,13 +115,17 @@ async function fail(cause: unknown) {
   }
 }
 
-// A failed notification does not fail the issuance: core leaves it on the `notification` step of the exchange.
+// What core left on the issuance exchange besides the credentials: the issuer's federation trust, and a failed
+// notification, which does not fail the issuance either.
 async function checkNotification(credentials: Credential[]) {
   const [first] = credentials
   if (!first) return
   try {
     const exchanges = await (await getWallet()).exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((candidate) => candidate.credentialIds.includes(first.id))
+    if (stored?.issuerTrust && received === credentials) {
+      issuerTrust = { trust: stored.issuerTrust, log: links.log(stored.kind, stored.id) }
+    }
     const failed = stored?.steps.find((step) => step.name === 'notification')?.error
     if (stored && failed && received === credentials) {
       unnotified = { message: failed.message, log: links.log(stored.kind, stored.id) }
@@ -437,6 +446,7 @@ const txHint = $derived.by(() => {
         </ul>
         <a href={links.issuances}>See all issuances ↗</a>
       </Alert>
+      {#if issuerTrust}<IssuerTrust trust={issuerTrust.trust} log={issuerTrust.log} />{/if}
       <NotificationWarning warnings={unnotified ? [unnotified] : []} />
     {/if}
   </div>

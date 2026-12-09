@@ -64,6 +64,42 @@ function setup(found = failed()) {
 
 afterEach(() => vi.restoreAllMocks())
 
+/** A succeeded issuance whose federation step trusted the issuer through the Credimi anchor. */
+function trusted() {
+  const anchor = 'https://federation.credimi.io'
+  return exchange({
+    issuerTrust: {
+      status: 'trusted',
+      anchor,
+      chain: [
+        { iss: 'https://issuer.example', sub: 'https://issuer.example', expiresAt: at(0) },
+        { iss: anchor, sub: 'https://issuer.example', expiresAt: at(0) },
+        { iss: anchor, sub: anchor, expiresAt: at(0) },
+      ],
+      metadata: { matches: true, differences: [], policyIgnored: false },
+      checkedAt: at(450),
+    },
+    steps: [
+      exchange().steps[0] as ReturnType<typeof exchange>['steps'][number],
+      {
+        name: 'federation',
+        startedAt: at(400),
+        finishedAt: at(450),
+        messages: [
+          message({
+            request: {
+              method: 'GET',
+              url: 'https://issuer.example/.well-known/openid-federation',
+              headers: { accept: 'application/entity-statement+jwt' },
+              at: at(400),
+            },
+          }),
+        ],
+      },
+    ],
+  })
+}
+
 describe('ExchangeLog', () => {
   it('shows one section per step in order, with its timing and how many messages it holds', async () => {
     const { stub } = setup()
@@ -88,6 +124,46 @@ describe('ExchangeLog', () => {
         .textContent?.replace(/\s+/g, ' '),
     ).toMatch(/^Started at \d\d:32:00, took 400 ms\.$/)
     expect(screen.getByText('No request in this step: the wallet worked on its own.')).toBeTruthy()
+  })
+
+  it('shows what the federation step found about the issuer, above its requests', async () => {
+    setup(trusted())
+
+    const step = (await screen.findByRole('heading', { level: 2, name: 'Federation trust' })).closest('section')
+    const alert = within(step as HTMLElement).getByRole('status')
+    expect(within(alert).getByText('Issuer trusted via https://federation.credimi.io')).toBeTruthy()
+    expect(
+      within(alert)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.trim()),
+    ).toEqual([
+      'https://issuer.example',
+      'https://federation.credimi.io about https://issuer.example',
+      'https://federation.credimi.io',
+    ])
+    expect(within(step as HTMLElement).getByText(/openid-federation/)).toBeTruthy()
+  })
+
+  it('reports an issuer outside every known federation as information, not as an error', async () => {
+    setup(
+      exchange({
+        ...trusted(),
+        issuerTrust: {
+          status: 'unknown',
+          reason: 'https://issuer.example publishes no Entity Configuration (HTTP 404)',
+          checkedAt: at(450),
+        },
+      }),
+    )
+
+    const alert = (await screen.findByText('Issuer not in a known federation')).closest('.alert') as HTMLElement
+    expect(alert.classList.contains('alert-info')).toBe(true)
+    expect(
+      within(alert).getByText(
+        'https://issuer.example publishes no Entity Configuration (HTTP 404). The wallet does not refuse an issuer for it: issuer trust is report only.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('summarises each message: method, URL, status and duration', async () => {
@@ -363,6 +439,18 @@ describe('IssuanceDetail', () => {
     expect(within(alert).getByText('Token request failed: invalid_grant')).toBeTruthy()
     expect(within(alert).getByRole('group', { name: 'Issuer response' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'See the exchange log' }).getAttribute('href')).toBe('#/issuances/ex-9/log')
+  })
+
+  it('says what the federation found about the issuer', async () => {
+    detail(trusted())
+    const row = (await screen.findByText('Issuer trust')).closest('div') as HTMLElement
+    expect(within(row).getByText('trusted via https://federation.credimi.io')).toBeTruthy()
+  })
+
+  it('says when the issuer trust was not checked', async () => {
+    detail()
+    const row = (await screen.findByText('Issuer trust')).closest('div') as HTMLElement
+    expect(within(row).getByText('Not checked')).toBeTruthy()
   })
 
   it('labels detail that is not an issuer response as such', async () => {

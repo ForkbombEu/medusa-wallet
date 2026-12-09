@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
+import { type Credential, describeIssuerTrust, type Exchange, type IssuerNotification } from '@medusa-wallet/core'
 import { describeExchangeError } from '../lib/errors.js'
 import { deleteIssuanceRow, deletionNotice, issuanceRows, STATUS_LABELS } from '../lib/exchanges.js'
 import { formatDateTime, formatLabel } from '../lib/format.js'
@@ -116,6 +116,10 @@ async function remove() {
       <dl class="kv">
         <div><dt>Status</dt><dd><span class="status-chip status-{row.status}">{STATUS_LABELS[row.status]}</span></dd></div>
         <div><dt>Credential issuer</dt><dd class="data cell-wrap">{exchange.counterparty ?? '—'}</dd></div>
+        <div>
+          <dt>Issuer trust</dt>
+          <dd class="cell-wrap">{exchange.issuerTrust ? describeIssuerTrust(exchange.issuerTrust) : 'Not checked'}</dd>
+        </div>
         <div>
           <dt>Credential</dt>
           <dd class="data cell-wrap">

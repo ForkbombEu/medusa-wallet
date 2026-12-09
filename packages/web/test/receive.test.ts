@@ -529,6 +529,49 @@ describe('Receive', () => {
     expect(await screen.findByText('The issuer was not notified')).toBeTruthy()
   })
 
+  it('shows what the federation found about the issuer, linking to the log', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({
+        id: 'stored',
+        credentialIds: ['new id'],
+        issuerTrust: {
+          status: 'trusted',
+          anchor: 'https://federation.credimi.io',
+          chain: [],
+          metadata: { matches: false, differences: ['credential_endpoint'], policyIgnored: false },
+          checkedAt: '2026-05-20T12:32:00.500Z',
+        },
+      }),
+    ])
+    await paste()
+
+    const alert = (await screen.findByText('Issuer trusted via https://federation.credimi.io')).closest(
+      '.alert',
+    ) as HTMLElement
+    expect(alert.classList.contains('alert-warning')).toBe(true)
+    expect(within(alert).getByText(/differs from the metadata the wallet used, in credential_endpoint\.$/)).toBeTruthy()
+    expect(within(alert).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/issuances/stored/log',
+    )
+  })
+
+  it('shows an invalid chain, the credentials received all the same', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential()])
+    stub.exchanges.list.mockResolvedValue([
+      exchange({ issuerTrust: { status: 'invalid', reason: 'the signature does not verify', checkedAt: '' } }),
+    ])
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    const alert = (await screen.findByText('Issuer trust chain invalid')).closest('.alert') as HTMLElement
+    expect(within(alert).getByText(/^The signature does not verify\. /)).toBeTruthy()
+  })
+
   it('does not warn when the notification went through', async () => {
     const { stub } = setup()
     stub.resolveOffer.mockResolvedValue(offer())

@@ -179,12 +179,13 @@ describe('Settings', () => {
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual({
       proxyUrl: 'http://localhost:8787/',
       allowInsecureHttp: true,
+      trustAnchors: '',
     })
     expect(close).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('link', { name: 'Home' }))
     await screen.findByText('No issuances yet')
-    expect(seen.at(-1)).toEqual({ proxyUrl: 'http://localhost:8787/', allowInsecureHttp: true })
+    expect(seen.at(-1)).toEqual({ proxyUrl: 'http://localhost:8787/', allowInsecureHttp: true, trustAnchors: '' })
 
     // A fresh page load reads the stored settings back.
     view.unmount()
@@ -193,6 +194,36 @@ describe('Settings', () => {
     expect(((await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement).value).toBe('http://localhost:8787/')
     expect((screen.getByRole('switch', { name: 'Allow insecure http' }) as HTMLInputElement).checked).toBe(true)
     expect(loadSettings().allowInsecureHttp).toBe(true)
+  })
+
+  it('adds trust anchors given with their JWKS, and refuses one without keys', async () => {
+    location.hash = '#/settings'
+    const { source, seen, stub } = fakeSource()
+    stub.list.mockResolvedValue([])
+    render(App, { source })
+    const user = userEvent.setup()
+    expect(screen.getAllByText('https://federation.credimi.io')).not.toEqual([])
+
+    const anchors = await screen.findByLabelText('More trust anchors')
+    await user.click(anchors)
+    await user.paste('[{"entityId":"https://anchor.example","jwks":{"keys":[]}}]')
+    expect(screen.getByText('The JWKS of https://anchor.example has no keys.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await user.clear(anchors)
+    const anchor = {
+      entityId: 'https://anchor.example',
+      jwks: { keys: [{ kty: 'EC', kid: 'k1', crv: 'P-256', x: 'x', y: 'y' }] },
+    }
+    await user.click(anchors)
+    await user.paste(JSON.stringify([anchor]))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(JSON.parse(loadSettings().trustAnchors)).toEqual([anchor])
+    await user.click(screen.getByRole('link', { name: 'Home' }))
+    await screen.findByText('No issuances yet')
+    expect(JSON.parse(seen.at(-1)?.trustAnchors ?? '')).toEqual([anchor])
   })
 
   it('refuses an invalid proxy URL', async () => {

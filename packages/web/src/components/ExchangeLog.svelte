@@ -8,6 +8,7 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import IssuerTrust from './IssuerTrust.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -137,6 +138,10 @@ function download() {
           <Alert variant="destructive" title={step.error.name}>
             <span class="error-message">{step.error.message}</span>
           </Alert>
+        {/if}
+
+        {#if step.name === 'federation' && exchange.issuerTrust}
+          <IssuerTrust trust={exchange.issuerTrust} />
         {/if}
 
         {#if step.messages.length === 0}

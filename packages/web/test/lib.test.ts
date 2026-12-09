@@ -16,11 +16,14 @@ import {
   DEFAULT_PROXY_URL,
   DEFAULT_SETTINGS,
   loadSettings,
+  parseTrustAnchors,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
+  trustAnchorsProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
+import { trustView } from '../src/lib/trust.js'
 import { offer, session } from './support.js'
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -39,19 +42,24 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 
 describe('settings', () => {
   it('defaults to the Credimi proxy and https only', () => {
-    expect(loadSettings(memoryStorage())).toEqual({ proxyUrl: DEFAULT_PROXY_URL, allowInsecureHttp: false })
+    expect(loadSettings(memoryStorage())).toEqual({
+      proxyUrl: DEFAULT_PROXY_URL,
+      allowInsecureHttp: false,
+      trustAnchors: '',
+    })
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
   })
 
   it('round-trips through storage', () => {
     const storage = memoryStorage()
-    expect(saveSettings({ proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true }, storage)).toBe(true)
-    expect(loadSettings(storage)).toEqual({ proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true })
+    const settings = { proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true, trustAnchors: '[]' }
+    expect(saveSettings(settings, storage)).toBe(true)
+    expect(loadSettings(storage)).toEqual(settings)
   })
 
   it('keeps an empty proxy URL, which means direct requests', () => {
     const storage = memoryStorage()
-    saveSettings({ proxyUrl: '', allowInsecureHttp: false }, storage)
+    saveSettings({ proxyUrl: '', allowInsecureHttp: false, trustAnchors: '' }, storage)
     expect(loadSettings(storage).proxyUrl).toBe('')
   })
 
@@ -64,7 +72,9 @@ describe('settings', () => {
   })
 
   it('ignores stored fields of the wrong type', () => {
-    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes' }) })
+    const storage = memoryStorage({
+      [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes', trustAnchors: [] }),
+    })
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS)
   })
 
@@ -357,5 +367,68 @@ describe('console signature', () => {
     expect(titleStyle).toContain('#220E7E')
     expect(titleStyle).toContain('font: 700')
     root.remove()
+  })
+})
+
+describe('trust anchors setting', () => {
+  const anchor = { entityId: 'https://anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'k1' }] } }
+
+  it('reads a JSON array of anchors, empty text being none', () => {
+    expect(parseTrustAnchors('  ')).toEqual([])
+    expect(parseTrustAnchors(JSON.stringify([anchor]))).toEqual([anchor])
+  })
+
+  it.each([
+    ['{nope', 'Enter JSON: an array of { "entityId": "https://…", "jwks": { "keys": [ … ] } }.'],
+    [JSON.stringify(anchor), 'Enter an array of anchors, [ … ], even for one.'],
+    [JSON.stringify([{ ...anchor, entityId: 'http://anchor.example' }]), 'http://anchor.example is not an https URL.'],
+  ])('says why %s is unusable', (text, problem) => {
+    expect(trustAnchorsProblem(text)).toBe(problem)
+  })
+
+  it('accepts a plain-http anchor when insecure http is allowed', () => {
+    expect(
+      trustAnchorsProblem(JSON.stringify([{ ...anchor, entityId: 'http://localhost:8080' }]), {
+        allowInsecureHttp: true,
+      }),
+    ).toBeUndefined()
+  })
+})
+
+describe('trustView', () => {
+  const metadata = { matches: true, differences: [], policyIgnored: false }
+
+  it('makes only a trusted issuer with matching metadata a success', () => {
+    expect(trustView({ status: 'trusted', anchor: 'https://a.example', chain: [], metadata, checkedAt: '' })).toEqual({
+      variant: 'success',
+      title: 'Issuer trusted via https://a.example',
+      detail:
+        'Every statement from the issuer up to the anchor verifies, and the federation gives the issuer the metadata the wallet used.',
+    })
+    expect(
+      trustView({
+        status: 'trusted',
+        anchor: 'https://a.example',
+        chain: [],
+        metadata: { matches: false, differences: ['display'], policyIgnored: true },
+        checkedAt: '',
+      }),
+    ).toMatchObject({
+      variant: 'warning',
+      detail:
+        'The metadata the federation gives the issuer differs from the metadata the wallet used, in display. The chain has a metadata policy, which the wallet does not apply.',
+    })
+  })
+
+  it('tells an issuer outside the known federations from a broken chain', () => {
+    expect(trustView({ status: 'unknown', reason: 'no hints', checkedAt: '' })).toMatchObject({
+      variant: 'info',
+      title: 'Issuer not in a known federation',
+    })
+    expect(trustView({ status: 'invalid', reason: 'bad signature', checkedAt: '' })).toMatchObject({
+      variant: 'warning',
+      title: 'Issuer trust chain invalid',
+      detail: 'Bad signature. The wallet does not refuse an issuer for it: issuer trust is report only.',
+    })
   })
 })
