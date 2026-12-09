@@ -857,3 +857,15 @@ span.enc-seg {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Settings: a trust anchor's keys, each kid above its thumbprint --- */
+.anchor-keys {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.anchor-keys li {
+  display: grid;
+}

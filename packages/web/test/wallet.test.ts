@@ -1,25 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Settings } from '../src/lib/settings.js'
 
-const { openWallet, browserPlatform, defaultAnchor } = vi.hoisted(() => ({
-  openWallet: vi.fn(),
-  browserPlatform: vi.fn((options: unknown) => ({ platform: options })),
-  defaultAnchor: { entityId: 'https://default-anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'default' }] } },
-}))
-vi.mock('@medusa-wallet/core', () => ({
-  openWallet,
-  trustAnchorProblem: () => undefined,
-  DEFAULT_FEDERATION_TRUST_ANCHORS: [defaultAnchor],
-}))
+const { openWallet, fetchTrustAnchor, browserPlatform, platformFetch } = vi.hoisted(() => {
+  const platformFetch = vi.fn()
+  return {
+    openWallet: vi.fn(),
+    fetchTrustAnchor: vi.fn(),
+    platformFetch,
+    browserPlatform: vi.fn((options: unknown) => ({ platform: options, dependencies: { fetch: platformFetch } })),
+  }
+})
+vi.mock('@medusa-wallet/core', () => ({ openWallet, fetchTrustAnchor }))
 vi.mock('@medusa-wallet/browser', () => ({ browserPlatform }))
 
-const { createWalletSource } = await import('../src/lib/wallet.js')
+const { createWalletSource, fetchAnchor } = await import('../src/lib/wallet.js')
 
 function fakeWallet() {
   return { credentials: {}, issuance: {}, close: vi.fn().mockResolvedValue(undefined) }
 }
 
+const anchor = { entityId: 'https://anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'k' }] } }
+const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => ({
+  proxyUrl,
+  allowInsecureHttp: false,
+  federation: true,
+  trustAnchors: [anchor],
+  ...more,
+})
+
 beforeEach(() => {
   openWallet.mockReset()
+  fetchTrustAnchor.mockReset()
   browserPlatform.mockClear()
 })
 
@@ -27,11 +38,7 @@ describe('createWalletSource', () => {
   it('opens the browser wallet lazily, once, with the proxy and insecure-http settings', async () => {
     const wallet = fakeWallet()
     openWallet.mockResolvedValue(wallet)
-    const source = createWalletSource(() => ({
-      proxyUrl: ' https://it.proxy.credimi.io/ ',
-      allowInsecureHttp: true,
-      trustAnchors: '',
-    }))
+    const source = createWalletSource(() => settings(' https://it.proxy.credimi.io/ ', { allowInsecureHttp: true }))
     expect(openWallet).not.toHaveBeenCalled()
 
     expect(await source.get()).toBe(wallet)
@@ -39,28 +46,21 @@ describe('createWalletSource', () => {
     expect(openWallet).toHaveBeenCalledTimes(1)
     expect(browserPlatform).toHaveBeenCalledWith({ proxyUrl: 'https://it.proxy.credimi.io/' })
     expect(openWallet).toHaveBeenCalledWith({
-      platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' } },
+      platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' }, dependencies: { fetch: platformFetch } },
       allowInsecureHttp: true,
-      federationTrustAnchors: [defaultAnchor],
+      federationTrustAnchors: [anchor],
     })
   })
 
-  it('adds the trust anchors of the settings', async () => {
+  it('gives the wallet no trust anchor when the federation check is off', async () => {
     openWallet.mockResolvedValue(fakeWallet())
-    const anchor = { entityId: 'https://anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'k' }] } }
-    await createWalletSource(() => ({
-      proxyUrl: '',
-      allowInsecureHttp: false,
-      trustAnchors: JSON.stringify([anchor]),
-    })).get()
-    expect(openWallet).toHaveBeenCalledWith(
-      expect.objectContaining({ federationTrustAnchors: [defaultAnchor, anchor] }),
-    )
+    await createWalletSource(() => settings('', { federation: false })).get()
+    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ federationTrustAnchors: [] }))
   })
 
   it('leaves the proxy out when the setting is empty', async () => {
     openWallet.mockResolvedValue(fakeWallet())
-    await createWalletSource(() => ({ proxyUrl: '  ', allowInsecureHttp: false, trustAnchors: '' })).get()
+    await createWalletSource(() => settings('  ')).get()
     expect(browserPlatform).toHaveBeenCalledWith({})
   })
 
@@ -68,11 +68,11 @@ describe('createWalletSource', () => {
     const first = fakeWallet()
     const second = fakeWallet()
     openWallet.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
-    let settings = { proxyUrl: 'https://a.example/', allowInsecureHttp: false, trustAnchors: '' }
-    const source = createWalletSource(() => settings)
+    let current = settings('https://a.example/')
+    const source = createWalletSource(() => current)
 
     await source.get()
-    settings = { proxyUrl: 'https://b.example/', allowInsecureHttp: false, trustAnchors: '' }
+    current = settings('https://b.example/')
     await source.close()
     expect(first.close).toHaveBeenCalledTimes(1)
     expect(await source.get()).toBe(second)
@@ -80,16 +80,31 @@ describe('createWalletSource', () => {
   })
 
   it('does nothing when closing a wallet that was never opened', async () => {
-    await expect(
-      createWalletSource(() => ({ proxyUrl: '', allowInsecureHttp: false, trustAnchors: '' })).close(),
-    ).resolves.toBeUndefined()
+    await expect(createWalletSource(() => settings('')).close()).resolves.toBeUndefined()
   })
 
   it('does not cache a failed open', async () => {
     const wallet = fakeWallet()
     openWallet.mockRejectedValueOnce(new Error('store locked')).mockResolvedValueOnce(wallet)
-    const source = createWalletSource(() => ({ proxyUrl: '', allowInsecureHttp: false, trustAnchors: '' }))
+    const source = createWalletSource(() => settings(''))
     await expect(source.get()).rejects.toThrow('store locked')
     expect(await source.get()).toBe(wallet)
+  })
+})
+
+describe('fetchAnchor', () => {
+  it("fetches through the browser platform's fetch, so the proxy setting applies", async () => {
+    const fetched = { anchor, issuedAt: '', expiresAt: '' }
+    fetchTrustAnchor.mockResolvedValue(fetched)
+
+    expect(
+      await fetchAnchor(' https://anchor.example ', { proxyUrl: 'https://proxy.example/', allowInsecureHttp: true }),
+    ).toBe(fetched)
+    expect(browserPlatform).toHaveBeenCalledWith({ proxyUrl: 'https://proxy.example/' })
+    expect(fetchTrustAnchor).toHaveBeenCalledWith('https://anchor.example', {
+      fetch: platformFetch,
+      allowInsecureHttp: true,
+    })
+    expect(openWallet).not.toHaveBeenCalled()
   })
 })

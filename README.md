@@ -80,7 +80,9 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 ### Settings
 
-The CORS proxy URL (default `https://it.proxy.credimi.io/`), **Allow insecure http** for a local capture-wallet, and **More trust anchors**, OpenID Federation anchors besides `https://federation.credimi.io`, each given with its JWKS. The proxy sees tokens and credentials: use test data only.
+**Network**: the CORS proxy URL (default `https://it.proxy.credimi.io/`) and **Allow insecure http** for a local capture-wallet. The proxy sees tokens and credentials: use test data only.
+
+**Federation**: your OpenID Federation. **Check issuer trust** turns the report on or off; **Trust anchors** lists the anchors with their pinned keys and thumbprints, by default `https://federation.credimi.io`. Remove an anchor, add one by its entity identifier and JWKS (pasted, or fetched with **Fetch keys** for you to check), or **Restore default**. **Save** stores it all in this browser.
 
 ## CLI examples
 

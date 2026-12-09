@@ -1,4 +1,4 @@
-import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
+import { DEFAULT_FEDERATION_TRUST_ANCHORS, IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   authorizationResponse,
@@ -15,12 +15,13 @@ import { links, parseRoute } from '../src/lib/route.js'
 import {
   DEFAULT_PROXY_URL,
   DEFAULT_SETTINGS,
+  isDefaultFederation,
   loadSettings,
-  parseTrustAnchors,
+  parseTrustAnchor,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
-  trustAnchorsProblem,
+  trustAnchorInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
 import { trustView } from '../src/lib/trust.js'
@@ -41,26 +42,46 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe('settings', () => {
-  it('defaults to the Credimi proxy and https only', () => {
+  it('defaults to the Credimi proxy, https only and the default federation, checked', () => {
     expect(loadSettings(memoryStorage())).toEqual({
       proxyUrl: DEFAULT_PROXY_URL,
       allowInsecureHttp: false,
-      trustAnchors: '',
+      federation: true,
+      trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
     })
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
+    expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])
   })
 
-  it('round-trips through storage', () => {
+  it('round-trips through storage, the federation switched off and its anchors replaced', () => {
     const storage = memoryStorage()
-    const settings = { proxyUrl: 'http://localhost:8080/', allowInsecureHttp: true, trustAnchors: '[]' }
+    const anchor = { entityId: 'http://localhost:9000', jwks: { keys: [{ kty: 'EC', kid: 'k1' }] } }
+    const settings = {
+      proxyUrl: 'http://localhost:8080/',
+      allowInsecureHttp: true,
+      federation: false,
+      trustAnchors: [anchor],
+    }
     expect(saveSettings(settings, storage)).toBe(true)
     expect(loadSettings(storage)).toEqual(settings)
   })
 
-  it('keeps an empty proxy URL, which means direct requests', () => {
+  it('keeps an empty proxy URL, which means direct requests, and an empty list of anchors', () => {
     const storage = memoryStorage()
-    saveSettings({ proxyUrl: '', allowInsecureHttp: false, trustAnchors: '' }, storage)
-    expect(loadSettings(storage).proxyUrl).toBe('')
+    saveSettings({ proxyUrl: '', allowInsecureHttp: false, federation: true, trustAnchors: [] }, storage)
+    expect(loadSettings(storage)).toMatchObject({ proxyUrl: '', trustAnchors: [] })
+  })
+
+  it.each([
+    ['the old text of more anchors', '[{"entityId":"https://anchor.example","jwks":{"keys":[]}}]'],
+    ['an invalid anchor', [{ entityId: 'https://anchor.example', jwks: { keys: [] } }]],
+    [
+      'a plain-http anchor without insecure http',
+      [{ entityId: 'http://a.example', jwks: { keys: [{ kty: 'EC', kid: 'k' }] } }],
+    ],
+  ])('falls back to the default federation on %s', (_name, trustAnchors) => {
+    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: '', trustAnchors }) })
+    expect(loadSettings(storage).trustAnchors).toEqual(DEFAULT_FEDERATION_TRUST_ANCHORS)
   })
 
   it.each([
@@ -73,7 +94,7 @@ describe('settings', () => {
 
   it('ignores stored fields of the wrong type', () => {
     const storage = memoryStorage({
-      [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes', trustAnchors: [] }),
+      [SETTINGS_KEY]: JSON.stringify({ proxyUrl: 3, allowInsecureHttp: 'yes', federation: 'no', trustAnchors: {} }),
     })
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS)
   })
@@ -370,28 +391,38 @@ describe('console signature', () => {
   })
 })
 
-describe('trust anchors setting', () => {
-  const anchor = { entityId: 'https://anchor.example', jwks: { keys: [{ kty: 'EC', kid: 'k1' }] } }
+describe('trust anchor input', () => {
+  const jwks = { keys: [{ kty: 'EC', kid: 'k1', crv: 'P-256', x: 'x', y: 'y' }] }
 
-  it('reads a JSON array of anchors, empty text being none', () => {
-    expect(parseTrustAnchors('  ')).toEqual([])
-    expect(parseTrustAnchors(JSON.stringify([anchor]))).toEqual([anchor])
+  it('reads an entity identifier and its JWKS as one anchor', () => {
+    expect(parseTrustAnchor(' https://anchor.example ', JSON.stringify(jwks))).toEqual({
+      entityId: 'https://anchor.example',
+      jwks,
+    })
   })
 
   it.each([
-    ['{nope', 'Enter JSON: an array of { "entityId": "https://…", "jwks": { "keys": [ … ] } }.'],
-    [JSON.stringify(anchor), 'Enter an array of anchors, [ … ], even for one.'],
-    [JSON.stringify([{ ...anchor, entityId: 'http://anchor.example' }]), 'http://anchor.example is not an https URL.'],
-  ])('says why %s is unusable', (text, problem) => {
-    expect(trustAnchorsProblem(text)).toBe(problem)
+    ['', JSON.stringify(jwks), "Enter the anchor's entity identifier, an https URL."],
+    ['https://anchor.example', ' ', "Paste the anchor's JWKS, or fetch its keys."],
+    ['https://anchor.example', '{nope', 'Enter the JWKS as JSON: { "keys": [ … ] }.'],
+    ['https://anchor.example', '{"keys":[]}', 'The JWKS of https://anchor.example has no keys.'],
+    ['http://anchor.example', JSON.stringify(jwks), 'http://anchor.example is not an https URL.'],
+    ['https://federation.credimi.io', JSON.stringify(jwks), 'https://federation.credimi.io is a trust anchor already.'],
+  ])('says why %j with %j is no new anchor', (entityId, text, problem) => {
+    expect(trustAnchorInputProblem(entityId, text, { anchors: DEFAULT_FEDERATION_TRUST_ANCHORS })).toBe(problem)
   })
 
   it('accepts a plain-http anchor when insecure http is allowed', () => {
     expect(
-      trustAnchorsProblem(JSON.stringify([{ ...anchor, entityId: 'http://localhost:8080' }]), {
-        allowInsecureHttp: true,
-      }),
+      trustAnchorInputProblem('http://localhost:8080', JSON.stringify(jwks), { allowInsecureHttp: true }),
     ).toBeUndefined()
+  })
+
+  it('tells the default federation from any other list', () => {
+    expect(isDefaultFederation(DEFAULT_FEDERATION_TRUST_ANCHORS)).toBe(true)
+    expect(isDefaultFederation(JSON.parse(JSON.stringify(DEFAULT_FEDERATION_TRUST_ANCHORS)))).toBe(true)
+    expect(isDefaultFederation([])).toBe(false)
+    expect(isDefaultFederation([{ entityId: 'https://federation.credimi.io', jwks }])).toBe(false)
   })
 })
 

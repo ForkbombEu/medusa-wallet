@@ -1,3 +1,4 @@
+import { DEFAULT_FEDERATION_TRUST_ANCHORS } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -176,16 +177,18 @@ describe('Settings', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
-    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual({
+    const saved = {
       proxyUrl: 'http://localhost:8787/',
       allowInsecureHttp: true,
-      trustAnchors: '',
-    })
+      federation: true,
+      trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+    }
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual(saved)
     expect(close).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('link', { name: 'Home' }))
     await screen.findByText('No issuances yet')
-    expect(seen.at(-1)).toEqual({ proxyUrl: 'http://localhost:8787/', allowInsecureHttp: true, trustAnchors: '' })
+    expect(seen.at(-1)).toEqual(saved)
 
     // A fresh page load reads the stored settings back.
     view.unmount()
@@ -196,34 +199,110 @@ describe('Settings', () => {
     expect(loadSettings().allowInsecureHttp).toBe(true)
   })
 
-  it('adds trust anchors given with their JWKS, and refuses one without keys', async () => {
+  it('shows the default federation, checked, with the thumbprint of each pinned key', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+
+    const federation = within(await screen.findByRole('region', { name: /^Federation/ }))
+    expect((federation.getByRole('switch', { name: 'Check issuer trust' }) as HTMLInputElement).checked).toBe(true)
+    const [row] = within(federation.getByRole('table', { name: 'Trust anchors' }))
+      .getAllByRole('row')
+      .slice(1)
+    expect(row?.textContent).toContain('https://federation.credimi.io')
+    const kid = '95J7AyYs3Z8iG76fb5SWoBAKxlMckr6QV_fJ_Qnx9bo'
+    expect(row?.textContent).toContain(`Key ${kid}`)
+    expect(await within(row as HTMLElement).findByText(`SHA-256 thumbprint ${kid}`)).toBeTruthy()
+    // Already the default: nothing to restore.
+    expect(federation.queryByRole('button', { name: 'Restore default' })).toBeNull()
+  })
+
+  it('replaces the default federation with an anchor given with its JWKS, then restores it', async () => {
     location.hash = '#/settings'
     const { source, seen, stub } = fakeSource()
     stub.list.mockResolvedValue([])
     render(App, { source })
     const user = userEvent.setup()
-    expect(screen.getAllByText('https://federation.credimi.io')).not.toEqual([])
 
-    const anchors = await screen.findByLabelText('More trust anchors')
-    await user.click(anchors)
-    await user.paste('[{"entityId":"https://anchor.example","jwks":{"keys":[]}}]')
+    await user.click(await screen.findByRole('button', { name: 'Remove https://federation.credimi.io' }))
+    expect(screen.getByText('No trust anchors')).toBeTruthy()
+
+    await user.type(screen.getByLabelText('Entity identifier'), 'https://anchor.example')
+    const jwks = screen.getByLabelText('JWKS')
+    await user.click(jwks)
+    await user.paste('{"keys":[]}')
     expect(screen.getByText('The JWKS of https://anchor.example has no keys.')).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true)
 
-    await user.clear(anchors)
     const anchor = {
       entityId: 'https://anchor.example',
       jwks: { keys: [{ kty: 'EC', kid: 'k1', crv: 'P-256', x: 'x', y: 'y' }] },
     }
-    await user.click(anchors)
-    await user.paste(JSON.stringify([anchor]))
+    await user.clear(jwks)
+    await user.click(jwks)
+    await user.paste(JSON.stringify(anchor.jwks))
+    expect(screen.getByText('Keys to pin')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('button', { name: 'Remove https://anchor.example' })).toBeTruthy()
+    expect((screen.getByLabelText('Entity identifier') as HTMLInputElement).value).toBe('')
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
-    expect(JSON.parse(loadSettings().trustAnchors)).toEqual([anchor])
+    expect(loadSettings().trustAnchors).toEqual([anchor])
     await user.click(screen.getByRole('link', { name: 'Home' }))
     await screen.findByText('No issuances yet')
-    expect(JSON.parse(seen.at(-1)?.trustAnchors ?? '')).toEqual([anchor])
+    expect(seen.at(-1)?.trustAnchors).toEqual([anchor])
+
+    await user.click(screen.getByRole('link', { name: 'Settings' }))
+    await user.click(await screen.findByRole('button', { name: 'Restore default' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().trustAnchors).toEqual(DEFAULT_FEDERATION_TRUST_ANCHORS)
+  })
+
+  it('turns the issuer trust check off', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('switch', { name: 'Check issuer trust' }))
+    expect(screen.getByText(/Off: the wallet sends no federation request/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings()).toMatchObject({ federation: false, trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS })
+  })
+
+  it("fetches an anchor's keys through the proxy in the form, for the user to check before adding them", async () => {
+    location.hash = '#/settings'
+    const anchor = {
+      entityId: 'https://anchor.example',
+      jwks: { keys: [{ kty: 'EC', kid: 'fetched', crv: 'P-256', x: 'x', y: 'y' }] },
+    }
+    const fetchAnchor = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('https://anchor.example publishes no Entity Configuration (HTTP 404)'))
+      .mockResolvedValueOnce({ anchor, issuedAt: '2026-12-09T13:18:26.000Z', expiresAt: '2026-12-10T13:18:26.000Z' })
+    render(App, { source: fakeSource().source, fetchAnchor })
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Entity identifier'), 'https://anchor.example')
+    await user.click(screen.getByRole('button', { name: 'Fetch keys' }))
+    expect(await screen.findByText('The keys could not be fetched')).toBeTruthy()
+    expect(screen.getByText('https://anchor.example publishes no Entity Configuration (HTTP 404).')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Fetch keys' }))
+    expect(await screen.findByText('Check these keys before you add them')).toBeTruthy()
+    expect(fetchAnchor).toHaveBeenLastCalledWith('https://anchor.example', {
+      proxyUrl: DEFAULT_PROXY_URL,
+      allowInsecureHttp: false,
+    })
+    expect(JSON.parse((screen.getByLabelText('JWKS') as HTMLTextAreaElement).value)).toEqual(anchor.jwks)
+    expect(screen.queryByText('The keys could not be fetched')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().trustAnchors).toEqual([...DEFAULT_FEDERATION_TRUST_ANCHORS, anchor])
   })
 
   it('refuses an invalid proxy URL', async () => {
