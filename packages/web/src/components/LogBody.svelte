@@ -4,7 +4,10 @@ import { describeBody } from '../lib/log.js'
 import JsonView from './JsonView.svelte'
 
 /** `label` names the body for assistive technology, e.g. "Request body". */
-let { part, label }: { part: ExchangeRequest | ExchangeResponse; label: string } = $props()
+let {
+  part,
+  label,
+}: { part: Pick<ExchangeRequest | ExchangeResponse, 'body' | 'encoding' | 'headers'>; label: string } = $props()
 
 const view = $derived(describeBody(part))
 </script>

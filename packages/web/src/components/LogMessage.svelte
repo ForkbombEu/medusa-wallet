@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { ExchangeMessage } from '@medusa-wallet/core'
-import { formatClock, formatDuration, statusOf } from '../lib/log.js'
+import { formatClock, formatDuration, plaintextOf, statusOf } from '../lib/log.js'
 import Alert from './Alert.svelte'
 import LogBody from './LogBody.svelte'
 
@@ -11,6 +11,8 @@ let open = $state(false)
 
 const status = $derived(statusOf(message))
 const duration = $derived(formatDuration(message.request.at, message.response?.at ?? message.error?.at))
+const sentPlaintext = $derived(plaintextOf(message.request))
+const receivedPlaintext = $derived(message.response && plaintextOf(message.response))
 </script>
 
 {#snippet headers(values: Record<string, string>, label: string)}
@@ -45,6 +47,10 @@ const duration = $derived(formatDuration(message.request.at, message.response?.a
         {@render headers(message.request.headers, 'Request headers')}
         <p class="log-label">Body</p>
         <LogBody part={message.request} label="Request body" />
+        {#if sentPlaintext}
+          <p class="log-label">Body before encryption</p>
+          <LogBody part={sentPlaintext} label="Request body before encryption" />
+        {/if}
       </div>
       <div class="log-part">
         {#if message.response}
@@ -56,6 +62,10 @@ const duration = $derived(formatDuration(message.request.at, message.response?.a
           {@render headers(message.response.headers, 'Response headers')}
           <p class="log-label">Body</p>
           <LogBody part={message.response} label="Response body" />
+          {#if receivedPlaintext}
+            <p class="log-label">Body, decrypted</p>
+            <LogBody part={receivedPlaintext} label="Response body, decrypted" />
+          {/if}
         {:else}
           <h3 class="log-heading">Response</h3>
           <Alert variant="destructive" title="No answer">
