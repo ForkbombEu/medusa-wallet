@@ -30,6 +30,44 @@ function referencedDigests(value: unknown, found = new Set<string>()): Set<strin
   return found
 }
 
+/**
+ * Where each array element disclosure sits, as a claim path (`nationalities[0]`): found by walking the payload and,
+ * through the digests they reference, the values of the disclosures it reveals.
+ */
+function elementPaths(payload: unknown, byDigest: Map<string, unknown[]>): Map<string, string> {
+  const paths = new Map<string, string>()
+  const seen = new Set<string>()
+  const reveal = (hash: string, path: string) => {
+    const fields = byDigest.get(hash)
+    if (!fields || seen.has(hash)) return
+    seen.add(hash)
+    walk(fields[fields.length - 1], path)
+  }
+  const walk = (value: unknown, path: string) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        const itemPath = `${path}[${index}]`
+        const hash = typeof item === 'object' && item !== null ? (item as Record<string, unknown>)['...'] : undefined
+        if (typeof hash === 'string') {
+          paths.set(hash, itemPath)
+          reveal(hash, itemPath)
+        } else walk(item, itemPath)
+      })
+    } else if (typeof value === 'object' && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (key === '_sd' && Array.isArray(item)) {
+          for (const hash of item) {
+            const fields = typeof hash === 'string' ? byDigest.get(hash) : undefined
+            if (fields?.length === 3) reveal(hash as string, path ? `${path}.${String(fields[1])}` : String(fields[1]))
+          }
+        } else walk(item, path ? `${path}.${key}` : key)
+      }
+    }
+  }
+  walk(payload, '')
+  return paths
+}
+
 function jwtSections(
   prefix: 'issuer' | 'kb',
   parts: string[],
@@ -136,18 +174,31 @@ export async function sdJwtAnatomy(raw: string): Promise<Anatomy> {
 
   const algorithm = typeof payload?._sd_alg === 'string' ? payload._sd_alg : 'sha-256'
   const signed = referencedDigests(payload)
-  const disclosureSections: Section[] = []
-  for (const [index, disclosure] of disclosures.entries()) {
+  const decodedDisclosures: Array<{ fields: unknown[]; hash: string | undefined }> = []
+  for (const disclosure of disclosures) {
     const decoded = decodeJson(disclosure)
     const bytes = await digest(algorithm, new TextEncoder().encode(disclosure))
-    const hash = bytes ? base64UrlEncode(bytes) : undefined
-    const fields = Array.isArray(decoded) ? decoded : []
+    decodedDisclosures.push({
+      fields: Array.isArray(decoded) ? decoded : [],
+      hash: bytes ? base64UrlEncode(bytes) : undefined,
+    })
+  }
+  const byDigest = new Map<string, unknown[]>()
+  for (const { fields, hash } of decodedDisclosures) if (hash && fields.length >= 2) byDigest.set(hash, fields)
+  const positions = elementPaths(payload, byDigest)
+  const disclosureSections: Section[] = []
+  for (const [index, { fields, hash }] of decodedDisclosures.entries()) {
     const isObjectProperty = fields.length === 3
     const section: Section = {
       key: `disclosure-${index}`,
       group: `disclosure-${index}`,
       kind: 'disclosure',
       title: `Disclosure ${index + 1}${isObjectProperty ? `: ${String(fields[1])}` : ' (array element)'}`,
+      name: isObjectProperty
+        ? String(fields[1])
+        : fields.length === 2
+          ? ((hash && positions.get(hash)) ?? 'array element')
+          : 'undecodable',
       facts: [
         ['Salt', String(fields[0] ?? '—')],
         [isObjectProperty ? 'Claim' : 'Element', isObjectProperty ? String(fields[1]) : `value of an array`],

@@ -712,6 +712,57 @@ span.enc-seg {
 .enc-section.selected .enc-title button {
   text-decoration: underline;
 }
+/* A disclosure card collapses to three lines (number and claim, its alert, its value); its chevron, a disclosure's
+   (DESIGN.md), opens the rest. The chevron swaps glyphs instead of turning, so nothing moves. */
+.enc-disclosure-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.enc-disclosure .enc-title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  font-feature-settings: var(--font-data-features);
+}
+.enc-disclosure .enc-title::before {
+  flex: 0 0 auto;
+}
+/* A button is an atomic inline box, so it ellipsizes its own text. */
+.enc-disclosure .enc-title button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.enc-toggle {
+  flex: 0 0 auto;
+  justify-content: center;
+  aspect-ratio: 1;
+  padding: 0;
+}
+.enc-toggle::after {
+  content: "\02C5";
+  font: 500 var(--fs-lg) / 1 var(--font-sans);
+  color: var(--fg);
+}
+.enc-toggle[aria-expanded="true"]::after {
+  content: "\02C4";
+}
+.enc-value {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  font-feature-settings: var(--font-data-features);
+}
+.enc-details {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
 .enc-match {
   font-size: var(--fs-xs);
   font-weight: 600;

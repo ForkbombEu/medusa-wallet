@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { describeEncoded, shorten } from '../src/lib/anatomy.js'
+import { condense, describeEncoded, shorten } from '../src/lib/anatomy.js'
 import { base64UrlEncode } from '../src/lib/bytes.js'
 import { sdJwtAnatomy, splitSdJwt } from '../src/lib/sdjwt.js'
 
@@ -28,6 +28,20 @@ async function build({ kb = false, trailing = true, tamper = false } = {}) {
   const raw = `${jwt}~${given}~${family}~${nationality}~${kb ? keyBinding : trailing ? '' : ''}`
   return { raw: kb || trailing ? raw : raw.slice(0, -1), jwt, given, family, nationality, keyBinding }
 }
+
+describe('condense', () => {
+  it('keeps strings and writes other values as compact JSON, cut to one bounded line', () => {
+    expect(condense('Ada')).toBe('Ada')
+    expect(condense(42)).toBe('42')
+    expect(condense(true)).toBe('true')
+    expect(condense(null)).toBe('null')
+    expect(condense(undefined)).toBe('—')
+    expect(condense({ street: 'Main', n: [1, 2] })).toBe('{"street":"Main","n":[1,2]}')
+    expect(condense(['IT', 'NL'])).toBe('["IT","NL"]')
+    expect(condense('x'.repeat(300))).toBe(`${'x'.repeat(200)}…`)
+    expect(condense('abcdef', 3)).toBe('abc…')
+  })
+})
 
 describe('splitSdJwt', () => {
   it('splits issuer JWT, disclosures and a trailing tilde', async () => {
@@ -121,6 +135,30 @@ describe('sdJwtAnatomy', () => {
     expect(anatomy.disclosures[2]?.facts).toContainEqual(['Digest', await sha256(nationality)])
   })
 
+  it('names each disclosure for its card: the claim, or the path of an array element', async () => {
+    const anatomy = await sdJwtAnatomy((await build()).raw)
+    expect(anatomy.disclosures.map((section) => section.name)).toEqual([
+      'given_name',
+      'family_name',
+      'nationalities[0]',
+    ])
+  })
+
+  it('finds array elements inside other disclosures, and names an unplaced one plainly', async () => {
+    const element = b64(['salt-e', 'IT'])
+    const nested = b64(['salt-n', 'citizenships', [{ '...': await sha256(element) }]])
+    const stray = b64(['salt-s', 'FR'])
+    const payload = { _sd_alg: 'sha-256', address: { _sd: [await sha256(nested)] } }
+    const jwt = `${b64({ alg: 'ES256' })}.${b64(payload)}.c2ln`
+    const anatomy = await sdJwtAnatomy(`${jwt}~${nested}~${element}~${stray}~@@@~`)
+    expect(anatomy.disclosures.map((section) => section.name)).toEqual([
+      'citizenships',
+      'address.citizenships[0]',
+      'array element',
+      'undecodable',
+    ])
+  })
+
   it('flags a disclosure whose digest is not in the signed part', async () => {
     const anatomy = await sdJwtAnatomy((await build({ tamper: true })).raw)
     expect(anatomy.disclosures.map((section) => section.match)).toEqual(['matched', 'unmatched', 'matched'])
@@ -208,6 +246,7 @@ describe('mdoc anatomy (a PID issued by capture-wallet)', async () => {
     expect(anatomy.disclosures.every((section) => section.match === 'matched')).toBe(true)
     const family = anatomy.disclosures.find((section) => section.title.endsWith('family_name'))
     expect(family?.json).toBe('Rossi')
+    expect(family?.name).toBe('family_name')
     expect(family?.facts?.map(([label]) => label)).toEqual(['Namespace', 'Digest ID', 'Random', 'Digest'])
     const picture = anatomy.disclosures.find((section) => section.title.endsWith(': portrait'))
     expect(JSON.stringify(picture?.json)).toMatch(/bytes|characters/)

@@ -142,8 +142,13 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await table.getByRole('link', { name: /pid/ }).first().click()
     await page.getByRole('link', { name: 'See the exchange log' }).waitFor()
     await page.getByRole('button', { name: /^Disclosure 1:/ }).waitFor()
+    // Disclosure cards start collapsed, with an alert line only for a digest that is not matched.
     expect(await page.getByText('Digest not found in the signed part').count()).toBe(0)
-    expect(await page.getByText('Digest matches the signed part').count()).toBeGreaterThan(0)
+    const details = page.getByRole('button', { name: /^Details of #1 : / })
+    expect(await details.getAttribute('aria-expanded')).toBe('false')
+    await details.click()
+    expect(await details.getAttribute('aria-expanded')).toBe('true')
+    await page.getByText('Digest matches the signed part').first().waitFor()
 
     // Deleting it with Tell the issuer, within the access token's lifetime, tells the issuer through the proxy.
     await page.getByRole('button', { name: 'Delete', exact: true }).click()
