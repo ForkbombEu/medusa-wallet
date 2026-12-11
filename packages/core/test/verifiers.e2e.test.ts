@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type Credential, NoMatchingCredentialError, openWallet, PresentationError, type Wallet } from '../src/index.js'
 import {
@@ -76,6 +78,24 @@ const allChecksPass = (session: PresentationSession, transactionData: boolean) =
   })
 }
 
+/** A PID in each format from capture-wallet's `eu-pid-jwt-proof-only` issuer. */
+async function receivePids(wallet: Wallet): Promise<Record<Format, Credential>> {
+  const held = {} as Record<Format, Credential>
+  for (const format of Object.keys(CONFIGURATIONS) as Format[]) {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: ISSUER,
+      credential_configuration_id: CONFIGURATIONS[format],
+      flow: 'pre_authorized_code',
+    })
+    const [credential] = await wallet.issuance.receivePreAuthorized(
+      await wallet.issuance.resolveOffer(session.deeplink),
+    )
+    if (!credential) throw new Error(`${ISSUER} issued no ${format} PID`)
+    held[format] = credential
+  }
+  return held
+}
+
 describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
   let dir: string
   let wallet: Wallet
@@ -87,18 +107,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
       allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
     })
-    for (const format of Object.keys(CONFIGURATIONS) as Format[]) {
-      const session = await createIssuanceSession({
-        issuer_configuration_id: ISSUER,
-        credential_configuration_id: CONFIGURATIONS[format],
-        flow: 'pre_authorized_code',
-      })
-      const [credential] = await wallet.issuance.receivePreAuthorized(
-        await wallet.issuance.resolveOffer(session.deeplink),
-      )
-      if (!credential) throw new Error(`${ISSUER} issued no ${format} PID`)
-      held[format] = credential
-    }
+    Object.assign(held, await receivePids(wallet))
   }, 120_000)
   afterAll(async () => {
     await wallet?.close()
@@ -239,5 +248,59 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     })
     const recorded = await getPresentationSession(session.session_id)
     expect(recorded.raw?.presentation_response_decrypted).toMatchObject({ error: 'access_denied' })
+  })
+
+  // The browser platform keeps its keys in WebCrypto, the ephemeral ECDH-ES key of `direct_post.jwt` included. No
+  // proxy here: Node has no CORS, so requests go direct.
+  describe('browser platform', () => {
+    let browserWallet: Wallet
+    let browserHeld: Record<Format, Credential>
+
+    beforeAll(async () => {
+      browserWallet = await openWallet({
+        platform: browserPlatform({ indexedDB: new IDBFactory() }),
+        allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
+      })
+      browserHeld = await receivePids(browserWallet)
+    }, 120_000)
+    afterAll(async () => {
+      await browserWallet?.close()
+    })
+
+    it.each(Object.keys(CONFIGURATIONS) as Format[])('presents %s by direct_post.jwt', async (format) => {
+      const session = await createPresentationSession({
+        dcql_query: QUERIES[format],
+        response_mode: 'direct_post.jwt',
+        request_delivery: 'by_reference',
+        client_id_scheme: 'x509_hash',
+      })
+      const request = await browserWallet.presentation.resolveRequest(session.deeplink)
+
+      const result = await browserWallet.presentation.present(request)
+
+      expect(result).toMatchObject({
+        verifierResponse: { status: 200 },
+        presentedCredentialIds: [browserHeld[format].id],
+      })
+      allChecksPass(await getPresentationSession(session.session_id), false)
+    })
+
+    it('declines by direct_post.jwt', async () => {
+      const session = await createPresentationSession({
+        dcql_query: SD_JWT_PID_DCQL,
+        response_mode: 'direct_post.jwt',
+        request_delivery: 'by_reference',
+        client_id_scheme: 'x509_hash',
+      })
+      const request = await browserWallet.presentation.resolveRequest(session.deeplink)
+
+      await browserWallet.presentation.decline(request)
+
+      const recorded = await getPresentationSession(session.session_id)
+      expect(recorded.raw?.presentation_response_decrypted).toMatchObject({
+        error: 'access_denied',
+        state: request.state,
+      })
+    })
   })
 })

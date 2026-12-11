@@ -164,6 +164,8 @@ A run's wall time is set by the slowest files and the four-worker cap. Running i
 | `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`             | `x509_hash`, declined                | pass: the verifier answers 200, records `presentation_invalid` and `access_denied` in `raw.presentation_response_decrypted` |
 | `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`             | `x509_hash`, no match                | pass: with `notifyVerifier`, the verifier records `access_denied`                                                           |
 
+On the browser platform (WebCrypto keys, `browserPlatform` over fake-indexeddb, no proxy), the file presents an SD-JWT VC and an mdoc and declines by `direct_post.jwt`, `by_reference`, `x509_hash`: all pass.
+
 The two verifier-side failures are tests of their own that assert exactly how the verifier fails, so they turn red the day capture-wallet is fixed; then move them back to the passing cells.
 
 - `x509_san_dns`: Credo's verifier refuses to sign a request whose client id is not a dNSName SAN of the certificate: `POST /openid4vp/sessions` answers `HTTP 500 {"error":"internal_error","message":"... there are no SAN-DNS names"}`. Against the fake verifier, whose certificate has one, medusa presents under `x509_san_dns` (`packages/core/test/presentation.test.ts`).
