@@ -53,7 +53,7 @@ describe('settings', () => {
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       enforceStatus: false,
     })
-    expect(DEFAULT_SETTINGS.enforceStatus).toBe(defaults.status.enforce)
+    expect(DEFAULT_SETTINGS.enforceStatus).toBe(defaults.strict.enabled)
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
     expect(DEFAULT_PROXY_URL).toBe(defaults.web.proxyUrl)
     expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])

@@ -4,6 +4,7 @@ import {
   DEFAULT_CLIENT_ID,
   DEFAULT_REDIRECT_URI,
   type Exchange,
+  type FindingSeverity,
   isRedirectToWallet,
   PROOF_TYPES,
   type ProofType,
@@ -12,7 +13,7 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { toJson, trustNote, unnotified } from '../output.js'
+import { findingLines, toJson, trustNote } from '../output.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
@@ -97,29 +98,30 @@ export function reportTrust(io: Io, exchange: Exchange | undefined): void {
 
 /**
  * What core left on the issuance exchange that stored `credentials`, on stderr: the issuer's federation trust, then
- * what the status check on receipt warned about, then a notification that failed; neither of the last two fails the
+ * the exchange's findings from `level` up (trust, status on receipt, a failed notification), none of which failed the
  * issuance.
  */
-export async function reportIssuance(io: Io, wallet: Wallet, credentials: Credential[]): Promise<void> {
+export async function reportIssuance(
+  io: Io,
+  wallet: Wallet,
+  credentials: Credential[],
+  level: FindingSeverity,
+): Promise<void> {
   const [first] = credentials
   if (!first) return
   try {
     const exchanges = await wallet.exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((exchange) => exchange.credentialIds.includes(first.id))
     reportTrust(io, stored)
-    if (!stored) return
-    const status = stored.steps.find((step) => step.name === 'status')?.error
-    if (status) io.stderr(`warning: status: ${status.message} (exchanges show ${stored.id})\n`)
-    const failed = stored.steps.find((step) => step.name === 'notification')?.error
-    if (failed) io.stderr(unnotified(failed.message, stored.id))
+    if (stored) io.stderr(findingLines(stored.findings, level))
   } catch {
     // Nothing to report, then: the credentials are stored either way.
   }
 }
 
-async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags) {
+async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags, level: FindingSeverity) {
   const credentials = await receiveOffer(io, wallet, uri, flags)
-  await reportIssuance(io, wallet, credentials)
+  await reportIssuance(io, wallet, credentials, level)
   return credentials
 }
 
@@ -145,15 +147,18 @@ async function receiveOffer(io: Io, wallet: Wallet, uri: string, flags: ReceiveF
 }
 
 // `receive --start`: pushes the authorization request and keeps the session for `receive --complete`.
-async function start(io: Io, wallet: Wallet, dir: string, uri: string, flags: ReceiveFlags) {
+async function start(io: Io, wallet: Wallet, dir: string, uri: string, flags: ReceiveFlags, level: FindingSeverity) {
   const { authorizationUrl, session } = await wallet.issuance.startAuthorization(
     await wallet.issuance.resolveOffer(uri),
     authorizationOptions(flags),
   )
   const replaced = await savePendingAuthorization(dir, session)
   if (replaced !== undefined) io.stderr(`warning: replaced the pending authorization for ${replaced}\n`)
-  if (session.exchangeId !== undefined)
-    reportTrust(io, await wallet.exchanges.get(session.exchangeId).catch(() => undefined))
+  if (session.exchangeId !== undefined) {
+    const exchange = await wallet.exchanges.get(session.exchangeId).catch(() => undefined)
+    reportTrust(io, exchange)
+    io.stderr(findingLines(exchange?.findings ?? [], level))
+  }
   return { authorizationUrl }
 }
 
@@ -164,14 +169,14 @@ async function complete(io: Io, flags: WalletFlags, dir: string, redirectUrl: st
   if (!isRedirectToWallet(redirectUrl, session.redirectUri)) {
     throw new UsageError(`receive: ${redirectUrl} is not a redirect to ${session.redirectUri}`)
   }
-  return withWallet(io, flags, async (wallet) => {
+  return withWallet(io, flags, async (wallet, { level }) => {
     let credentials: Credential[]
     try {
       credentials = await wallet.issuance.completeAuthorization(session, redirectUrl)
     } finally {
       await deletePendingAuthorization(dir)
     }
-    await reportIssuance(io, wallet, credentials)
+    await reportIssuance(io, wallet, credentials, level)
     return credentials
   })
 }
@@ -209,8 +214,10 @@ export function registerReceive(program: Command, io: Io): void {
           : await withWallet(
               io,
               walletFlags,
-              async (wallet): Promise<unknown> =>
-                run.mode === 'start' ? start(io, wallet, dir, run.offer, flags) : receive(io, wallet, run.offer, flags),
+              async (wallet, { level }): Promise<unknown> =>
+                run.mode === 'start'
+                  ? start(io, wallet, dir, run.offer, flags, level)
+                  : receive(io, wallet, run.offer, flags, level),
             )
       io.stdout(toJson(result))
     })
