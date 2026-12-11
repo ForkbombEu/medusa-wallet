@@ -1,9 +1,10 @@
 import type { MedusaAgent, TrustPolicy } from '../agent.js'
-import { MedusaError, NoMatchingCredentialError, PresentationError, PresentationRequestError } from '../errors.js'
+import { NoMatchingCredentialError, PresentationError, PresentationRequestError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
 import { defaultPresentationChoice } from './choice.js'
+import { asErrorDescription, sendErrorResponse } from './error-response.js'
 import { stateFor, toResolvedRequest } from './request.js'
 import {
   decodeRequestUnverified,
@@ -13,12 +14,14 @@ import {
 } from './request-errors.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
-import type {
-  DeclineResult,
-  PresentationChoice,
-  PresentationErrorCode,
-  PresentationResult,
-  ResolvedPresentationRequest,
+import {
+  type DeclineResult,
+  PRESENTATION_ERROR_CODES,
+  type PresentationChoice,
+  type PresentationErrorCode,
+  type PresentationResult,
+  type ResolvedPresentationRequest,
+  type SentErrorResponse,
 } from './types.js'
 
 export interface ResolveRequestOptions {
@@ -139,8 +142,26 @@ export function createPresentation(
     })
   }
 
+  /** Tells the verifier why, in the `presentation` step, when the caller asked for it. */
+  function notify(
+    exchange: Exchange,
+    request: Record<string, unknown> | undefined,
+    error: PresentationErrorCode,
+    description: string,
+  ): Promise<SentErrorResponse> {
+    if (!request) return Promise.resolve({ error, failure: 'the request could not be read: no response_uri known' })
+    return recorder.step('presentation', () =>
+      sendErrorResponse(agent, { request, error, errorDescription: asErrorDescription(description), exchange }),
+    )
+  }
+
   /** The failure of a resolution, as PresentationRequestError naming its exchange, once the verifier was told. */
-  async function requestFailure(error: unknown, uri: string, exchange: Exchange): Promise<PresentationRequestError> {
+  async function requestFailure(
+    error: unknown,
+    uri: string,
+    exchange: Exchange,
+    notifyVerifier: boolean,
+  ): Promise<PresentationRequestError> {
     const request = decodeRequestUnverified(uri, exchange)
     const failure =
       error instanceof PresentationRequestError
@@ -150,20 +171,43 @@ export function createPresentation(
             requestErrorCode(error, request),
             { response: requestUriErrorBody(uri, exchange), cause: error },
           )
+    const sentErrorResponse = notifyVerifier
+      ? await notify(exchange, request, failure.errorCode, failure.message)
+      : undefined
     return new PresentationRequestError(failure.message, failure.errorCode, {
       exchangeId: exchange.id,
       response: failure.response,
+      ...(sentErrorResponse && { sentErrorResponse }),
       cause: failure.cause ?? failure,
     })
   }
 
-  /** A failure before anything was sent, naming its exchange. */
-  function presentFailure(error: unknown, exchange: Exchange): unknown {
+  /** A failure before anything was sent, naming its exchange, once the verifier was told when it is answerable. */
+  async function presentFailure(
+    error: unknown,
+    exchange: Exchange,
+    request: Record<string, unknown>,
+    notifyVerifier: boolean,
+  ): Promise<unknown> {
     if (error instanceof NoMatchingCredentialError) {
-      return new NoMatchingCredentialError(error.queryIds, { exchangeId: exchange.id, errorCode: error.errorCode })
+      const sentErrorResponse = notifyVerifier
+        ? await notify(exchange, request, error.errorCode, error.message)
+        : undefined
+      return new NoMatchingCredentialError(error.queryIds, {
+        exchangeId: exchange.id,
+        errorCode: error.errorCode,
+        ...(sentErrorResponse && { sentErrorResponse }),
+      })
     }
     if (error instanceof PresentationError) {
-      return new PresentationError(error.message, undefined, { exchangeId: exchange.id, errorCode: error.errorCode })
+      // A choice the caller got wrong carries no code, and tells the verifier nothing.
+      const sentErrorResponse =
+        notifyVerifier && error.errorCode ? await notify(exchange, request, error.errorCode, error.message) : undefined
+      return new PresentationError(error.message, undefined, {
+        exchangeId: exchange.id,
+        errorCode: error.errorCode,
+        ...(sentErrorResponse && { sentErrorResponse }),
+      })
     }
     return error
   }
@@ -184,7 +228,7 @@ export function createPresentation(
           requestExchanges.set(resolved, exchange)
           return resolved
         } catch (error) {
-          const failure = await requestFailure(error, uri, exchange)
+          const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true)
           settle(exchange, failure)
           await persist(exchange)
           throw failure
@@ -195,6 +239,7 @@ export function createPresentation(
     async present(request, options = {}) {
       const state = stateFor(request)
       const exchange = exchangeFor(request)
+      const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
       return run(exchange, () =>
         recorder.step('presentation', async (): Promise<PresentationResult> => {
           let plan: ReturnType<typeof planPresentation>
@@ -203,7 +248,7 @@ export function createPresentation(
             const fallback: PresentationChoice = defaultPresentationChoice(request)
             plan = planPresentation(request, state, options.choice ?? fallback)
           } catch (error) {
-            throw presentFailure(error, exchange)
+            throw await presentFailure(error, exchange, payload, options.notifyVerifier === true)
           }
 
           exchange.credentialIds = [...plan.presentedCredentialIds]
@@ -246,9 +291,41 @@ export function createPresentation(
       )
     },
 
-    async decline(request) {
-      stateFor(request)
-      throw new MedusaError('Declining an OpenID4VP request is not implemented yet')
+    async decline(request, options = {}) {
+      const state = stateFor(request)
+      const exchange = exchangeFor(request)
+      const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
+      const error = options.error ?? 'access_denied'
+      return run(exchange, () =>
+        recorder.step('presentation', async (): Promise<DeclineResult> => {
+          if (!(PRESENTATION_ERROR_CODES as readonly string[]).includes(error)) {
+            throw new PresentationError(`${String(error)} is not an OpenID4VP 1.0 §8.5 error code`, undefined, {
+              exchangeId: exchange.id,
+            })
+          }
+          const sent = await sendErrorResponse(agent, {
+            request: payload,
+            error,
+            errorDescription: options.errorDescription,
+            exchange,
+          })
+          if (sent.failure !== undefined || !sent.verifierResponse) {
+            throw new PresentationError(`Could not decline: ${sent.failure}`, sent.verifierResponse, {
+              exchangeId: exchange.id,
+              sentErrorResponse: sent,
+            })
+          }
+          const redirectUri =
+            typeof sent.verifierResponse.body === 'object' ? sent.verifierResponse.body?.redirect_uri : undefined
+          return {
+            exchangeId: exchange.id,
+            error,
+            ...(options.errorDescription !== undefined && { errorDescription: options.errorDescription }),
+            verifierResponse: sent.verifierResponse,
+            ...(typeof redirectUri === 'string' && { redirectUri }),
+          }
+        }),
+      )
     },
   }
 }

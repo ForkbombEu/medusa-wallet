@@ -30,7 +30,7 @@ import { PID_DOCTYPE, PID_VCT, TestIssuer } from './support/test-issuer.js'
 
 /*
  * wallet.presentation against the FakeVerifier: credentials received from a FakeIssuer, so they are bound to keys of
- * the wallet's KMS, then presented under each delivery, client id prefix and response mode.
+ * the wallet's KMS, then presented, or the request declined, under each delivery, client id prefix and response mode.
  */
 
 const SD_JWT_CLAIMS = {
@@ -454,6 +454,59 @@ describe('presentation', () => {
       })
       await expectRefused(uri, 'invalid_transaction_data')
     })
+
+    it('cannot tell the verifier when the request names no response_uri it could read', async () => {
+      const uri = `openid4vp://?${new URLSearchParams({
+        client_id: verifier.clientId('x509_san_dns'),
+        request_uri: `${FAKE_VERIFIER}/request/gone`,
+      })}`
+
+      const error = (await wallet.presentation
+        .resolveRequest(uri, { notifyVerifier: true })
+        .catch((caught: unknown) => caught)) as PresentationRequestError
+
+      expect(error.sentErrorResponse).toEqual({
+        error: 'invalid_request',
+        failure: 'the request could not be read: no response_uri known',
+      })
+      expect(verifier.responses).toEqual([])
+    })
+
+    it.each(['direct_post', 'direct_post.jwt'] as const)(
+      'tells the verifier by %s when asked, in the same exchange',
+      async (responseMode) => {
+        const { uri, payload } = await verifier.request({
+          dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+          responseMode,
+          transactionData: [{ type: 'payment', credential_ids: ['not-a-query'] }],
+        })
+
+        const error = (await wallet.presentation
+          .resolveRequest(uri, { notifyVerifier: true })
+          .catch((caught: unknown) => caught)) as PresentationRequestError
+
+        expect(error).toBeInstanceOf(PresentationRequestError)
+        expect(error.sentErrorResponse).toEqual({
+          error: 'invalid_transaction_data',
+          errorDescription: expect.stringContaining('Could not resolve the authorization request'),
+          verifierResponse: { status: 200, body: {} },
+        })
+        expect(verifier.responses).toEqual([
+          {
+            form: expect.any(Object),
+            payload: { error: 'invalid_transaction_data', error_description: expect.any(String), state: payload.state },
+            encrypted: responseMode === 'direct_post.jwt',
+          },
+        ])
+        const exchange = await wallet.exchanges.get(error.exchangeId ?? '')
+        expect(exchange?.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
+        const [message] = exchange?.steps[1]?.messages ?? []
+        expect(message?.request).toMatchObject({ method: 'POST', url: FAKE_RESPONSE_URI })
+        if (responseMode === 'direct_post.jwt') {
+          expect(JSON.parse(message?.request.plaintext ?? '{}')).toMatchObject({ error: 'invalid_transaction_data' })
+        }
+      },
+    )
   })
 
   describe('present', () => {
@@ -612,7 +665,7 @@ describe('presentation', () => {
       }
 
       const error = (await wallet.presentation
-        .present(request, { choice })
+        .present(request, { choice, notifyVerifier: true })
         .catch((caught: unknown) => caught)) as PresentationError
 
       expect(error).toBeInstanceOf(PresentationError)
@@ -657,7 +710,7 @@ describe('presentation', () => {
       const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, requestUriMethod: 'post' })
 
       const first = await wallet.presentation.present(request)
-      const second = await wallet.presentation.present(request)
+      const second = await wallet.presentation.decline(request)
 
       expect(first.exchangeId).not.toBe(second.exchangeId)
       const exchanges = await verifications()
@@ -688,15 +741,45 @@ describe('presentation', () => {
         })
       })
 
+      it.each(['direct_post', 'direct_post.jwt'] as const)(
+        'sends access_denied by %s with notifyVerifier',
+        async (responseMode) => {
+          const { request, payload } = await resolve({ dcqlQuery: unknownType, responseMode })
+
+          const error = (await wallet.presentation
+            .present(request, { notifyVerifier: true })
+            .catch((caught: unknown) => caught)) as NoMatchingCredentialError
+
+          expect(error).toBeInstanceOf(NoMatchingCredentialError)
+          expect(error.sentErrorResponse).toEqual({
+            error: 'access_denied',
+            errorDescription: 'No credential in the wallet satisfies the query diploma',
+            verifierResponse: { status: 200, body: {} },
+          })
+          expect(verifier.responses.map(({ payload: sent, encrypted }) => ({ sent, encrypted }))).toEqual([
+            {
+              sent: {
+                error: 'access_denied',
+                error_description: 'No credential in the wallet satisfies the query diploma',
+                state: payload.state,
+              },
+              encrypted: responseMode === 'direct_post.jwt',
+            },
+          ])
+        },
+      )
+
       it('answers vp_formats_not_supported for a format medusa does not present', async () => {
         const { request } = await resolve({
           dcqlQuery: { credentials: [{ id: 'vc', format: 'jwt_vc_json', meta: { type_values: [['Diploma']] } }] },
         })
 
-        await expect(wallet.presentation.present(request)).rejects.toMatchObject({
+        await expect(wallet.presentation.present(request, { notifyVerifier: true })).rejects.toMatchObject({
           name: 'NoMatchingCredentialError',
           errorCode: 'vp_formats_not_supported',
+          sentErrorResponse: { error: 'vp_formats_not_supported' },
         })
+        expect(verifier.responses.map(({ payload }) => payload.error)).toEqual(['vp_formats_not_supported'])
       })
     })
 
@@ -736,8 +819,98 @@ describe('presentation', () => {
           expect(quiet).toBeInstanceOf(PresentationError)
           expect(quiet).toMatchObject({ errorCode: 'invalid_transaction_data', response: undefined })
           expect(verifier.responses).toEqual([])
+
+          const told = (await wallet.presentation
+            .present(request, { notifyVerifier: true })
+            .catch((caught: unknown) => caught)) as PresentationError
+          expect(told.sentErrorResponse).toMatchObject({
+            error: 'invalid_transaction_data',
+            verifierResponse: { status: 200 },
+          })
+          expect(verifier.responses.map(({ payload }) => payload.error)).toEqual(['invalid_transaction_data'])
         },
       )
+    })
+  })
+
+  describe('decline', () => {
+    it.each(['direct_post', 'direct_post.jwt'] as const)(
+      'sends access_denied by %s, and logs it',
+      async (responseMode) => {
+        const { uri, payload, request } = await resolve({
+          dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+          clientIdPrefix: 'x509_hash',
+          responseMode,
+        })
+
+        const result = await wallet.presentation.decline(request)
+
+        expect(result).toEqual({
+          exchangeId: expect.any(String),
+          error: 'access_denied',
+          verifierResponse: { status: 200, body: {} },
+        })
+        expect(verifier.responses).toEqual([
+          {
+            form: expect.any(Object),
+            payload: { error: 'access_denied', state: payload.state },
+            encrypted: responseMode === 'direct_post.jwt',
+          },
+        ])
+        const exchange = await wallet.exchanges.get(result.exchangeId)
+        expect(exchange).toMatchObject({
+          kind: 'verification',
+          status: 'succeeded',
+          request: uri,
+          counterparty: verifier.clientId('x509_hash'),
+          credentialIds: [],
+        })
+        expect(exchange?.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
+      },
+    )
+
+    it('sends the code and description given, and the redirect_uri the verifier answers', async () => {
+      verifier.answer = () => Response.json({ redirect_uri: 'https://verifier.medusa.test/done' })
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
+
+      const result = await wallet.presentation.decline(request, {
+        error: 'invalid_request',
+        errorDescription: 'declined by the test',
+      })
+
+      expect(result).toMatchObject({
+        error: 'invalid_request',
+        errorDescription: 'declined by the test',
+        redirectUri: 'https://verifier.medusa.test/done',
+      })
+      expect(verifier.responses[0]?.payload).toMatchObject({
+        error: 'invalid_request',
+        error_description: 'declined by the test',
+      })
+    })
+
+    it('fails with PresentationError carrying the answer when the verifier refuses the error response', async () => {
+      verifier.refuse(400, { error: 'invalid_request' })
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })
+
+      const error = (await wallet.presentation.decline(request).catch((caught: unknown) => caught)) as PresentationError
+
+      expect(error).toBeInstanceOf(PresentationError)
+      expect(error.response).toEqual({ status: 400, body: { error: 'invalid_request' } })
+      expect(error.sentErrorResponse).toMatchObject({
+        error: 'access_denied',
+        failure: 'the verifier answered HTTP 400',
+      })
+      expect(await wallet.exchanges.get(error.exchangeId ?? '')).toMatchObject({ status: 'failed' })
+    })
+
+    it('refuses a code that is not an OpenID4VP error code', async () => {
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })
+
+      await expect(wallet.presentation.decline(request, { error: 'nope' as never })).rejects.toThrow(
+        'nope is not an OpenID4VP 1.0 §8.5 error code',
+      )
+      expect(verifier.responses).toEqual([])
     })
   })
 })
