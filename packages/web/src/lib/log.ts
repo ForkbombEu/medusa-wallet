@@ -2,6 +2,8 @@ import type { ExchangeMessage, ExchangeRequest, ExchangeResponse, ExchangeStepNa
 import { parseJson } from './exchanges.js'
 
 export const STEP_TITLES: Record<ExchangeStepName, string> = {
+  request: 'Presentation request',
+  presentation: 'Presentation',
   offer: 'Offer and metadata',
   federation: 'Federation trust',
   authorization: 'Authorization',

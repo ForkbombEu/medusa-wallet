@@ -195,3 +195,128 @@ export async function discoverIssuerCases(): Promise<IssuerCase[]> {
   }
   return cases
 }
+
+/** The PID's names and birth date as SD-JWT VC, the claims every capture-wallet PID fixture carries. */
+export const SD_JWT_PID_DCQL = {
+  credentials: [
+    {
+      id: 'pid-sd-jwt',
+      format: 'dc+sd-jwt',
+      meta: { vct_values: ['urn:eudi:pid:1'] },
+      claims: [{ path: ['given_name'] }, { path: ['family_name'] }, { path: ['birthdate'] }],
+    },
+  ],
+}
+
+/** The PID's names and birth date as mdoc: claims path pointers `[namespace, element]`. */
+export const MDOC_PID_DCQL = {
+  credentials: [
+    {
+      id: 'pid-mdoc',
+      format: 'mso_mdoc',
+      meta: { doctype_value: 'eu.europa.ec.eudi.pid.1' },
+      claims: [
+        { path: ['eu.europa.ec.eudi.pid.1', 'given_name'] },
+        { path: ['eu.europa.ec.eudi.pid.1', 'family_name'] },
+        { path: ['eu.europa.ec.eudi.pid.1', 'birth_date'] },
+      ],
+    },
+  ],
+}
+
+/**
+ * `POST /openid4vp/sessions` options; see `$CAPTURE_WALLET_URL/openapi.json`. `dcql_query` is required here: the
+ * verifier's default asks for an SD-JWT VC and an mdoc PID together.
+ */
+export interface PresentationSessionOptions {
+  dcql_query: Record<string, unknown>
+  /** Default `direct_post.jwt`. */
+  response_mode?: 'direct_post' | 'direct_post.jwt' | 'dc_api' | 'dc_api.jwt'
+  /** Default `by_reference`. */
+  request_delivery?: 'by_reference' | 'by_value' | 'plain'
+  /** Only with `by_reference`; default `get`. */
+  request_uri_method?: 'get' | 'post'
+  /** Default `x509_hash`. `redirect_uri` requires `plain`; `x509_san_dns` needs a DNS name in the hosted certificate. */
+  client_id_scheme?: 'x509_hash' | 'x509_san_dns' | 'decentralized_identifier' | 'verifier_attestation' | 'redirect_uri'
+  /** Entries as objects, sent base64url-encoded, or as strings sent as they are. */
+  transaction_data?: Array<Record<string, unknown> | string>
+  /** Where the verifier sends the wallet after the response; `{{base_url}}/openid4vp/redirect` records the visit. */
+  redirect_uri?: string
+  /** The deeplink scheme, default `openid4vp://`. */
+  scheme?: string
+}
+
+export interface PresentationSession {
+  session_id: string
+  /** The authorization request URI to give the wallet. */
+  deeplink: string
+  /** `created`, `request_retrieved`, then `presentation_validated` or `presentation_invalid`. */
+  status: string
+  request_delivery: string
+  request_uri?: string
+  request_uri_method?: string
+  response_mode: string
+  response_uri?: string
+  redirect_uri?: string
+  /** The verifier's own view of the request. */
+  authorization_request?: Record<string, unknown>
+  /** What the verifier checked of the wallet's response, once it got one. */
+  checks?: {
+    presentation_valid: boolean | null
+    vp_token_format_valid: boolean
+    nonce_verified: boolean
+    holder_binding_verified: boolean
+    dcql_query_matched: boolean
+    /** Null when the request sent no transaction data. */
+    transaction_data_verified: boolean | null
+    errors: string[]
+  }
+  decoded_presentations?: Record<string, unknown>
+  /** What the wallet sent: `wallet_response.value` is the response's form parameters as POSTed. */
+  observed?: { wallet_response?: { value?: Record<string, unknown> } }
+  /** What the verifier captured, e.g. `presentation_response_decrypted`: a `direct_post.jwt` response decrypted. */
+  raw?: Record<string, unknown>
+}
+
+/** capture-wallet's browser page for a presentation session. */
+export function presentationSessionPageUrl(sessionId: string): string {
+  return `${baseUrl()}/ui/openid4vp/sessions/${encodeURIComponent(sessionId)}`
+}
+
+/** Creates a verifier session and prints its browser page, so a run can be inspected in capture-wallet's UI. */
+export async function createPresentationSession(options: PresentationSessionOptions): Promise<PresentationSession> {
+  const { transaction_data, ...rest } = options
+  const body = {
+    ...rest,
+    ...(transaction_data && {
+      transaction_data: transaction_data.map((entry) =>
+        typeof entry === 'string' ? entry : Buffer.from(JSON.stringify(entry)).toString('base64url'),
+      ),
+    }),
+  }
+  const session = await json<PresentationSession>(
+    await fetch(`${baseUrl()}/openid4vp/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+  // biome-ignore lint/suspicious/noConsole: printing the session page is the point, so runs can be inspected in a browser.
+  console.log(
+    `capture-wallet presentation session ${session.session_id}: ${presentationSessionPageUrl(session.session_id)}`,
+  )
+  return session
+}
+
+export async function getPresentationSession(sessionId: string): Promise<PresentationSession> {
+  return json(await fetch(`${baseUrl()}/openid4vp/sessions/${sessionId}`))
+}
+
+export async function getPresentationEvents(sessionId: string): Promise<CaptureEvent[]> {
+  return json(await fetch(`${baseUrl()}/openid4vp/sessions/${sessionId}/events`))
+}
+
+/** The client id the verifier presents under each prefix it supports, e.g. `{ x509_hash: 'x509_hash:...' }`. */
+export async function listClientIdentifiers(): Promise<Record<string, string>> {
+  return json(await fetch(`${baseUrl()}/openid4vp/client-identifiers`))
+}

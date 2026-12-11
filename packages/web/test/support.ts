@@ -1,4 +1,13 @@
-import type { AuthorizationSession, Credential, Exchange, ExchangeMessage, ResolvedOffer } from '@medusa-wallet/core'
+import type {
+  AuthorizationSession,
+  Credential,
+  DeclineResult,
+  Exchange,
+  ExchangeMessage,
+  PresentationResult,
+  ResolvedOffer,
+  ResolvedPresentationRequest,
+} from '@medusa-wallet/core'
 import { vi } from 'vitest'
 import type { WalletLike } from '../src/lib/wallet.js'
 
@@ -38,6 +47,106 @@ export function session(overrides: Partial<AuthorizationSession> = {}): Authoriz
     dpop: undefined,
     resolvedOffer: { credentialOfferPayload: {}, metadata: {}, offeredCredentialConfigurations: {} },
     exchangeId: 'pending-1',
+    ...overrides,
+  }
+}
+
+const VERIFIER_CLIENT_ID = 'x509_hash:verifier-hash'
+
+/**
+ * A request by reference for the given name of `cred-1`, an SD-JWT PID, which the wallet satisfies by disclosing it;
+ * signed by an X.509 chain the default trust policy cannot vouch for.
+ */
+export function presentationRequest(overrides: Partial<ResolvedPresentationRequest> = {}): ResolvedPresentationRequest {
+  return {
+    verifier: {
+      clientIdPrefix: 'x509_hash',
+      clientId: VERIFIER_CLIENT_ID,
+      signer: {
+        method: 'x5c',
+        alg: 'ES256',
+        chain: [
+          {
+            subject: 'CN=verifier.example',
+            issuer: 'CN=verifier.example',
+            notBefore: '2026-01-01T00:00:00.000Z',
+            notAfter: '2028-01-01T00:00:00.000Z',
+            sanDnsNames: ['verifier.example'],
+            sanUris: [],
+            der: 'MIIB',
+          },
+        ],
+        thumbprint: 'verifier-thumbprint',
+      },
+      trust: {
+        status: 'unknown',
+        reason: 'the trust policy is presented-chain',
+        checkedAt: '2026-05-20T12:40:00.000Z',
+      },
+    },
+    responseMode: 'direct_post.jwt',
+    responseUri: 'https://verifier.example/response',
+    requestDelivery: {
+      type: 'by_reference',
+      requestUri: 'https://verifier.example/request/1',
+      requestUriMethod: 'get',
+    },
+    nonce: 'nonce-1',
+    state: 'state-1',
+    queries: [
+      {
+        id: 'pid',
+        format: 'dc+sd-jwt',
+        meta: { vct_values: ['urn:eudi:pid:1'] },
+        claims: [{ path: ['given_name'] }],
+        multiple: false,
+        requireCryptographicHolderBinding: true,
+        required: true,
+      },
+    ],
+    matches: { pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }] },
+    unmatched: [],
+    warnings: [],
+    raw: {
+      client_id: VERIFIER_CLIENT_ID,
+      response_type: 'vp_token',
+      response_mode: 'direct_post.jwt',
+      response_uri: 'https://verifier.example/response',
+      nonce: 'nonce-1',
+      state: 'state-1',
+      dcql_query: {
+        credentials: [
+          {
+            id: 'pid',
+            format: 'dc+sd-jwt',
+            meta: { vct_values: ['urn:eudi:pid:1'] },
+            claims: [{ path: ['given_name'] }],
+          },
+        ],
+      },
+    },
+    ...overrides,
+  }
+}
+
+/** The verifier's 200 to presenting `cred-1` for `presentationRequest()`, logged as `vp-1`. */
+export function presentationResult(overrides: Partial<PresentationResult> = {}): PresentationResult {
+  return {
+    exchangeId: 'vp-1',
+    ok: true,
+    verifierResponse: { status: 200, body: {} },
+    presentedCredentialIds: ['cred-1'],
+    choice: { credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name']] } } },
+    ...overrides,
+  }
+}
+
+/** The verifier's 200 to declining `presentationRequest()`, logged as `vp-2`. */
+export function declineResult(overrides: Partial<DeclineResult> = {}): DeclineResult {
+  return {
+    exchangeId: 'vp-2',
+    error: 'access_denied',
+    verifierResponse: { status: 200, body: {} },
     ...overrides,
   }
 }
@@ -115,6 +224,9 @@ type Stub = {
   receivePreAuthorized: ReturnType<typeof vi.fn>
   startAuthorization: ReturnType<typeof vi.fn>
   completeAuthorization: ReturnType<typeof vi.fn>
+  resolveRequest: ReturnType<typeof vi.fn>
+  present: ReturnType<typeof vi.fn>
+  decline: ReturnType<typeof vi.fn>
   list: ReturnType<typeof vi.fn>
   get: ReturnType<typeof vi.fn>
   delete: ReturnType<typeof vi.fn>
@@ -135,6 +247,9 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
     receivePreAuthorized: vi.fn(),
     startAuthorization: vi.fn(),
     completeAuthorization: vi.fn(),
+    resolveRequest: vi.fn(),
+    present: vi.fn(),
+    decline: vi.fn(),
     list: vi.fn().mockResolvedValue([]),
     get: vi.fn(),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -153,6 +268,11 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
       receivePreAuthorized: stub.receivePreAuthorized,
       startAuthorization: stub.startAuthorization,
       completeAuthorization: stub.completeAuthorization,
+    },
+    presentation: {
+      resolveRequest: stub.resolveRequest,
+      present: stub.present,
+      decline: stub.decline,
     },
     credentials: {
       list: stub.list,

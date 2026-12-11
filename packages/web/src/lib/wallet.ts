@@ -3,7 +3,7 @@ import { type FetchedTrustAnchor, fetchTrustAnchor, openWallet, type Wallet } fr
 import type { Settings } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
-export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'exchanges'>
+export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'presentation' | 'exchanges'>
 /** Gives the screens the wallet, opening it on first use. */
 export type GetWallet = () => Promise<WalletLike>
 /** Fetches a federation anchor's keys for the user to check, with the network settings given. */
