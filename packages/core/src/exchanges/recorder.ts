@@ -40,11 +40,28 @@ function plainJson(value: unknown): unknown {
   }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// The OpenID4VP 1.0 §8.5 code of a presentation failure, or the `error` of the verifier's refusal.
+function codeOf(error: Error): string | undefined {
+  const { errorCode, response } = error as { errorCode?: unknown; response?: unknown }
+  if (typeof errorCode === 'string') return errorCode
+  if (error.name !== 'PresentationError' || !isObject(response) || !isObject(response.body)) return undefined
+  return typeof response.body.error === 'string' ? response.body.error : undefined
+}
+
 export function toExchangeError(error: unknown): ExchangeError {
   if (!(error instanceof Error)) return { name: 'Error', message: errorMessage(error) }
   const carried = error as { response?: unknown; txCode?: unknown }
   const detail = plainJson(carried.response ?? carried.txCode)
-  return { name: error.name, message: error.message, ...(detail !== undefined && { detail }) }
+  const code = codeOf(error)
+  return {
+    name: error.name,
+    message: error.message,
+    ...(detail !== undefined && { detail }),
+    ...(code !== undefined && { code }),
+  }
 }
 
 /** Marks `exchange` finished, with the error that ended it if any. */

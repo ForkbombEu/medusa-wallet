@@ -9,6 +9,7 @@ import type {
   PresentationRequestDelivery,
   PresentationResponseMode,
   PresentationTransactionData,
+  QueryMatchLog,
   ResolvedPresentationRequest,
   VerifierClientIdPrefix,
 } from './types.js'
@@ -18,6 +19,8 @@ export interface ResolvedRequestState {
   credo: OpenId4VpResolvedAuthorizationRequest
   /** By query id, then credential id. */
   candidates: Map<string, Map<string, CandidateRecord>>
+  /** For the exchange log: why each credential is, or is not, a candidate. */
+  report: QueryMatchLog[]
 }
 
 // Credo's resolved request stays private to core: frontends only see ResolvedPresentationRequest.
@@ -153,6 +156,6 @@ export async function toResolvedRequest(
     warnings: warningsFor(delivery),
     raw: plainJson(payload),
   }
-  resolvedRequests.set(resolved, { credo, candidates: matching.candidates })
+  resolvedRequests.set(resolved, { credo, candidates: matching.candidates, report: matching.report })
   return resolved
 }

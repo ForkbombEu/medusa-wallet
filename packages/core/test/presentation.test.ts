@@ -835,6 +835,217 @@ describe('presentation', () => {
     })
   })
 
+  describe('verification log', () => {
+    // The wallet's own keys never reach the log: no private JWK member anywhere.
+    const expectNoPrivateKey = (exchange: Exchange | undefined) => expect(JSON.stringify(exchange)).not.toMatch(/"d":/)
+
+    it('records the request object, the verifier, the matching and the presentation sent, decoded', async () => {
+      const { uri, payload, requestObject, request } = await (async () => {
+        const made = await verifier.request({
+          dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+          clientIdPrefix: 'x509_hash',
+          responseMode: 'direct_post.jwt',
+        })
+        return { ...made, request: await wallet.presentation.resolveRequest(made.uri) }
+      })()
+
+      const result = await wallet.presentation.present(request)
+
+      const exchange = await wallet.exchanges.get(result.exchangeId)
+      const log = exchange?.verification
+      expect(log?.request).toMatchObject({
+        parameters: { client_id: payload.client_id, request_uri: expect.any(String) },
+        requestObject: { jwt: requestObject, header: { typ: 'oauth-authz-req+jwt', x5c: expect.any(Array) } },
+        payload: { nonce: payload.nonce, client_metadata: payload.client_metadata, dcql_query: payload.dcql_query },
+        resolved: { verifier: request.verifier, responseMode: 'direct_post.jwt', matches: request.matches },
+        matching: [{ queryId: 'pid-sd-jwt', candidates: [sdJwt.id], rejected: expect.any(Array) }],
+      })
+      expect(log?.request.requestObject?.chain).toBeUndefined()
+      expect(log?.request.resolved).not.toHaveProperty('raw')
+
+      const [presented] = log?.presentation?.vpToken?.['pid-sd-jwt'] ?? []
+      expect(presented?.format).toBe('dc+sd-jwt')
+      if (presented?.format !== 'dc+sd-jwt') throw new Error('not an SD-JWT VC')
+      expect(presented.encoded).toBe(presentationOf(verifier.responses.at(-1), 'pid-sd-jwt'))
+      expect(presented.disclosures.map(({ name }) => name).sort()).toEqual(['family_name', 'given_name'])
+      expect(
+        presented.disclosures.every(({ digest }) =>
+          (presented.issuerSigned.payload._sd as string[]).includes(digest ?? ''),
+        ),
+      ).toBe(true)
+      expect(presented.keyBinding?.payload).toMatchObject({ aud: verifier.clientId('x509_hash'), nonce: payload.nonce })
+      expect(log?.presentation).toMatchObject({
+        choice: result.choice,
+        payload: { state: payload.state, vp_token: { 'pid-sd-jwt': [presented.encoded] } },
+        encryption: {
+          alg: 'ECDH-ES',
+          enc: expect.any(String),
+          header: { epk: { kty: 'EC', crv: 'P-256' } },
+          verifierJwk: { kty: 'EC', crv: 'P-256' },
+          verifierJwkThumbprint: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        },
+      })
+      expect(log?.presentation?.encryption?.verifierJwk).not.toHaveProperty('d')
+      expect(log).toMatchObject({ verifierResponse: { status: 200, body: {} } })
+      expect(log?.errorResponse).toBeUndefined()
+      expect(exchange?.request).toBe(uri)
+      expectNoPrivateKey(exchange)
+    })
+
+    it('records an mdoc DeviceResponse, decoded', async () => {
+      const { request } = await resolve({ dcqlQuery: FAKE_MDOC_PID_QUERY, clientIdPrefix: 'x509_hash' })
+
+      const result = await wallet.presentation.present(request)
+
+      const log = (await wallet.exchanges.get(result.exchangeId))?.verification
+      const [presented] = log?.presentation?.vpToken?.['pid-mdoc'] ?? []
+      expect(presented).toMatchObject({
+        format: 'mso_mdoc',
+        version: '1.0',
+        status: 0,
+        documents: [
+          {
+            docType: PID_DOCTYPE,
+            issuerSigned: { [PID_DOCTYPE]: { given_name: 'Ada', family_name: 'Lovelace' } },
+            deviceAuth: 'deviceSignature',
+          },
+        ],
+      })
+      expect(log?.presentation?.encryption).toBeUndefined()
+    })
+
+    it('records where each transaction_data hash went', async () => {
+      const payment = { type: 'payment', credential_ids: ['pid-sd-jwt'], amount: '42 EUR' }
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, transactionData: [payment] })
+
+      const result = await wallet.presentation.present(request)
+
+      const { kbJwt } = sdJwtPresentation(presentationOf(verifier.responses.at(-1), 'pid-sd-jwt'))
+      const log = (await wallet.exchanges.get(result.exchangeId))?.verification
+      expect(log?.request.resolved?.transactionData?.[0]?.decoded).toMatchObject(payment)
+      expect(log?.presentation?.transactionData).toEqual([
+        {
+          index: 0,
+          type: 'payment',
+          queryId: 'pid-sd-jwt',
+          credentialId: sdJwt.id,
+          hashAlgorithm: 'sha-256',
+          hash: (kbJwt.transaction_data_hashes as string[])[0],
+        },
+      ])
+    })
+
+    it('records why each credential is not a candidate', async () => {
+      const { request } = await resolve({
+        dcqlQuery: {
+          credentials: [
+            { id: 'pid', format: 'dc+sd-jwt', meta: { vct_values: [PID_VCT] }, claims: [{ path: ['nationality'] }] },
+          ],
+        },
+      })
+
+      const error = (await wallet.presentation
+        .present(request)
+        .catch((caught: unknown) => caught)) as NoMatchingCredentialError
+      const exchange = await wallet.exchanges.get(error.exchangeId ?? '')
+
+      expect(exchange?.error).toMatchObject({ name: 'NoMatchingCredentialError', code: 'access_denied' })
+      expect(exchange?.verification?.request.matching).toEqual([
+        {
+          queryId: 'pid',
+          candidates: [],
+          rejected: expect.arrayContaining([
+            { credentialId: sdJwt.id, reasons: [expect.stringMatching(/^claim \["nationality"\]/)] },
+            { credentialId: mdoc.id, reasons: [expect.stringMatching(/^its format or type does not match/)] },
+          ]),
+        },
+      ])
+      expect(exchange?.verification?.errorResponse).toBeUndefined()
+    })
+
+    it.each(['direct_post', 'direct_post.jwt'] as const)('records a decline by %s', async (responseMode) => {
+      verifier.answer = () => Response.json({ redirect_uri: 'https://verifier.medusa.test/done' })
+      const { payload, request } = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        clientIdPrefix: 'x509_hash',
+        responseMode,
+      })
+
+      const result = await wallet.presentation.decline(request, { errorDescription: 'not today' })
+
+      const exchange = await wallet.exchanges.get(result.exchangeId)
+      expect(exchange?.error).toBeUndefined()
+      expect(exchange?.verification).toMatchObject({
+        errorResponse: {
+          error: 'access_denied',
+          errorDescription: 'not today',
+          payload: { error: 'access_denied', error_description: 'not today', state: payload.state },
+          verifierResponse: { status: 200 },
+        },
+        verifierResponse: { status: 200, body: { redirect_uri: 'https://verifier.medusa.test/done' } },
+        redirectUri: 'https://verifier.medusa.test/done',
+      })
+      expect(exchange?.verification?.presentation).toBeUndefined()
+      if (responseMode === 'direct_post.jwt') {
+        expect(exchange?.verification?.errorResponse?.encryption).toMatchObject({
+          alg: 'ECDH-ES',
+          verifierJwkThumbprint: expect.any(String),
+        })
+      } else {
+        expect(exchange?.verification?.errorResponse?.encryption).toBeUndefined()
+      }
+      expectNoPrivateKey(exchange)
+    })
+
+    it('records a refusal by the verifier with the code its answer carries', async () => {
+      verifier.refuse(400, { error: 'invalid_request', error_description: 'nonce reused' })
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })
+
+      const error = (await wallet.presentation.present(request).catch((caught: unknown) => caught)) as PresentationError
+
+      const exchange = await wallet.exchanges.get(error.exchangeId ?? '')
+      expect(exchange?.error).toMatchObject({ name: 'PresentationError', code: 'invalid_request' })
+      expect(exchange?.verification).toMatchObject({
+        presentation: { choice: expect.any(Object), vpToken: { 'pid-sd-jwt': [expect.any(Object)] } },
+        verifierResponse: { status: 400, body: { error: 'invalid_request', error_description: 'nonce reused' } },
+      })
+    })
+
+    it('records what a request that failed to resolve said, unverified, and the error response sent', async () => {
+      const { requestObject, payload } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'by_value',
+        clientIdPrefix: 'x509_hash',
+      })
+      const [header, claims, signature] = (requestObject ?? '').split('.')
+      const tampered = `${header}.${claims}.${signature?.startsWith('A') ? 'B' : 'A'}${signature?.slice(1)}`
+      const uri = `openid4vp://?${new URLSearchParams({ client_id: String(payload.client_id), request: tampered })}`
+
+      const error = (await wallet.presentation
+        .resolveRequest(uri, { notifyVerifier: true })
+        .catch((caught: unknown) => caught)) as PresentationRequestError
+
+      const exchange = await wallet.exchanges.get(error.exchangeId ?? '')
+      expect(exchange?.error).toMatchObject({ name: 'PresentationRequestError', code: 'invalid_request_object' })
+      const log = exchange?.verification
+      expect(log?.request).toMatchObject({
+        parameters: { client_id: payload.client_id, request: tampered },
+        requestObject: {
+          jwt: tampered,
+          header: { x5c: expect.any(Array) },
+          chain: [{ subject: expect.any(String), der: expect.any(String) }],
+        },
+        payload: { nonce: payload.nonce, dcql_query: payload.dcql_query },
+      })
+      expect(log?.request.resolved).toBeUndefined()
+      expect(log?.errorResponse).toMatchObject({
+        error: 'invalid_request_object',
+        payload: { error: 'invalid_request_object', state: payload.state },
+        verifierResponse: { status: 200 },
+      })
+    })
+  })
+
   describe('decline', () => {
     it.each(['direct_post', 'direct_post.jwt'] as const)(
       'sends access_denied by %s, and logs it',

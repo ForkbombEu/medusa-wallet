@@ -11,6 +11,7 @@ import type {
   PresentationCandidate,
   PresentationCredentialSet,
   PresentationQuery,
+  QueryMatchLog,
   RequestedClaim,
   UnmatchedQuery,
 } from './types.js'
@@ -35,6 +36,8 @@ export interface DcqlMatching {
   unmatched: UnmatchedQuery[]
   /** By query id, then credential id. */
   candidates: Map<string, Map<string, CandidateRecord>>
+  /** For the exchange log: for each query, its candidates and why every other credential looked at is not one. */
+  report: QueryMatchLog[]
 }
 
 type RawClaim = {
@@ -158,10 +161,10 @@ const describeIssues = (issues: unknown): string => {
 
 /**
  * Why a credential of the query's format and type does not satisfy it: the claims it lacks or whose value is not
- * among `values`, or a trusted authority it was not issued under.
+ * among `values`, or a trusted authority it was not issued under. Empty when its format or type does not match.
  */
-function shortfall(query: PresentationQuery, credential: DcqlFailedCredential): string | undefined {
-  if (!credential.meta.success) return undefined
+function shortfalls(query: PresentationQuery, credential: DcqlFailedCredential): string[] {
+  if (!credential.meta.success) return []
   const reasons: string[] = []
   if (!credential.claims.success) {
     for (const failed of credential.claims.failed_claims ?? []) {
@@ -171,7 +174,17 @@ function shortfall(query: PresentationQuery, credential: DcqlFailedCredential): 
     if (reasons.length === 0) reasons.push('no claim set of the query is satisfied')
   }
   if (!credential.trusted_authorities.success) reasons.push('not issued under a trusted authority of the query')
-  return reasons.length > 0 ? `credential ${credential.record.id}: ${reasons.join('; ')}` : undefined
+  return reasons
+}
+
+/** Every reason a credential is not a candidate, its format or type included, for the exchange log. */
+function rejection(query: PresentationQuery, credential: DcqlFailedCredential): string[] {
+  if (credential.meta.success) {
+    const reasons = shortfalls(query, credential)
+    return reasons.length > 0 ? reasons : ['does not satisfy the query']
+  }
+  const issues = (credential.meta as { issues?: unknown }).issues
+  return [`its format or type does not match the query's (${query.format}): ${describeIssues(issues)}`]
 }
 
 const newestFirst = (a: CandidateRecord, b: CandidateRecord) =>
@@ -187,6 +200,7 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
   const queries = dcqlQuery.credentials.map((raw) => toQuery(raw, credentialSets))
   const matches: Record<string, PresentationCandidate[]> = {}
   const unmatched: UnmatchedQuery[] = []
+  const report: QueryMatchLog[] = []
   const candidates = new Map<string, Map<string, CandidateRecord>>()
 
   for (const query of queries) {
@@ -203,15 +217,35 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
     found.sort((a, b) => newestFirst(a.record, b.record))
     matches[query.id] = found.map(({ candidate }) => candidate)
     candidates.set(query.id, new Map(found.map(({ candidate, record }) => [candidate.credentialId, record])))
+    const all: DcqlFailedCredential[] = match?.failed_credentials ?? []
+    const failed = all.filter(({ record }) => !seen.has(record.id))
     if (found.length === 0) {
       const reasons = new Set<string>()
-      for (const credential of match?.failed_credentials ?? []) {
-        const reason = shortfall(query, credential)
-        if (reason) reasons.add(reason)
+      for (const credential of failed) {
+        const reason = shortfalls(query, credential)
+        if (reason.length > 0) reasons.add(`credential ${credential.record.id}: ${reason.join('; ')}`)
       }
       unmatched.push({ queryId: query.id, reasons: [...reasons] })
     }
+    // Credo lists an SD-JWT VC once per format it could be (`dc+sd-jwt`, `vc+sd-jwt`): when one listing is of the
+    // query's format and type, the others' mismatch says nothing about the credential.
+    const listings = new Map<string, DcqlFailedCredential[]>()
+    for (const credential of failed)
+      listings.set(credential.record.id, [...(listings.get(credential.record.id) ?? []), credential])
+    const rejected = new Map<string, Set<string>>()
+    for (const [credentialId, listed] of listings) {
+      const ofType = listed.filter(({ meta }) => meta.success)
+      const reasons = new Set(
+        (ofType.length > 0 ? ofType : listed).flatMap((credential) => rejection(query, credential)),
+      )
+      rejected.set(credentialId, reasons)
+    }
+    report.push({
+      queryId: query.id,
+      candidates: found.map(({ candidate }) => candidate.credentialId),
+      rejected: [...rejected].map(([credentialId, reasons]) => ({ credentialId, reasons: [...reasons] })),
+    })
   }
 
-  return { queries, ...(credentialSets && { credentialSets }), matches, unmatched, candidates }
+  return { queries, ...(credentialSets && { credentialSets }), matches, unmatched, candidates, report }
 }

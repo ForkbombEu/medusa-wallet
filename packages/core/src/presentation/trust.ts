@@ -7,7 +7,7 @@ type CredoSigner = NonNullable<OpenId4VpResolvedAuthorizationRequest['signedAuth
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-function signerCertificate(encoded: string): SignerCertificate {
+export function signerCertificate(encoded: string): SignerCertificate {
   const certificate = X509Certificate.fromEncodedCertificate(encoded)
   const { notBefore, notAfter } = certificate.data
   return {

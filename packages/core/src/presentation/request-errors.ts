@@ -59,21 +59,44 @@ function fetchedRequestObject(exchange: Exchange, requestUri: string): string | 
 }
 
 /**
+ * The Request Object as the wallet received it, without verifying it: the `request` parameter, or what `request_uri`
+ * answered as the exchange recorded it. Undefined for a plain request, or one whose `request_uri` answered nothing.
+ */
+export function requestObjectJwt(uri: string, exchange: Exchange): string | undefined {
+  const parameters = requestParameters(uri)
+  const request = parameters.get('request')
+  if (request !== null) return request.trim()
+  const requestUri = parameters.get('request_uri')
+  if (requestUri === null) return undefined
+  return fetchedRequestObject(exchange, requestUri)?.trim()
+}
+
+/** The JOSE header of a compact JWS or JWE, unverified. */
+export function joseHeader(jwt: string): Record<string, unknown> | undefined {
+  const header = base64UrlJson(jwt.split('.')[0])
+  return isObject(header) ? header : undefined
+}
+
+/** The parameters of an authorization request URI, JSON ones parsed. */
+export function requestUriParameters(uri: string): Record<string, unknown> {
+  return Object.fromEntries(
+    [...requestParameters(uri).entries()].map(([key, value]) => [key, parseJsonParameter(value)]),
+  )
+}
+
+/**
  * The request's parameters, without verifying anything: the Request Object's claims for a signed request (fetched
  * from `request_uri` as the exchange recorded it), the URI's parameters for a plain one. Undefined when there is
  * nothing to read, e.g. a request_uri that answered no JWS.
  */
 export function decodeRequestUnverified(uri: string, exchange: Exchange): Record<string, unknown> | undefined {
   const parameters = requestParameters(uri)
-  const request = parameters.get('request')
-  if (request !== null) return jwtPayload(request)
-  const requestUri = parameters.get('request_uri')
-  if (requestUri !== null) {
-    const body = fetchedRequestObject(exchange, requestUri)
-    return body === undefined ? undefined : jwtPayload(body)
+  if (parameters.has('request') || parameters.has('request_uri')) {
+    const jwt = requestObjectJwt(uri, exchange)
+    return jwt === undefined ? undefined : jwtPayload(jwt)
   }
   if ([...parameters.keys()].length === 0) return undefined
-  return Object.fromEntries([...parameters.entries()].map(([key, value]) => [key, parseJsonParameter(value)]))
+  return requestUriParameters(uri)
 }
 
 /** The body of an error answer to the `request_uri` fetch, as the exchange recorded it. */

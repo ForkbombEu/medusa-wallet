@@ -336,3 +336,171 @@ export interface DeclineResult {
   /** `redirect_uri` from the verifier's answer; medusa does not follow it. */
   redirectUri?: string
 }
+
+/**
+ * Why each credential DCQL looked at for a query is, or is not, one of its candidates: what a tester needs to see
+ * why the wallet offered what it did.
+ */
+export interface QueryMatchLog {
+  queryId: string
+  /** The candidates, as `ResolvedPresentationRequest.matches` lists them. */
+  candidates: string[]
+  /**
+   * The credentials Credo matched the query against that are not candidates, each with why: a type, format or
+   * `meta` that does not match, a claim missing or whose value is not among `values`, an untrusted authority.
+   */
+  rejected: Array<{ credentialId: string; reasons: string[] }>
+}
+
+/** The authorization request as received, decoded: verified when `resolved` is there, else as far as it could be read. */
+export interface VerificationRequestLog {
+  /** The parameters of the authorization request URI as given (`client_id`, `request`, `request_uri`...), JSON ones parsed. */
+  parameters: Record<string, unknown>
+  /**
+   * The signed Request Object (RFC 9101), by value or as `request_uri` answered it: the compact JWT as received and
+   * its JOSE header. Its claims are `payload`.
+   */
+  requestObject?: {
+    jwt: string
+    header: Record<string, unknown>
+    /**
+     * The certificates of its `x5c` header, decoded without verifying them, when resolution failed (once it
+     * succeeds, `resolved.verifier.signer` holds the verified chain).
+     */
+    chain?: SignerCertificate[]
+  }
+  /**
+   * The request's parameters: the Request Object's claims, or the URI's parameters for a plain request
+   * (`client_id`, `response_mode`, `response_uri`, `nonce`, `state`, `client_metadata`, `dcql_query`,
+   * `transaction_data`...). Verified when `resolved` is there; absent when nothing could be read.
+   */
+  payload?: Record<string, unknown>
+  /** The request as resolved, `raw` aside (it is `payload`): verifier, signer, trust, queries, matches. */
+  resolved?: Omit<ResolvedPresentationRequest, 'raw'>
+  /** For each query, which credentials are candidates and why the others are not. */
+  matching?: QueryMatchLog[]
+}
+
+/** One SD-JWT disclosure, decoded. */
+export interface DecodedDisclosure {
+  /** As sent, base64url. */
+  encoded: string
+  /** Its digest, as the issuer-signed JWT's `_sd` lists it (`_sd_alg`, default `sha-256`). */
+  digest?: string
+  salt: string
+  /** The claim name; absent for an array element. */
+  name?: string
+  value: unknown
+}
+
+/** One presentation of `vp_token`, decoded. */
+export type DecodedPresentation =
+  | {
+      format: 'dc+sd-jwt'
+      /** As sent. */
+      encoded: string
+      /** The issuer-signed JWT. */
+      issuerSigned: { header: Record<string, unknown>; payload: Record<string, unknown> }
+      /** The disclosures presented, in order. */
+      disclosures: DecodedDisclosure[]
+      /** The Key Binding JWT: `aud`, `nonce`, `iat`, `sd_hash`, `transaction_data_hashes`... */
+      keyBinding?: { header: Record<string, unknown>; payload: Record<string, unknown> }
+    }
+  | {
+      format: 'mso_mdoc'
+      /** As sent, base64url. */
+      encoded: string
+      /** The DeviceResponse (ISO/IEC 18013-5): `version`, `status`, and each document. */
+      version: string
+      status: number
+      documents: Array<{
+        docType: string
+        /** The issuer-signed elements disclosed, by namespace; byte strings as base64url. */
+        issuerSigned: Record<string, Record<string, unknown>>
+        /** The device-signed elements, by namespace. */
+        deviceSigned: Record<string, Record<string, unknown>>
+        /** How the device authenticated the response. */
+        deviceAuth?: 'deviceSignature' | 'deviceMac'
+      }>
+    }
+  | {
+      format: 'unknown'
+      encoded: unknown
+      /** Why it could not be decoded. */
+      error: string
+    }
+
+/**
+ * How a `direct_post.jwt` response was encrypted (OpenID4VP 1.0 §8.3): the JWE's protected header, and the
+ * verifier's key it was encrypted to. The ephemeral key in `epk` is public; its private half never leaves the KMS.
+ */
+export interface ResponseEncryptionLog {
+  /** `alg`, e.g. `ECDH-ES`. */
+  alg?: string
+  /** `enc`, e.g. `A128GCM`. */
+  enc?: string
+  /** `kid`: the verifier key's id. */
+  kid?: string
+  /** The whole protected header: `epk`, `apu`, `apv`... */
+  header: Record<string, unknown>
+  /** The key of `client_metadata.jwks` the response was encrypted to. */
+  verifierJwk?: Record<string, unknown>
+  /** Its RFC 7638 thumbprint (SHA-256, base64url). */
+  verifierJwkThumbprint?: string
+}
+
+/** The hash of one `transaction_data` entry, as signed into a presentation (OpenID4VP 1.0 §8.4, B.3.3). */
+export interface TransactionDataHashLog {
+  /** The entry's position in `transaction_data`. */
+  index: number
+  type: string
+  /** The query whose presentation carries the hash. */
+  queryId: string
+  credentialId: string
+  /** `transaction_data_hashes_alg` of the KB-JWT. */
+  hashAlgorithm: string
+  /** The hash, base64url, as the KB-JWT carries it. */
+  hash: string
+}
+
+/** The Authorization Response medusa sent, decoded. */
+export interface VerificationPresentationLog {
+  /** What was presented: per query, the credential and the claim paths disclosed. */
+  choice: PresentationChoice
+  /** `vp_token`, per query id, each presentation decoded; absent when the presentation could not be built. */
+  vpToken?: Record<string, DecodedPresentation[]>
+  /** Each `transaction_data` entry and where its hash went. */
+  transactionData?: TransactionDataHashLog[]
+  /**
+   * The response's parameters as JSON (`vp_token`, `state`): for `direct_post.jwt` what medusa encrypted. Absent when
+   * the presentation could not be built.
+   */
+  payload?: Record<string, unknown>
+  /** For `direct_post.jwt`. */
+  encryption?: ResponseEncryptionLog
+}
+
+/** An Authorization Error Response medusa sent (a decline, or `notifyVerifier`), and how it went. */
+export interface VerificationErrorResponseLog extends SentErrorResponse {
+  /** The response's parameters as JSON (`error`, `error_description`, `state`): for `direct_post.jwt` what medusa encrypted. */
+  payload?: Record<string, unknown>
+  /** For `direct_post.jwt`. */
+  encryption?: ResponseEncryptionLog
+}
+
+/**
+ * What a `verification` exchange went through, decoded, beside the HTTP messages of its steps: enough to tell the
+ * whole interaction from the log alone (`Exchange.verification`). Plain JSON; it holds what the verifier sent and
+ * what medusa sent it, never a key of the wallet's.
+ */
+export interface VerificationLog {
+  request: VerificationRequestLog
+  /** The Authorization Response, once built. */
+  presentation?: VerificationPresentationLog
+  /** The Authorization Error Response, when one was sent. */
+  errorResponse?: VerificationErrorResponseLog
+  /** The verifier's HTTP answer to the response medusa sent. */
+  verifierResponse?: VerifierResponse
+  /** `redirect_uri` from that answer; medusa does not follow it. */
+  redirectUri?: string
+}

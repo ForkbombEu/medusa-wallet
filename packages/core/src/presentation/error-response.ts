@@ -3,8 +3,9 @@ import { getOid4vcCallbacks } from '@credo-ts/openid4vc'
 import { Openid4vpClient } from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import type { Exchange } from '../exchanges/types.js'
+import { encryptionLog, verificationOf } from './log.js'
 import { revealResponsePlaintext, verifierResponse } from './response.js'
-import type { PresentationErrorCode, SentErrorResponse } from './types.js'
+import type { PresentationErrorCode, SentErrorResponse, VerificationErrorResponseLog } from './types.js'
 
 /*
  * Authorization Error Responses (OpenID4VP 1.0 §8.5): Credo 0.7.5 only accepts a request, so core builds and sends
@@ -76,22 +77,44 @@ export interface ErrorResponseOptions {
 }
 
 /**
- * Sends an Authorization Error Response to the request's `response_uri`. Never throws: what went wrong is the
- * `failure` of the result, as is an answer that is not 2xx.
+ * Sends an Authorization Error Response to the request's `response_uri`, and records it in the exchange's
+ * `verification` log (`errorResponse`, the verifier's answer). Never throws: what went wrong is the `failure` of the
+ * result, as is an answer that is not 2xx.
  */
-export async function sendErrorResponse(
+export async function sendErrorResponse(agent: MedusaAgent, options: ErrorResponseOptions): Promise<SentErrorResponse> {
+  const log = verificationOf(options.exchange)
+  const { sent, payload, encryption } = await send(agent, options)
+  log.errorResponse = { ...sent, ...(payload && { payload }), ...(encryption && { encryption }) }
+  if (sent.verifierResponse) {
+    log.verifierResponse = sent.verifierResponse
+    const body = sent.verifierResponse.body
+    const redirectUri = typeof body === 'object' ? body?.redirect_uri : undefined
+    if (typeof redirectUri === 'string') log.redirectUri = redirectUri
+  }
+  return sent
+}
+
+interface SendResult {
+  sent: SentErrorResponse
+  payload?: Record<string, unknown>
+  encryption?: VerificationErrorResponseLog['encryption']
+}
+
+async function send(
   agent: MedusaAgent,
   { request, error, errorDescription, exchange }: ErrorResponseOptions,
-): Promise<SentErrorResponse> {
+): Promise<SendResult> {
   const sent: SentErrorResponse = { error, ...(errorDescription !== undefined && { errorDescription }) }
   const responseUri = request.response_uri
-  if (typeof responseUri !== 'string') return { ...sent, failure: 'the request names no response_uri' }
+  if (typeof responseUri !== 'string') return { sent: { ...sent, failure: 'the request names no response_uri' } }
   const encrypted = request.response_mode === 'direct_post.jwt'
   const jwk = encrypted ? responseEncryptionJwk(agent, request.client_metadata) : undefined
   if (encrypted && !jwk) {
-    return { ...sent, failure: 'the request gives no key to encrypt a direct_post.jwt response to' }
+    return { sent: { ...sent, failure: 'the request gives no key to encrypt a direct_post.jwt response to' } }
   }
 
+  let payload: Record<string, unknown> | undefined
+  let encryption: SendResult['encryption']
   try {
     const client = new Openid4vpClient({ callbacks: getOid4vcCallbacks(agent.context) })
     const nonce = TypedArrayEncoder.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
@@ -107,18 +130,27 @@ export async function sendErrorResponse(
         jarm: { encryption: { nonce, jwk: jwk as ResponseEncryptionJwk }, serverMetadata: JARM_SERVER_METADATA },
       }),
     })
+    payload = { ...response.authorizationResponsePayload }
+    if (response.jarm) encryption = encryptionLog(response.jarm.responseJwt, request.client_metadata, jwk)
     const { response: answer } = await client.submitOpenid4vpAuthorizationResponse({
       authorizationRequestPayload: { response_uri: responseUri },
       authorizationResponsePayload: response.authorizationResponsePayload,
       ...(response.jarm && { jarm: { responseJwt: response.jarm.responseJwt } }),
     })
-    if (response.jarm) {
-      revealResponsePlaintext(exchange, responseUri, JSON.stringify(response.authorizationResponsePayload))
-    }
+    if (response.jarm) revealResponsePlaintext(exchange, responseUri, JSON.stringify(payload))
     const answered = await verifierResponse(answer)
-    if (answered.status >= 200 && answered.status < 300) return { ...sent, verifierResponse: answered }
-    return { ...sent, verifierResponse: answered, failure: `the verifier answered HTTP ${answered.status}` }
+    const failure =
+      answered.status >= 200 && answered.status < 300 ? undefined : `the verifier answered HTTP ${answered.status}`
+    return {
+      sent: { ...sent, verifierResponse: answered, ...(failure && { failure }) },
+      payload,
+      ...(encryption && { encryption }),
+    }
   } catch (cause) {
-    return { ...sent, failure: `could not send it: ${errorMessage(cause)}` }
+    return {
+      sent: { ...sent, failure: `could not send it: ${errorMessage(cause)}` },
+      ...(payload && { payload }),
+      ...(encryption && { encryption }),
+    }
   }
 }
