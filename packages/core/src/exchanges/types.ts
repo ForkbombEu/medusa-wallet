@@ -1,5 +1,5 @@
 import type { IssuerTrust } from '../federation/types.js'
-import type { VerifierTrust } from '../presentation/types.js'
+import type { VerificationLog, VerifierTrust } from '../presentation/types.js'
 
 /**
  * What the wallet was doing: receiving credentials (OpenID4VCI), telling an issuer later what became of one
@@ -103,6 +103,12 @@ export interface ExchangeError {
    * counterparty's answer) or `TxCodeRequiredError.txCode`, as plain JSON.
    */
   detail?: unknown
+  /**
+   * For a `verification`: the OpenID4VP 1.0 §8.5 error code of the failure (`errorCode` of PresentationRequestError,
+   * NoMatchingCredentialError or PresentationError), whether or not medusa sent it to the verifier
+   * (`verification.errorResponse` says), or, when the verifier refused the response, the `error` its answer carries.
+   */
+  code?: string
 }
 
 /**
@@ -135,6 +141,11 @@ export interface Exchange {
   issuerTrust?: IssuerTrust
   /** For a `verification`: whether the wallet's trust policy trusts the request's signer, once it is resolved. */
   verifierTrust?: VerifierTrust
+  /**
+   * For a `verification`: the request, the presentation or Error Response and the verifier's answer, decoded (see
+   * VerificationLog), beside the HTTP messages of the steps.
+   */
+  verification?: VerificationLog
   /**
    * What the counterparty did against its standard that medusa only warns about, each naming its rule; for a
    * `verification`, `ResolvedPresentationRequest.warnings`. Absent when there is none.

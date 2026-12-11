@@ -134,7 +134,18 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       request: session.deeplink,
       counterparty: request.verifier.clientId,
       credentialIds: [held[format].id],
+      verification: {
+        request: { payload: { nonce: request.nonce }, resolved: { verifier: request.verifier } },
+        presentation: { choice: result.choice, vpToken: { [QUERY_IDS[format]]: [{ format }] } },
+        verifierResponse: { status: 200 },
+      },
     })
+    if (options.response_mode === 'direct_post.jwt') {
+      expect(exchange?.verification?.presentation?.encryption).toMatchObject({
+        alg: 'ECDH-ES',
+        kid: expect.any(String),
+      })
+    }
     return { session, request, result }
   }
 
@@ -221,7 +232,14 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       })
       const events = await getPresentationEvents(session.session_id)
       expect(events.map(({ type }) => type)).toContain('vp_presentation_response_received')
-      expect(await wallet.exchanges.get(result.exchangeId)).toMatchObject({ status: 'succeeded', credentialIds: [] })
+      expect(await wallet.exchanges.get(result.exchangeId)).toMatchObject({
+        status: 'succeeded',
+        credentialIds: [],
+        verification: {
+          errorResponse: { error: 'access_denied', payload: { error: 'access_denied', state: request.state } },
+          verifierResponse: { status: 200 },
+        },
+      })
     },
   )
 

@@ -125,22 +125,32 @@ describe('presentation contract', () => {
       expect(two.errorCode).toBe('vp_formats_not_supported')
     })
 
-    it('an exchange settled by PresentationError or PresentationRequestError keeps the response as its detail', () => {
+    it('an exchange settled by a presentation error keeps the response as its detail and the error code as its code', () => {
       const response = { status: 400, body: { error: 'invalid_presentation', errors: ['nonce'] } }
 
       expect(toExchangeError(new PresentationError('refused', response))).toEqual({
         name: 'PresentationError',
         message: 'refused',
         detail: response,
+        code: 'invalid_presentation',
+      })
+      expect(
+        toExchangeError(new PresentationError('no', undefined, { errorCode: 'invalid_transaction_data' })),
+      ).toEqual({ name: 'PresentationError', message: 'no', code: 'invalid_transaction_data' })
+      expect(toExchangeError(new PresentationError('bad choice', undefined))).toEqual({
+        name: 'PresentationError',
+        message: 'bad choice',
       })
       expect(toExchangeError(new PresentationRequestError('gone', 'invalid_request', { response: 'gone' }))).toEqual({
         name: 'PresentationRequestError',
         message: 'gone',
         detail: 'gone',
+        code: 'invalid_request',
       })
       expect(toExchangeError(new NoMatchingCredentialError(['pid']))).toEqual({
         name: 'NoMatchingCredentialError',
         message: 'No credential in the wallet satisfies the query pid',
+        code: 'access_denied',
       })
     })
 

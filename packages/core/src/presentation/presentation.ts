@@ -4,7 +4,8 @@ import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorde
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
 import { defaultPresentationChoice } from './choice.js'
-import { asErrorDescription, sendErrorResponse } from './error-response.js'
+import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
+import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
 import { stateFor, toResolvedRequest } from './request.js'
 import {
   decodeRequestUnverified,
@@ -163,6 +164,7 @@ export function createPresentation(
     notifyVerifier: boolean,
   ): Promise<PresentationRequestError> {
     const request = decodeRequestUnverified(uri, exchange)
+    exchange.verification = { request: requestLog(uri, exchange, request) }
     const failure =
       error instanceof PresentationRequestError
         ? error
@@ -224,6 +226,9 @@ export function createPresentation(
           })
           exchange.counterparty = resolved.verifier.clientId
           exchange.verifierTrust = resolved.verifier.trust
+          exchange.verification = {
+            request: requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
+          }
           if (resolved.warnings.length > 0) exchange.warnings = [...resolved.warnings]
           requestExchanges.set(resolved, exchange)
           return resolved
@@ -252,6 +257,8 @@ export function createPresentation(
           }
 
           exchange.credentialIds = [...plan.presentedCredentialIds]
+          const log = verificationOf(exchange)
+          log.presentation = { choice: plan.choice }
           let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
           try {
             result = await holder.acceptOpenId4VpAuthorizationRequest({
@@ -265,13 +272,32 @@ export function createPresentation(
               cause,
             })
           }
+          const responsePayload = JSON.parse(JSON.stringify(result.authorizationResponsePayload)) as Record<
+            string,
+            unknown
+          >
           if (request.responseMode === 'direct_post.jwt') {
-            revealResponsePlaintext(exchange, request.responseUri, JSON.stringify(result.authorizationResponsePayload))
+            revealResponsePlaintext(exchange, request.responseUri, JSON.stringify(responsePayload))
+          }
+          const vpToken = decodeVpToken(request, responsePayload.vp_token)
+          const transactionData = transactionDataHashes(request, plan.transactionData, plan.choice, vpToken)
+          const jwe = (result.authorizationResponse as { response?: unknown }).response
+          const clientMetadata = payload.client_metadata
+          log.presentation = {
+            choice: plan.choice,
+            vpToken,
+            ...(transactionData && { transactionData }),
+            payload: responsePayload,
+            ...(typeof jwe === 'string' && {
+              encryption: encryptionLog(jwe, clientMetadata, responseEncryptionJwk(agent, clientMetadata)),
+            }),
           }
           const verifierResponse = {
             status: result.serverResponse?.status ?? 0,
             body: (result.serverResponse?.body ?? null) as PresentationResult['verifierResponse']['body'],
           }
+          log.verifierResponse = verifierResponse
+          if (typeof result.redirectUri === 'string') log.redirectUri = result.redirectUri
           if (!result.ok) {
             throw new PresentationError(
               `The verifier refused the presentation: HTTP ${verifierResponse.status}`,
