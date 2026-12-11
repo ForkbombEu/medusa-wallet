@@ -1280,10 +1280,12 @@ describe('presentation', () => {
     it('reports a response encryption key without alg (§8.3), and one an earlier request used', async () => {
       const first = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
       expect(codes(first.request)).toEqual([])
+      // The same request resolved again (inspect, then present) is not a reuse.
+      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([])
       const second = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
       expect(found(second.request, 'vp.client_metadata.key_reused')).toMatchObject({
         severity: 'warning',
-        message: expect.stringContaining('was used in an earlier request'),
+        message: expect.stringContaining('was used in another request'),
       })
 
       const metadata = first.payload.client_metadata as { jwks: { keys: Array<Record<string, unknown>> } }
