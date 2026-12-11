@@ -10,6 +10,22 @@ const TEXT_CONTENT_TYPE =
 
 const now = () => new Date().toISOString()
 
+/**
+ * Why a fetch failed, with every `cause` it carries: Node.js's fetch throws "fetch failed" and keeps the reason
+ * (ECONNRESET, ENOTFOUND, a TLS error) in `cause`.
+ */
+export function fetchErrorMessage(error: unknown): string {
+  const parts: string[] = []
+  let current: unknown = error
+  for (let depth = 0; current !== undefined && current !== null && depth < 5; depth++) {
+    const message = current instanceof Error ? current.message : String(current)
+    const code = (current as { code?: unknown }).code
+    parts.push(typeof code === 'string' && !message.includes(code) ? `${code} ${message}` : message)
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return parts.filter((part) => part !== '').join(': ')
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = ''
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {

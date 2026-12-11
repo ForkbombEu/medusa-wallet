@@ -70,6 +70,10 @@ async function setUp(): Promise<Federation> {
 
 const reasonOf = (result: ChainResolution) => ('reason' in result ? result.reason : undefined)
 
+// What Node.js's fetch throws when the connection fails: the reason is in `cause`.
+const networkError = (code: string, message: string) =>
+  new TypeError('fetch failed', { cause: Object.assign(new Error(message), { code }) })
+
 describe('trust chain resolution', () => {
   it('trusts an issuer whose chain reaches a pinned anchor, and fetches the statement about it', async () => {
     const { federation, anchor, issuer, resolve } = await setUp()
@@ -166,6 +170,155 @@ describe('trust chain resolution', () => {
 
       expect(result.status).toBe('unknown')
       expect(reasonOf(result)).toBe(`${anchor.id} has no Subordinate Statement about ${issuer.id} (HTTP 404)`)
+    })
+  })
+
+  describe('unknown, federation unreachable', () => {
+    const configurationUrl = (entity: FakeEntity) => `${entity.id}/.well-known/openid-federation`
+    const fetchUrl = (superior: FakeEntity, subject: FakeEntity) =>
+      `${superior.id}/fetch?sub=${encodeURIComponent(subject.id)}`
+
+    it("when the issuer's Entity Configuration fails with a network error", async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.routes.set(configurationUrl(issuer), () =>
+        Promise.reject(networkError('ECONNRESET', 'read ECONNRESET')),
+      )
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not fetch ${configurationUrl(issuer)}: fetch failed: read ECONNRESET`,
+      })
+    })
+
+    it("when a superior's host does not resolve, naming the error code", async () => {
+      const { federation, anchor, resolve } = await setUp()
+      federation.routes.set(configurationUrl(anchor), () =>
+        Promise.reject(networkError('ENOTFOUND', 'getaddrinfo failed')),
+      )
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not fetch ${configurationUrl(anchor)}: fetch failed: ENOTFOUND getaddrinfo failed`,
+      })
+    })
+
+    it('when the fetch endpoint answers HTTP 502', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.routes.set(fetchUrl(anchor, issuer), async () =>
+        Response.json({ error: 'server_error' }, { status: 502, statusText: 'Bad Gateway' }),
+      )
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not fetch ${fetchUrl(anchor, issuer)}: HTTP 502 Bad Gateway`,
+      })
+    })
+
+    it.each([500, 503, 408, 429])("when a superior's Entity Configuration answers HTTP %i", async (status) => {
+      const { federation, anchor, resolve } = await setUp()
+      federation.routes.set(configurationUrl(anchor), async () => new Response('busy', { status }))
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not fetch ${configurationUrl(anchor)}: HTTP ${status}`,
+      })
+    })
+
+    it('when a request times out', async () => {
+      const { federation, anchor, issuer, anchors } = await setUp()
+      const hanging = fetchUrl(anchor, issuer)
+      const fetch = ((input: string | URL | Request, init?: RequestInit) =>
+        String(input) === hanging
+          ? new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)))
+          : federation.fetch(input, init)) as typeof globalThis.fetch
+
+      const result = await resolveTrustChain(issuer.id, { fetch, anchors, now, timeoutMs: 20 })
+
+      expect(result).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not fetch ${hanging}: no answer within 20 ms`,
+      })
+    })
+
+    it('when the connection drops while the statement is read', async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.routes.set(
+        configurationUrl(issuer),
+        async () =>
+          new Response(
+            new ReadableStream({
+              start: (controller) => controller.error(new TypeError('terminated')),
+            }),
+          ),
+      )
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        unreachable: true,
+        reason: `could not read the answer of ${configurationUrl(issuer)}: terminated`,
+      })
+    })
+
+    it('but a broken path through another hint is still invalid', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      const down = await fakeEntity('https://down.medusa.test')
+      federation.routes.set(configurationUrl(down), async () => new Response('', { status: 503 }))
+      federation.subordinate(anchor, issuer, { claims: { exp: FEDERATION_NOW - 1 } })
+      federation.configuration(issuer, [down, anchor])
+
+      const result = await resolve()
+
+      expect(result.status).toBe('invalid')
+      expect(reasonOf(result)).toMatch(/expired at/)
+    })
+
+    it('and an unexpected error is unknown, not invalid', async () => {
+      const { issuer, anchors } = await setUp()
+      const fetch = (async () => undefined) as unknown as typeof globalThis.fetch
+
+      const result = await resolveTrustChain(issuer.id, { fetch, anchors, now })
+
+      expect(result).toMatchObject({ status: 'unknown', reason: expect.stringMatching(/^trust resolution failed: /) })
+      expect(result).not.toHaveProperty('unreachable')
+    })
+  })
+
+  describe('HTTP 4xx', () => {
+    it("on the issuer's Entity Configuration is unknown: the issuer publishes none", async () => {
+      const { federation, issuer, resolve } = await setUp()
+      federation.routes.set(`${issuer.id}/.well-known/openid-federation`, async () => new Response('', { status: 403 }))
+
+      expect(await resolve()).toEqual({
+        status: 'unknown',
+        reason: `${issuer.id} publishes no Entity Configuration (HTTP 403)`,
+      })
+    })
+
+    it("on a superior's Entity Configuration is invalid: a superior must publish one", async () => {
+      const { federation, anchor, resolve } = await setUp()
+      federation.routes.delete(`${anchor.id}/.well-known/openid-federation`)
+
+      expect(await resolve()).toEqual({
+        status: 'invalid',
+        reason: `authority hint ${anchor.id} publishes no Entity Configuration (HTTP 404)`,
+      })
+    })
+
+    it('other than 404 from the fetch endpoint is invalid', async () => {
+      const { federation, anchor, issuer, resolve } = await setUp()
+      federation.routes.set(`${anchor.id}/fetch?sub=${encodeURIComponent(issuer.id)}`, async () =>
+        Response.json({ error: 'invalid_request' }, { status: 400 }),
+      )
+
+      expect(await resolve()).toEqual({
+        status: 'invalid',
+        reason: `${anchor.id} answered HTTP 400 for its statement about ${issuer.id}`,
+      })
     })
   })
 
@@ -455,6 +608,10 @@ describe('describeIssuerTrust', () => {
   it.each([
     [{ status: 'trusted', anchor: 'https://a.test' }, 'trusted via https://a.test'],
     [{ status: 'unknown', reason: 'no hints' }, 'not in a known federation: no hints'],
+    [
+      { status: 'unknown', reason: 'could not fetch x: HTTP 502', unreachable: true },
+      'unknown, federation unreachable: could not fetch x: HTTP 502',
+    ],
     [{ status: 'invalid', reason: 'bad signature' }, 'chain invalid: bad signature'],
   ])('%j', (trust, text) => {
     expect(describeIssuerTrust(trust as IssuerTrust)).toBe(text)
@@ -563,6 +720,48 @@ describe('issuer trust on an issuance', () => {
     const [exchange] = await wallet.exchanges.list()
     expect(exchange?.status).toBe('succeeded')
     expect(exchange?.issuerTrust).toMatchObject({ status: 'invalid', reason: expect.stringMatching(/expired at/) })
+  })
+
+  it('still receives when the federation is unreachable, says so and keeps the failing requests in the log', async () => {
+    const fetchEndpoint = `${anchor.id}/fetch`
+    issuer.routes[`${anchor.id}/.well-known/openid-federation`] = () => {
+      throw networkError('ECONNRESET', 'read ECONNRESET')
+    }
+    issuer.routes[fetchEndpoint] = () => Response.json({ error: 'server_error' }, { status: 502 })
+
+    const credentials = await receive()
+
+    expect(credentials).toHaveLength(1)
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.status).toBe('succeeded')
+    expect(exchange?.issuerTrust).toMatchObject({
+      status: 'unknown',
+      unreachable: true,
+      reason: `could not fetch ${anchor.id}/.well-known/openid-federation: fetch failed: read ECONNRESET`,
+    })
+    const federationStep = exchange?.steps.find((step) => step.name === 'federation')
+    expect(federationStep?.messages.at(-1)).toMatchObject({
+      request: { url: `${anchor.id}/.well-known/openid-federation` },
+      error: { message: 'fetch failed: read ECONNRESET' },
+    })
+  })
+
+  it('keeps the HTTP 5xx answer of the federation in the log', async () => {
+    issuer.routes[`${anchor.id}/fetch`] = () => Response.json({ error: 'server_error' }, { status: 502 })
+
+    await receive()
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.issuerTrust).toMatchObject({
+      status: 'unknown',
+      unreachable: true,
+      reason: `could not fetch ${anchor.id}/fetch?sub=${encodeURIComponent(FAKE_ISSUER)}: HTTP 502`,
+    })
+    const federationStep = exchange?.steps.find((step) => step.name === 'federation')
+    expect(federationStep?.messages.at(-1)?.response).toMatchObject({
+      status: 502,
+      body: JSON.stringify({ error: 'server_error' }),
+    })
   })
 
   it.each([

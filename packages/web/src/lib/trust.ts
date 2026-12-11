@@ -35,7 +35,7 @@ export function trustView(trust: IssuerTrust): TrustView {
   if (trust.status === 'unknown') {
     return {
       variant: 'info',
-      title: 'Issuer not in a known federation',
+      title: trust.unreachable ? 'Issuer trust unknown: federation unreachable' : 'Issuer not in a known federation',
       detail: `${sentence(trust.reason)} ${REPORT_ONLY}`,
     }
   }
