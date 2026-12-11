@@ -1,5 +1,17 @@
-import type { ExchangeMessage, ExchangeRequest, ExchangeResponse, ExchangeStepName } from '@medusa-wallet/core'
+import type {
+  DecodedPresentation,
+  ExchangeMessage,
+  ExchangeRequest,
+  ExchangeResponse,
+  ExchangeStepName,
+  ResponseEncryptionLog,
+  SignerCertificate,
+  VerificationErrorResponseLog,
+  VerificationLog,
+  VerificationRequestLog,
+} from '@medusa-wallet/core'
 import { parseJson } from './exchanges.js'
+import { deliveryLabel, pathLabel } from './presentation.js'
 
 export const STEP_TITLES: Record<ExchangeStepName, string> = {
   request: 'Presentation request',
@@ -89,4 +101,135 @@ export function formatClock(iso: string | undefined): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return '—'
   return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
+}
+
+/*
+ * The decoded verification log (`Exchange.verification`) as the log view shows it: facts as label and value rows,
+ * JSON as text for JsonView. Values the verifier sent are shown as given.
+ */
+
+/** One row of a facts table. */
+export interface LogFact {
+  label: string
+  value: string
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// A scalar as text; objects and absent values have no row of their own.
+function scalar(value: unknown): string | undefined {
+  if (typeof value === 'string') return value === '' ? undefined : value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return undefined
+}
+
+function facts(rows: Array<[string, unknown]>): LogFact[] {
+  return rows.flatMap(([label, value]) => {
+    const text = scalar(value)
+    return text === undefined ? [] : [{ label, value: text }]
+  })
+}
+
+/** Pretty JSON for JsonView. */
+export const prettyJson = (value: unknown): string => JSON.stringify(value, null, 2) ?? String(value)
+
+/** What the request said and who sent it: from the resolved request, else from what could be read unverified. */
+export function requestFacts(log: VerificationRequestLog): LogFact[] {
+  const resolved = log.resolved
+  const payload = log.payload ?? {}
+  const signer = resolved?.verifier.signer
+  return facts([
+    ['Verified', resolved ? 'Yes' : 'No: the request failed to resolve, so this is what it says, unverified'],
+    ['Client id', resolved?.verifier.clientId ?? payload.client_id ?? log.parameters.client_id],
+    ['Client id prefix', resolved?.verifier.clientIdPrefix],
+    ['Delivery', resolved && deliveryLabel(resolved.requestDelivery)],
+    ['request_uri', log.parameters.request_uri],
+    ['Response mode', resolved?.responseMode ?? payload.response_mode],
+    ['response_uri', resolved?.responseUri ?? payload.response_uri],
+    ['nonce', resolved?.nonce ?? payload.nonce],
+    ['state', resolved?.state ?? payload.state],
+    ['Signed with', signer && `${signer.method} · ${signer.alg}`],
+    ['Signer DID URL', signer?.didUrl],
+    ['Signer key thumbprint', signer?.thumbprint],
+    ['Request Object typ', log.requestObject?.header.typ],
+    ['Request Object alg', log.requestObject?.header.alg],
+    ['Request Object kid', log.requestObject?.header.kid],
+  ])
+}
+
+/** The X.509 chain that signed the request, leaf first: verified once resolved, else as its header gave it. */
+export function signerChain(log: VerificationRequestLog): SignerCertificate[] {
+  return log.resolved?.verifier.signer?.chain ?? log.requestObject?.chain ?? []
+}
+
+/** A certificate's facts. */
+export function certificateFacts(certificate: SignerCertificate): LogFact[] {
+  return facts([
+    ['Subject', certificate.subject],
+    ['Issuer', certificate.issuer],
+    ['Valid from', certificate.notBefore],
+    ['Valid until', certificate.notAfter],
+    ['SAN DNS names', certificate.sanDnsNames.join(', ')],
+    ['SAN URIs', certificate.sanUris.join(', ')],
+  ])
+}
+
+const formatOf = (log: VerificationLog, queryId: string) =>
+  log.request.resolved?.queries.find(({ id }) => id === queryId)?.format
+
+/** One row per query answered: the credential and the claims it disclosed. */
+export function presentedRows(
+  log: VerificationLog,
+): Array<{ queryId: string; credentialId: string; disclosed: string[] }> {
+  return Object.entries(log.presentation?.choice.credentials ?? {}).map(([queryId, selection]) => ({
+    queryId,
+    credentialId: selection.credentialId,
+    disclosed: (selection.disclosedPaths ?? []).map((path) => pathLabel(path, formatOf(log, queryId) ?? '')),
+  }))
+}
+
+/** How a `direct_post.jwt` response was encrypted. */
+export function encryptionFacts(encryption: ResponseEncryptionLog): LogFact[] {
+  return facts([
+    ['alg', encryption.alg],
+    ['enc', encryption.enc],
+    ['kid', encryption.kid],
+    ['Verifier key thumbprint', encryption.verifierJwkThumbprint],
+  ])
+}
+
+/** The Error Response the wallet sent, and how it went. */
+export function errorResponseFacts(sent: VerificationErrorResponseLog): LogFact[] {
+  return facts([
+    ['error', sent.error],
+    ['error_description', sent.errorDescription],
+    ['Verifier answered', sent.verifierResponse?.status],
+    ['Failure', sent.failure],
+  ])
+}
+
+/** The verifier's answer to what the wallet sent. */
+export function verifierAnswerFacts(log: VerificationLog): LogFact[] {
+  return facts([
+    ['HTTP status', log.verifierResponse?.status],
+    ['redirect_uri', log.redirectUri],
+    ['error', isRecord(log.verifierResponse?.body) ? log.verifierResponse.body.error : undefined],
+    [
+      'error_description',
+      isRecord(log.verifierResponse?.body) ? log.verifierResponse.body.error_description : undefined,
+    ],
+  ])
+}
+
+/** A presentation's one-line summary: its format and what it holds. */
+export function presentationSummary(presentation: DecodedPresentation): string {
+  if (presentation.format === 'dc+sd-jwt') {
+    const count = presentation.disclosures.length
+    return `SD-JWT VC · ${count} ${count === 1 ? 'disclosure' : 'disclosures'}${presentation.keyBinding ? ' · key binding' : ''}`
+  }
+  if (presentation.format === 'mso_mdoc') {
+    return `mDoc · ${presentation.documents.map(({ docType }) => docType).join(', ')}`
+  }
+  return `Not decoded: ${presentation.error}`
 }

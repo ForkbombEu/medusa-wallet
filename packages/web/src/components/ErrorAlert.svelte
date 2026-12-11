@@ -17,6 +17,12 @@ const view = $derived(given ?? describeError(error))
 
 <Alert variant="destructive" title={view.name} {ondismiss}>
   <span class="error-message">{view.message}</span>
+  {#if view.errorCode}
+    <p>Error code <span class="data">{view.errorCode}</span></p>
+  {/if}
+  {#if view.sentErrorResponse}
+    <p class="error-message">{view.sentErrorResponse}</p>
+  {/if}
   {#if view.response !== undefined}
     <p class="subsection-heading">{view.responseLabel}</p>
     <JsonView text={view.response} label={view.responseLabel} />

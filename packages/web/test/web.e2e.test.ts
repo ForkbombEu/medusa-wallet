@@ -5,6 +5,11 @@ import { chromium } from 'playwright-core'
 import type { PreviewServer } from 'vite'
 import { build, preview } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  createPresentationSession,
+  getPresentationSession,
+  SD_JWT_PID_DCQL,
+} from '../../core/test/support/capture-wallet.js'
 
 // Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
 // It needs CAPTURE_WALLET_URL and a Chromium (WEB_E2E_CHROME, or the one Playwright installed).
@@ -486,5 +491,61 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await page.locator('summary', { hasText: /GET .*token_status_list\/aggregation/ }).textContent()).toMatch(
       /200/,
     )
+  }, 120_000)
+  // capture-wallet's verifier asks for the PID's names and birth date; the Request Object comes by reference, signed
+  // under x509_hash, and the answer goes back encrypted (direct_post.jwt), all through the proxy.
+  it("presents a received PID to capture-wallet's verifier with the default choice", async () => {
+    const issued = await createSession('pre_authorized_code')
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(issued.deeplink)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    await page.getByText('1 credential received').or(page.getByRole('alert')).first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`receive failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+
+    const session = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL })
+    await page.goto(`${appUrl}#/verify`)
+    await page.getByLabel('Request deeplink').fill(session.deeplink)
+    await page.getByRole('button', { name: 'Resolve' }).click()
+    const verifier = page.getByRole('heading', { level: 2, name: 'Verifier' })
+    await verifier.or(page.getByRole('alert')).first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`resolve failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+    const clientId = page.locator('dt', { hasText: /^Client id$/ }).locator('xpath=following-sibling::dd')
+    expect(await clientId.textContent()).toMatch(/^x509_hash:/)
+    const query = page.getByRole('group', { name: 'pid-sd-jwt' })
+    expect(await query.getByRole('table', { name: 'Claims to disclose for pid-sd-jwt' }).textContent()).toContain(
+      'family_name',
+    )
+
+    await page.getByRole('button', { name: 'Share' }).click()
+    await page.getByText('Presented to the verifier').or(page.getByRole('alert')).first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`share failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+    const verified = await getPresentationSession(session.session_id)
+    expect(verified.status).toBe('presentation_validated')
+    expect(verified.checks).toMatchObject({
+      presentation_valid: true,
+      vp_token_format_valid: true,
+      nonce_verified: true,
+      holder_binding_verified: true,
+      dcql_query_matched: true,
+    })
+
+    // The exchange is listed under Verifications, its log in two steps.
+    await page.getByRole('link', { name: 'See all verifications ↗' }).click()
+    const table = page.getByRole('table', { name: 'Verifications' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table
+      .getByRole('link', { name: /^Log of / })
+      .first()
+      .click()
+    await page.getByRole('heading', { level: 2, name: 'Presentation', exact: true }).waitFor()
+    const steps = await page.getByRole('heading', { level: 2 }).allTextContents()
+    expect(steps.map((step) => step.trim())).toEqual(['Presentation request', 'Presentation'])
+    expect(await page.locator('summary', { hasText: /POST / }).last().textContent()).toMatch(/200/)
   }, 120_000)
 })

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ExchangeLog from '../src/components/ExchangeLog.svelte'
 import IssuanceDetail from '../src/components/IssuanceDetail.svelte'
-import { exchange, message, stubWallet } from './support.js'
+import { exchange, message, stubWallet, verification, verificationLog } from './support.js'
 
 const at = (ms: number) => new Date(Date.UTC(2026, 4, 20, 12, 32, 0, ms)).toISOString()
 
@@ -400,6 +400,144 @@ describe('ExchangeLog', () => {
       '#/issuances/ex-9',
     )
     expect(screen.queryByRole('link', { name: 'See the credential' })).toBeNull()
+  })
+
+  it('shows a verification: the request with the verifier trust and warnings, then the presentation', async () => {
+    setup(verification({ warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'] }))
+
+    await screen.findByRole('heading', { level: 2, name: 'Presentation' })
+    const steps = screen.getAllByRole('heading', { level: 2 })
+    expect(steps.map((step) => step.textContent)).toEqual(['Presentation request', 'Presentation'])
+    const request = (steps[0] as HTMLElement).closest('section') as HTMLElement
+    const trust = within(request).getByText('Verifier not trusted').closest('.alert') as HTMLElement
+    expect(trust.classList.contains('alert-info')).toBe(true)
+    expect(
+      within(trust).getByText(
+        'The trust policy is presented-chain. The wallet presents to the verifier either way: verifier trust is report only.',
+      ),
+    ).toBeTruthy()
+    const warnings = within(request).getByText('1 warning').closest('.alert') as HTMLElement
+    expect(within(warnings).getByText(/no wallet_metadata sent/)).toBeTruthy()
+    expect(screen.getByText(/Everything the wallet sent to x509_hash:verifier-hash/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'See the credential' }).getAttribute('href')).toBe('#/credentials/cred-1')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a refused presentation with what the verifier answered', async () => {
+    setup(
+      verification({
+        status: 'failed',
+        error: {
+          name: 'PresentationError',
+          message: 'The verifier refused the presentation (HTTP 400)',
+          detail: { status: 400, body: { error: 'invalid_request' } },
+        },
+      }),
+    )
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('PresentationError')).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Verifier response' }).textContent).toContain('invalid_request')
+  })
+
+  it('decodes the request: the Request Object, the verifier and its certificates, client_metadata, DCQL and matching', async () => {
+    setup(verification({ verification: verificationLog() }))
+    const user = userEvent.setup()
+
+    const decoded = await screen.findByRole('group', { name: 'Decoded request' })
+    const open = async (title: string) => {
+      const summary = within(decoded).getByText(title, { selector: '.log-facet' })
+      await user.click(summary)
+      return summary.closest('details') as HTMLElement
+    }
+    const request = await open('Request')
+    const facts = within(request).getByRole('table', { name: 'Request' })
+    expect(within(facts).getByRole('row', { name: /Client id x509_hash:verifier-hash/ })).toBeTruthy()
+    expect(within(facts).getByRole('row', { name: /Delivery By reference, GET/ })).toBeTruthy()
+    expect(within(facts).getByRole('row', { name: /Signer key thumbprint signer-thumbprint/ })).toBeTruthy()
+    const requestObject = await open('Request Object')
+    expect(within(requestObject).getByRole('group', { name: 'Request Object header' }).textContent).toContain(
+      'oauth-authz-req+jwt',
+    )
+    expect(within(requestObject).getByRole('group', { name: 'Request Object, as received' }).textContent).toBe(
+      'eyJhbGciOiJFUzI1NiJ9.e30.c2ln',
+    )
+    const certificates = await open('Signer certificates')
+    expect(within(certificates).getByRole('row', { name: /Subject CN=verifier.example/ })).toBeTruthy()
+    expect(within(await open('client_metadata')).getByRole('group', { name: 'client_metadata' }).textContent).toContain(
+      'enc-1',
+    )
+    expect(within(await open('DCQL query')).getByRole('group', { name: 'DCQL query' }).textContent).toContain(
+      'dc+sd-jwt',
+    )
+    const matching = within(await open('Matching')).getByRole('table', { name: 'Matching' })
+    expect(within(matching).getByRole('row', { name: /pid cred-1 cred-2: claim \["given_name"\]/ })).toBeTruthy()
+  })
+
+  it('decodes the answer: what was presented, the SD-JWT VC, the encryption and the verifier answer', async () => {
+    setup(verification({ verification: verificationLog() }))
+    const user = userEvent.setup()
+
+    const decoded = await screen.findByRole('group', { name: 'Decoded answer' })
+    const open = async (title: string) => {
+      const summary = within(decoded).getByText(title, { selector: '.log-facet' })
+      await user.click(summary)
+      return summary.closest('details') as HTMLElement
+    }
+    const presented = within(await open('Presented')).getByRole('table', { name: 'Presented' })
+    expect(within(presented).getByRole('row', { name: 'pid cred-1 given_name, address.locality' })).toBeTruthy()
+    expect(within(decoded).getByText('SD-JWT VC · 1 disclosure · key binding')).toBeTruthy()
+    const token = await open('vp_token · pid')
+    const disclosures = within(token).getByRole('table', { name: 'vp_token · pid, disclosures' })
+    expect(within(disclosures).getByRole('row', { name: 'given_name "Ada" digest-1' })).toBeTruthy()
+    expect(within(token).getByRole('group', { name: 'vp_token · pid, key binding payload' }).textContent).toContain(
+      'n-0S6',
+    )
+    const encryption = await open('Response encryption')
+    expect(within(encryption).getByRole('row', { name: /Verifier key thumbprint verifier-thumbprint/ })).toBeTruthy()
+    expect(within(encryption).getByRole('group', { name: 'Response encryption, JWE header' }).textContent).toContain(
+      'epk',
+    )
+    const answer = await open('Verifier answer')
+    expect(within(answer).getByRole('row', { name: 'redirect_uri https://verifier.example/done' })).toBeTruthy()
+    expect(within(decoded).queryByText('Error Response')).toBeNull()
+  })
+
+  it('shows the error code of a failed verification, and the Error Response sent', async () => {
+    const log = verificationLog({
+      presentation: undefined,
+      errorResponse: {
+        error: 'access_denied',
+        errorDescription: 'No credential in the wallet satisfies the query pid',
+        verifierResponse: { status: 200, body: {} },
+        payload: { error: 'access_denied', state: 'st-1' },
+      },
+      verifierResponse: { status: 200, body: {} },
+      redirectUri: undefined,
+    })
+    setup(
+      verification({
+        status: 'failed',
+        credentialIds: [],
+        verification: { ...log, request: { parameters: log.request.parameters, payload: log.request.payload ?? {} } },
+        error: {
+          name: 'NoMatchingCredentialError',
+          message: 'No credential in the wallet satisfies the query pid',
+          code: 'access_denied',
+        },
+      }),
+    )
+    const user = userEvent.setup()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('access_denied')).toBeTruthy()
+    const decoded = screen.getByRole('group', { name: 'Decoded answer' })
+    const summary = within(decoded).getByText('Error Response', { selector: '.log-facet' })
+    await user.click(summary)
+    const sent = summary.closest('details') as HTMLElement
+    expect(within(sent).getByRole('row', { name: 'error access_denied' })).toBeTruthy()
+    expect(within(sent).getByRole('group', { name: 'Error Response, as sent' }).textContent).toContain('st-1')
+    const request = screen.getByRole('group', { name: 'Decoded request' })
+    expect(within(request).getByText('Not verified')).toBeTruthy()
   })
 
   it('says so when the exchange is gone', async () => {

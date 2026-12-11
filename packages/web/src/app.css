@@ -143,8 +143,25 @@
 .status-lists {
   list-style: none;
 }
+/* Verify: warnings, unmatched reasons, nested claim values and transaction data, one per line, unbulleted. */
+.plain-list {
+  list-style: none;
+  display: grid;
+  gap: var(--space-1);
+}
+/* The links under a presentation or decline result, side by side. */
+.result-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
 .form-field-md input {
   max-width: 200px;
+}
+/* The longest OpenID4VP error code, invalid_request_uri_method, fits without truncation. */
+.form-field-md select {
+  max-width: 320px;
 }
 .tx-prompt {
   max-width: 720px;
@@ -322,7 +339,8 @@
   flex: 1;
   min-width: 0;
 }
-.log-method {
+.log-method,
+.log-facet {
   font-weight: 700;
   color: var(--brand-primary);
 }

@@ -7,6 +7,7 @@ import type {
   PresentationResult,
   ResolvedOffer,
   ResolvedPresentationRequest,
+  VerificationLog,
 } from '@medusa-wallet/core'
 import { vi } from 'vitest'
 import type { WalletLike } from '../src/lib/wallet.js'
@@ -215,6 +216,182 @@ export function exchange(overrides: Overrides<Exchange> = {}): Exchange {
         ],
       },
     ],
+    ...overrides,
+  })
+}
+
+/**
+ * A succeeded `verification` that presented `cred-1` to `presentationRequest()`'s verifier: the Request Object fetched
+ * by reference, then the encrypted Authorization Response, answered 200.
+ */
+export function verification(overrides: Overrides<Exchange> = {}): Exchange {
+  return defined<Exchange>({
+    id: 'vp-1',
+    kind: 'verification',
+    status: 'succeeded',
+    startedAt: '2026-05-20T12:40:00.000Z',
+    finishedAt: '2026-05-20T12:40:01.000Z',
+    counterparty: VERIFIER_CLIENT_ID,
+    request:
+      'openid4vp://?client_id=x509_hash%3Averifier-hash&request_uri=https%3A%2F%2Fverifier.example%2Frequest%2F1',
+    credentialIds: ['cred-1'],
+    verifierTrust: {
+      status: 'unknown',
+      reason: 'the trust policy is presented-chain',
+      checkedAt: '2026-05-20T12:40:00.300Z',
+    },
+    steps: [
+      {
+        name: 'request',
+        startedAt: '2026-05-20T12:40:00.000Z',
+        finishedAt: '2026-05-20T12:40:00.400Z',
+        messages: [
+          message({
+            request: {
+              method: 'GET',
+              url: 'https://verifier.example/request/1',
+              headers: { accept: 'application/oauth-authz-req+jwt' },
+              at: '2026-05-20T12:40:00.000Z',
+            },
+            response: {
+              status: 200,
+              headers: { 'content-type': 'application/oauth-authz-req+jwt' },
+              body: 'eyJhbGciOiJFUzI1NiJ9.e30.c2ln',
+              at: '2026-05-20T12:40:00.100Z',
+            },
+          }),
+        ],
+      },
+      {
+        name: 'presentation',
+        startedAt: '2026-05-20T12:40:00.500Z',
+        finishedAt: '2026-05-20T12:40:01.000Z',
+        messages: [
+          message({
+            request: {
+              method: 'POST',
+              url: 'https://verifier.example/response',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: 'response=eyJhbGciOiJFQ0RILUVTIn0..aXY.Y2lwaGVy.dGFn',
+              at: '2026-05-20T12:40:00.600Z',
+            },
+            response: {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              body: '{}',
+              at: '2026-05-20T12:40:00.900Z',
+            },
+          }),
+        ],
+      },
+    ],
+    ...overrides,
+  })
+}
+
+/** The decoded log of `verification()`: a by-reference x509_hash request, an SD-JWT VC presented by direct_post.jwt. */
+export function verificationLog(overrides: Overrides<VerificationLog> = {}): VerificationLog {
+  return defined<VerificationLog>({
+    request: {
+      parameters: { client_id: VERIFIER_CLIENT_ID, request_uri: 'https://verifier.example/request/1' },
+      requestObject: {
+        jwt: 'eyJhbGciOiJFUzI1NiJ9.e30.c2ln',
+        header: { alg: 'ES256', typ: 'oauth-authz-req+jwt', x5c: ['MIIB'] },
+      },
+      payload: {
+        client_id: VERIFIER_CLIENT_ID,
+        response_mode: 'direct_post.jwt',
+        nonce: 'n-0S6',
+        client_metadata: { jwks: { keys: [{ kty: 'EC', crv: 'P-256', kid: 'enc-1' }] } },
+        dcql_query: { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] },
+      },
+      resolved: {
+        verifier: {
+          clientIdPrefix: 'x509_hash',
+          clientId: VERIFIER_CLIENT_ID,
+          signer: {
+            method: 'x5c',
+            alg: 'ES256',
+            thumbprint: 'signer-thumbprint',
+            chain: [
+              {
+                subject: 'CN=verifier.example',
+                issuer: 'CN=Verifier CA',
+                notBefore: '2026-01-01T00:00:00.000Z',
+                notAfter: '2027-01-01T00:00:00.000Z',
+                sanDnsNames: ['verifier.example'],
+                sanUris: [],
+                der: 'MIIB',
+              },
+            ],
+          },
+          trust: {
+            status: 'unknown',
+            reason: 'the trust policy is presented-chain',
+            checkedAt: '2026-05-20T12:40:00.300Z',
+          },
+        },
+        responseMode: 'direct_post.jwt',
+        responseUri: 'https://verifier.example/response',
+        requestDelivery: {
+          type: 'by_reference',
+          requestUri: 'https://verifier.example/request/1',
+          requestUriMethod: 'get',
+        },
+        nonce: 'n-0S6',
+        queries: [
+          { id: 'pid', format: 'dc+sd-jwt', multiple: false, requireCryptographicHolderBinding: true, required: true },
+        ],
+        matches: { pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }] },
+        unmatched: [],
+        warnings: [],
+      },
+      matching: [
+        {
+          queryId: 'pid',
+          candidates: ['cred-1'],
+          rejected: [
+            { credentialId: 'cred-2', reasons: ['claim ["given_name"]: Expected claim \'given_name\' to be defined'] },
+          ],
+        },
+      ],
+    },
+    presentation: {
+      choice: {
+        credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name'], ['address', 'locality']] } },
+      },
+      vpToken: {
+        pid: [
+          {
+            format: 'dc+sd-jwt',
+            encoded:
+              'eyJ0eXAiOiJkYytzZC1qd3QifQ.e30.c2ln~WyJzYWx0IiwiZ2l2ZW5fbmFtZSIsIkFkYSJd~eyJ0eXAiOiJrYitqd3QifQ.e30.c2ln',
+            issuerSigned: { header: { typ: 'dc+sd-jwt' }, payload: { vct: 'urn:eudi:pid:1', _sd: ['digest-1'] } },
+            disclosures: [
+              {
+                encoded: 'WyJzYWx0IiwiZ2l2ZW5fbmFtZSIsIkFkYSJd',
+                digest: 'digest-1',
+                salt: 'salt',
+                name: 'given_name',
+                value: 'Ada',
+              },
+            ],
+            keyBinding: { header: { typ: 'kb+jwt' }, payload: { aud: VERIFIER_CLIENT_ID, nonce: 'n-0S6' } },
+          },
+        ],
+      },
+      payload: { vp_token: { pid: ['…'] }, state: 'st-1' },
+      encryption: {
+        alg: 'ECDH-ES',
+        enc: 'A128GCM',
+        kid: 'enc-1',
+        header: { alg: 'ECDH-ES', enc: 'A128GCM', kid: 'enc-1', epk: { kty: 'EC', crv: 'P-256' } },
+        verifierJwk: { kty: 'EC', crv: 'P-256', kid: 'enc-1' },
+        verifierJwkThumbprint: 'verifier-thumbprint',
+      },
+    },
+    verifierResponse: { status: 200, body: { redirect_uri: 'https://verifier.example/done' } },
+    redirectUri: 'https://verifier.example/done',
     ...overrides,
   })
 }
