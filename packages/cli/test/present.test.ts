@@ -388,5 +388,9 @@ describe('present command line', () => {
     const help = (await runCli(['present', '--help'], env)).stdout
     expect(help).toContain('--notify-verifier')
     expect(help).toContain('inspect <request>')
+    // Commander wraps the help to the terminal width.
+    expect(help.replace(/\s+/g, ' ')).toContain(
+      "the paths given replace the query's default claims, they do not add to them",
+    )
   })
 })

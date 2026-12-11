@@ -199,7 +199,7 @@ export function registerPresent(program: Command, io: Io): void {
     )
     .option(
       '--disclose <query=path>',
-      'disclose this claim for the query, replacing the minimum (repeatable; path a/b/0, mdoc namespace/element, or a JSON array)',
+      "disclose this claim for the query (repeatable; path a/b/0, mdoc namespace/element, or a JSON array); the paths given replace the query's default claims, they do not add to them",
       repeatable,
     )
     .option(
