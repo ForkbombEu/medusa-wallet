@@ -58,12 +58,13 @@ function describeOne(error: unknown): ErrorView {
 
 /**
  * The error an exchange stored: its `detail` is the counterparty's answer for an `IssuanceError`, a `StatusCheckError`
- * or a presentation error, other detail otherwise.
+ * or a presentation error, other detail otherwise; `code` the OpenID4VP 1.0 §8.5 error code of a verification.
  */
 export function describeExchangeError(error: ExchangeError): ErrorView {
   return {
     name: error.name,
     message: error.message,
+    ...(error.code !== undefined && { errorCode: error.code }),
     response: error.detail === undefined ? undefined : toJson(error.detail),
     responseLabel:
       error.name === 'IssuanceError'

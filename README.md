@@ -81,7 +81,7 @@ One view in four columns: the compact claims table, the colour-coded encoded SD-
 
 ### Exchange log
 
-Every request the wallet sent and every answer, in steps (offer and metadata, federation trust, authorization, issuance, storage, notification; a status check has a single status list step; a verification has the presentation request and the presentation), each with its timing; the federation trust step also says what the issuer's trust chain came to. A message opens to show its request and response headers and bodies: JSON pretty-printed, forms decoded, tokens as sent, base64 labelled; an encrypted request or response also shows its plaintext. **Download JSON** saves the whole exchange.
+Every request the wallet sent and every answer, in steps (offer and metadata, federation trust, authorization, issuance, storage, notification; a status check has a single status list step; a verification has the presentation request and the presentation), each with its timing; the federation trust step also says what the issuer's trust chain came to. A verification also shows it decoded: the Request Object, the verifier's certificates, `client_metadata`, the DCQL query and why each credential matched or not, then what was presented (disclosures, key binding, mdoc elements), the `transaction_data` hashes, the response encryption, any Error Response with its error code, and the verifier's answer. A message opens to show its request and response headers and bodies: JSON pretty-printed, forms decoded, tokens as sent, base64 labelled; an encrypted request or response also shows its plaintext. **Download JSON** saves the whole exchange.
 
 ### Settings
 
