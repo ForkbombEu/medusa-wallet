@@ -1,0 +1,357 @@
+import type { MedusaAgent, TrustPolicy } from '../agent.js'
+import { NoMatchingCredentialError, PresentationError, PresentationRequestError } from '../errors.js'
+import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
+import type { ExchangeStore } from '../exchanges/store.js'
+import type { Exchange } from '../exchanges/types.js'
+import { defaultPresentationChoice } from './choice.js'
+import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
+import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
+import { stateFor, toResolvedRequest } from './request.js'
+import {
+  decodeRequestUnverified,
+  describeRequestFailure,
+  requestErrorCode,
+  requestUriErrorBody,
+} from './request-errors.js'
+import { revealResponsePlaintext } from './response.js'
+import { planPresentation } from './selection.js'
+import {
+  type DeclineResult,
+  PRESENTATION_ERROR_CODES,
+  type PresentationChoice,
+  type PresentationErrorCode,
+  type PresentationResult,
+  type ResolvedPresentationRequest,
+  type SentErrorResponse,
+} from './types.js'
+
+export interface ResolveRequestOptions {
+  /**
+   * When the request cannot be resolved but names a `response_uri`, tell the verifier: an Authorization Error Response
+   * (OpenID4VP 1.0 §8.5) with the failure's `errorCode`, encrypted for `direct_post.jwt` when the request gives a key,
+   * sent in the same exchange; `PresentationRequestError.sentErrorResponse` says how it went. Off by default: §15.1 has
+   * the wallet ask the user before it answers with an error, so the frontends ask first (an opt-in flag or switch).
+   */
+  notifyVerifier?: boolean
+}
+
+export interface PresentOptions {
+  /** What to present; default `defaultPresentationChoice(request)`: the first candidate of each needed query. */
+  choice?: PresentationChoice
+  /**
+   * When presenting fails before anything is sent for a reason the request is answerable for (no credential satisfies
+   * it: `access_denied`; `transaction_data` medusa cannot sign: `invalid_transaction_data`), tell the verifier with an
+   * Authorization Error Response carrying the error's `errorCode`, as ResolveRequestOptions.notifyVerifier. A choice
+   * the caller got wrong tells the verifier nothing.
+   */
+  notifyVerifier?: boolean
+}
+
+export interface DeclineOptions {
+  /** The OpenID4VP 1.0 §8.5 code to send; default `access_denied`. */
+  error?: PresentationErrorCode
+  /** `error_description`, sent as given. */
+  errorDescription?: string
+}
+
+/**
+ * OpenID4VP 1.0 presentation with DCQL: `direct_post` and `direct_post.jwt`, requests plain, by value or by reference.
+ *
+ * Each `present` or `decline` call is one `verification` exchange, starting with the `request` step `resolveRequest`
+ * recorded, and stored whatever its outcome: a request resolved and never answered leaves nothing, unless resolving it
+ * failed (its failed exchange is stored, and PresentationRequestError names it). Answering one resolved request twice
+ * logs two exchanges; the verifier is likely to refuse the second.
+ */
+export interface Presentation {
+  /**
+   * Parses an authorization request URI (`openid4vp://`, `haip-vp://`, `https://`..., any scheme; by value, by
+   * reference or plain), fetches and verifies its Request Object, reports the verifier and whether the trust policy
+   * trusts it (report only), and matches its DCQL query against the wallet's credentials. Unmatched queries are
+   * reported, not errors. Fails with PresentationRequestError.
+   */
+  resolveRequest(requestUri: string, options?: ResolveRequestOptions): Promise<ResolvedPresentationRequest>
+  /**
+   * Presents the chosen credentials, disclosing the chosen claims, with a key binding (KB-JWT, mdoc DeviceAuth) to
+   * the request's nonce and client id, and the `transaction_data` hashes in the presentation of the first query each
+   * entry names that the choice answers. Fails with NoMatchingCredentialError when no credential satisfies a needed
+   * query, PresentationError when the choice is not one the request accepts, the presentation cannot be built or
+   * sent, or the verifier refuses it (non-2xx).
+   */
+  present(request: ResolvedPresentationRequest, options?: PresentOptions): Promise<PresentationResult>
+  /**
+   * Declines the request: sends the verifier an Authorization Error Response (OpenID4VP 1.0 §8.5), encrypted for
+   * `direct_post.jwt`, `access_denied` unless `options.error` says otherwise. Fails with PresentationError when it
+   * cannot be sent or the verifier refuses it (non-2xx).
+   */
+  decline(request: ResolvedPresentationRequest, options?: DeclineOptions): Promise<DeclineResult>
+}
+
+export interface PresentationExchanges {
+  recorder: ExchangeRecorder
+  store: ExchangeStore
+  /** The policy received credentials are verified with; verifiers are reported against it (`VerifierTrust`). */
+  trust: TrustPolicy
+}
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * Credo 0.7.5's OpenID4VP holder resolves, matches and presents; core adds what it lacks: the domain mapping, the
+ * checks of a choice, verifier trust as a report, Authorization Error Responses, and the exchange log.
+ */
+export function createPresentation(
+  agent: MedusaAgent,
+  { recorder, store, trust }: PresentationExchanges,
+): Presentation {
+  const holder = agent.openid4vc.holder
+  // The exchange each resolved request started, holding its request step.
+  const requestExchanges = new WeakMap<ResolvedPresentationRequest, Exchange>()
+
+  // Storing the log must never mask the outcome of the flow it records.
+  async function persist(exchange: Exchange): Promise<void> {
+    try {
+      await store.save(exchange)
+    } catch {
+      // The flow's own result or error wins.
+    }
+  }
+
+  /** Runs one answer to a request as `exchange` and stores it, whatever the outcome. */
+  function run<T>(exchange: Exchange, task: () => Promise<T>): Promise<T> {
+    return recorder.record(exchange, async () => {
+      try {
+        const result = await task()
+        settle(exchange)
+        return result
+      } catch (error) {
+        settle(exchange, error)
+        throw error
+      } finally {
+        await persist(exchange)
+      }
+    })
+  }
+
+  // A fresh exchange for each answer, starting with the request step of `request`; answering twice copies it.
+  function exchangeFor(request: ResolvedPresentationRequest): Exchange {
+    const resolved = requestExchanges.get(request)
+    if (resolved) return { ...structuredClone(resolved), id: crypto.randomUUID() }
+    return newExchange('verification', {
+      counterparty: request.verifier.clientId,
+      verifierTrust: request.verifier.trust,
+      ...(request.warnings.length > 0 && { warnings: [...request.warnings] }),
+    })
+  }
+
+  /** Tells the verifier why, in the `presentation` step, when the caller asked for it. */
+  function notify(
+    exchange: Exchange,
+    request: Record<string, unknown> | undefined,
+    error: PresentationErrorCode,
+    description: string,
+  ): Promise<SentErrorResponse> {
+    if (!request) return Promise.resolve({ error, failure: 'the request could not be read: no response_uri known' })
+    return recorder.step('presentation', () =>
+      sendErrorResponse(agent, { request, error, errorDescription: asErrorDescription(description), exchange }),
+    )
+  }
+
+  /** The failure of a resolution, as PresentationRequestError naming its exchange, once the verifier was told. */
+  async function requestFailure(
+    error: unknown,
+    uri: string,
+    exchange: Exchange,
+    notifyVerifier: boolean,
+  ): Promise<PresentationRequestError> {
+    const request = decodeRequestUnverified(uri, exchange)
+    exchange.verification = { request: requestLog(uri, exchange, request) }
+    const failure =
+      error instanceof PresentationRequestError
+        ? error
+        : new PresentationRequestError(
+            `Could not resolve the authorization request: ${describeRequestFailure(error)}`,
+            requestErrorCode(error, request),
+            { response: requestUriErrorBody(uri, exchange), cause: error },
+          )
+    const sentErrorResponse = notifyVerifier
+      ? await notify(exchange, request, failure.errorCode, failure.message)
+      : undefined
+    return new PresentationRequestError(failure.message, failure.errorCode, {
+      exchangeId: exchange.id,
+      response: failure.response,
+      ...(sentErrorResponse && { sentErrorResponse }),
+      cause: failure.cause ?? failure,
+    })
+  }
+
+  /** A failure before anything was sent, naming its exchange, once the verifier was told when it is answerable. */
+  async function presentFailure(
+    error: unknown,
+    exchange: Exchange,
+    request: Record<string, unknown>,
+    notifyVerifier: boolean,
+  ): Promise<unknown> {
+    if (error instanceof NoMatchingCredentialError) {
+      const sentErrorResponse = notifyVerifier
+        ? await notify(exchange, request, error.errorCode, error.message)
+        : undefined
+      return new NoMatchingCredentialError(error.queryIds, {
+        exchangeId: exchange.id,
+        errorCode: error.errorCode,
+        ...(sentErrorResponse && { sentErrorResponse }),
+      })
+    }
+    if (error instanceof PresentationError) {
+      // A choice the caller got wrong carries no code, and tells the verifier nothing.
+      const sentErrorResponse =
+        notifyVerifier && error.errorCode ? await notify(exchange, request, error.errorCode, error.message) : undefined
+      return new PresentationError(error.message, undefined, {
+        exchangeId: exchange.id,
+        errorCode: error.errorCode,
+        ...(sentErrorResponse && { sentErrorResponse }),
+      })
+    }
+    return error
+  }
+
+  return {
+    async resolveRequest(requestUri, options = {}) {
+      const uri = requestUri.trim()
+      const exchange = newExchange('verification', { request: requestUri })
+      return recorder.record(exchange, async () => {
+        try {
+          const resolved = await recorder.step('request', async () => {
+            const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
+            return toResolvedRequest(agent.context, trust, uri, credo)
+          })
+          exchange.counterparty = resolved.verifier.clientId
+          exchange.verifierTrust = resolved.verifier.trust
+          exchange.verification = {
+            request: requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
+          }
+          if (resolved.warnings.length > 0) exchange.warnings = [...resolved.warnings]
+          requestExchanges.set(resolved, exchange)
+          return resolved
+        } catch (error) {
+          const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true)
+          settle(exchange, failure)
+          await persist(exchange)
+          throw failure
+        }
+      })
+    },
+
+    async present(request, options = {}) {
+      const state = stateFor(request)
+      const exchange = exchangeFor(request)
+      const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
+      return run(exchange, () =>
+        recorder.step('presentation', async (): Promise<PresentationResult> => {
+          let plan: ReturnType<typeof planPresentation>
+          try {
+            // A request no credential can satisfy fails as such, whatever the choice.
+            const fallback: PresentationChoice = defaultPresentationChoice(request)
+            plan = planPresentation(request, state, options.choice ?? fallback)
+          } catch (error) {
+            throw await presentFailure(error, exchange, payload, options.notifyVerifier === true)
+          }
+
+          exchange.credentialIds = [...plan.presentedCredentialIds]
+          const log = verificationOf(exchange)
+          log.presentation = { choice: plan.choice }
+          let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
+          try {
+            result = await holder.acceptOpenId4VpAuthorizationRequest({
+              authorizationRequestPayload: state.credo.authorizationRequestPayload,
+              dcql: { credentials: plan.credentials },
+              ...(plan.transactionData && { transactionData: plan.transactionData }),
+            })
+          } catch (cause) {
+            throw new PresentationError(`Could not present: ${errorMessage(cause)}`, undefined, {
+              exchangeId: exchange.id,
+              cause,
+            })
+          }
+          const responsePayload = JSON.parse(JSON.stringify(result.authorizationResponsePayload)) as Record<
+            string,
+            unknown
+          >
+          if (request.responseMode === 'direct_post.jwt') {
+            revealResponsePlaintext(exchange, request.responseUri, JSON.stringify(responsePayload))
+          }
+          const vpToken = decodeVpToken(request, responsePayload.vp_token)
+          const transactionData = transactionDataHashes(request, plan.transactionData, plan.choice, vpToken)
+          const jwe = (result.authorizationResponse as { response?: unknown }).response
+          const clientMetadata = payload.client_metadata
+          log.presentation = {
+            choice: plan.choice,
+            vpToken,
+            ...(transactionData && { transactionData }),
+            payload: responsePayload,
+            ...(typeof jwe === 'string' && {
+              encryption: encryptionLog(jwe, clientMetadata, responseEncryptionJwk(agent, clientMetadata)),
+            }),
+          }
+          const verifierResponse = {
+            status: result.serverResponse?.status ?? 0,
+            body: (result.serverResponse?.body ?? null) as PresentationResult['verifierResponse']['body'],
+          }
+          log.verifierResponse = verifierResponse
+          if (typeof result.redirectUri === 'string') log.redirectUri = result.redirectUri
+          if (!result.ok) {
+            throw new PresentationError(
+              `The verifier refused the presentation: HTTP ${verifierResponse.status}`,
+              verifierResponse,
+              { exchangeId: exchange.id },
+            )
+          }
+          return {
+            exchangeId: exchange.id,
+            ok: true,
+            verifierResponse,
+            ...(typeof result.redirectUri === 'string' && { redirectUri: result.redirectUri }),
+            presentedCredentialIds: plan.presentedCredentialIds,
+            choice: plan.choice,
+          }
+        }),
+      )
+    },
+
+    async decline(request, options = {}) {
+      const state = stateFor(request)
+      const exchange = exchangeFor(request)
+      const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
+      const error = options.error ?? 'access_denied'
+      return run(exchange, () =>
+        recorder.step('presentation', async (): Promise<DeclineResult> => {
+          if (!(PRESENTATION_ERROR_CODES as readonly string[]).includes(error)) {
+            throw new PresentationError(`${String(error)} is not an OpenID4VP 1.0 §8.5 error code`, undefined, {
+              exchangeId: exchange.id,
+            })
+          }
+          const sent = await sendErrorResponse(agent, {
+            request: payload,
+            error,
+            errorDescription: options.errorDescription,
+            exchange,
+          })
+          if (sent.failure !== undefined || !sent.verifierResponse) {
+            throw new PresentationError(`Could not decline: ${sent.failure}`, sent.verifierResponse, {
+              exchangeId: exchange.id,
+              sentErrorResponse: sent,
+            })
+          }
+          const redirectUri =
+            typeof sent.verifierResponse.body === 'object' ? sent.verifierResponse.body?.redirect_uri : undefined
+          return {
+            exchangeId: exchange.id,
+            error,
+            ...(options.errorDescription !== undefined && { errorDescription: options.errorDescription }),
+            verifierResponse: sent.verifierResponse,
+            ...(typeof redirectUri === 'string' && { redirectUri }),
+          }
+        }),
+      )
+    },
+  }
+}

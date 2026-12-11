@@ -1,9 +1,11 @@
 import type { IssuerTrust } from '../federation/types.js'
+import type { VerificationLog, VerifierTrust } from '../presentation/types.js'
 
 /**
  * What the wallet was doing: receiving credentials (OpenID4VCI), telling an issuer later what became of one
  * (`notification`: the OpenID4VCI notification endpoint, today `credential_deleted`), checking a credential's status
- * against its Status List Token (`status`), or, later, presenting them (OpenID4VP).
+ * against its Status List Token (`status`), or answering a verifier's OpenID4VP request (`verification`): presenting
+ * credentials or declining.
  */
 export type ExchangeKind = 'issuance' | 'notification' | 'status' | 'verification'
 
@@ -12,6 +14,12 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
 
 /**
  * The phase of a flow a message belongs to:
+ * - `request`: resolving an OpenID4VP authorization request: fetching its Request Object from `request_uri`, what
+ *   Credo fetches to verify it (a DID document, `client_metadata.jwks_uri`), matching its DCQL query against the
+ *   wallet's credentials and evaluating the verifier's trust.
+ * - `presentation`: answering it: building the presentation and POSTing the Authorization Response to `response_uri`,
+ *   or the Authorization Error Response of a decline or, when the caller asked for it, of a failure; and the
+ *   verifier's answer.
  * - `offer`: resolving the credential offer and the issuer and authorization server metadata.
  * - `federation`: resolving the issuer's OpenID Federation trust chain (entity statements). Report only: whatever it
  *   finds, kept in `Exchange.issuerTrust`, the flow goes on.
@@ -27,6 +35,8 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  * - `other`: requests made during an exchange outside any of the above.
  */
 export type ExchangeStepName =
+  | 'request'
+  | 'presentation'
   | 'offer'
   | 'federation'
   | 'authorization'
@@ -46,7 +56,10 @@ export interface ExchangeRequest {
   headers: Record<string, string>
   body?: string
   encoding?: 'base64'
-  /** The body before medusa encrypted it, when the request was sent as a JWE (credential request encryption). */
+  /**
+   * The body before medusa encrypted it, when the request was sent as a JWE: an encrypted credential request, or the
+   * Authorization Response (or Error Response) of `direct_post.jwt`, as JSON.
+   */
   plaintext?: string
   /** ISO 8601 time the request was sent. */
   at: string
@@ -85,8 +98,17 @@ export interface ExchangeStep {
 export interface ExchangeError {
   name: string
   message: string
-  /** `IssuanceError.response` or `TxCodeRequiredError.txCode`, as plain JSON. */
+  /**
+   * The `response` of the error (IssuanceError, StatusCheckError, PresentationRequestError, PresentationError: the
+   * counterparty's answer) or `TxCodeRequiredError.txCode`, as plain JSON.
+   */
   detail?: unknown
+  /**
+   * For a `verification`: the OpenID4VP 1.0 §8.5 error code of the failure (`errorCode` of PresentationRequestError,
+   * NoMatchingCredentialError or PresentationError), whether or not medusa sent it to the verifier
+   * (`verification.errorResponse` says), or, when the verifier refused the response, the `error` its answer carries.
+   */
+  code?: string
 }
 
 /**
@@ -99,18 +121,36 @@ export interface Exchange {
   status: ExchangeStatus
   startedAt: string
   finishedAt?: string
-  /** The credential issuer URL, once the offer names it; for a `status` exchange, the status list uri. */
+  /**
+   * The credential issuer URL, once the offer names it; for a `status` exchange, the status list uri; for a
+   * `verification`, the verifier's effective client id (`x509_hash:...`), once the request is resolved.
+   */
   counterparty?: string
   /** The credential offer URI as given to `resolveOffer`. */
   offer?: string
+  /** For a `verification`: the authorization request URI as given to `resolveRequest`. */
+  request?: string
   /**
    * Credentials stored during the exchange, even when it failed afterwards; for a `notification` exchange, the
-   * credential it told the issuer about; for a `status` exchange, the credential whose status it checked.
+   * credential it told the issuer about; for a `status` exchange, the credential whose status it checked; for a
+   * `verification`, the credentials presented, set when the presentation is sent, so a refused one still names them.
    */
   credentialIds: string[]
   error?: ExchangeError
   /** For an issuance: what the issuer's OpenID Federation trust chain says of it, once the `federation` step ran. */
   issuerTrust?: IssuerTrust
+  /** For a `verification`: whether the wallet's trust policy trusts the request's signer, once it is resolved. */
+  verifierTrust?: VerifierTrust
+  /**
+   * For a `verification`: the request, the presentation or Error Response and the verifier's answer, decoded (see
+   * VerificationLog), beside the HTTP messages of the steps.
+   */
+  verification?: VerificationLog
+  /**
+   * What the counterparty did against its standard that medusa only warns about, each naming its rule; for a
+   * `verification`, `ResolvedPresentationRequest.warnings`. Absent when there is none.
+   */
+  warnings?: string[]
   steps: ExchangeStep[]
 }
 
