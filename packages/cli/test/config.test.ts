@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ConfigError, DEFAULT_CONFIG, parseConfig } from '../src/config.js'
 import type { Io } from '../src/io.js'
-import { federationAnchorsFrom, loadConfig } from '../src/wallet.js'
+import { federationAnchorsFrom, loadConfig, strictModeFrom } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
 const anchor = {
@@ -22,8 +22,9 @@ describe('config', () => {
       'https://federation.credimi.io',
     ])
     expect(DEFAULT_CONFIG.web.proxyUrl).toBe('https://it.proxy.credimi.io/')
-    // Status is only warned about unless a config or a flag enforces it.
-    expect(DEFAULT_CONFIG.status).toEqual({ enforce: false })
+    // Warnings and errors are shown; strict mode is off, and covers status once turned on.
+    expect(DEFAULT_CONFIG.findings).toEqual({ level: 'warning' })
+    expect(DEFAULT_CONFIG.strict).toEqual({ enabled: false, areas: ['status'] })
   })
 
   it('keeps the default of each section a file leaves out, and replaces a section it gives as a whole', () => {
@@ -31,11 +32,16 @@ describe('config', () => {
     expect(parseConfig({ federation: { trustAnchors: [anchor] } }, DEFAULT_CONFIG)).toEqual({
       federation: { enabled: true, trustAnchors: [anchor] },
       web: DEFAULT_CONFIG.web,
-      status: DEFAULT_CONFIG.status,
+      findings: DEFAULT_CONFIG.findings,
+      strict: DEFAULT_CONFIG.strict,
     })
-    expect(parseConfig({ status: { enforce: true } }, DEFAULT_CONFIG)).toEqual({
+    expect(parseConfig({ strict: { enabled: true, areas: ['trust', 'status', 'trust'] } }, DEFAULT_CONFIG)).toEqual({
       ...DEFAULT_CONFIG,
-      status: { enforce: true },
+      strict: { enabled: true, areas: ['trust', 'status'] },
+    })
+    expect(parseConfig({ findings: { level: 'info' } }, DEFAULT_CONFIG)).toEqual({
+      ...DEFAULT_CONFIG,
+      findings: { level: 'info' },
     })
     expect(parseConfig({ federation: { enabled: false, trustAnchors: [] } }, DEFAULT_CONFIG).federation).toEqual({
       enabled: false,
@@ -55,12 +61,32 @@ describe('config', () => {
       '"federation.trustAnchors[0]": http://anchor.example is not an https URL',
     ],
     [{ web: { proxyUrl: 1 } }, '"web.proxyUrl" must be a string'],
-    [{ status: { enforce: 'yes' } }, '"status.enforce" must be true or false'],
-    [{ status: {} }, '"status.enforce" must be true or false'],
-    [{ status: { enforce: true, strict: true } }, '"status" has an unknown setting "strict"'],
+    [{ findings: 'warning' }, '"findings" must be an object'],
+    [{ findings: {} }, '"findings.level" must be one of "info", "warning", "error"'],
+    [{ findings: { level: 'debug' } }, '"findings.level" must be one of "info", "warning", "error"'],
+    [{ findings: { level: 'info', show: true } }, '"findings" has an unknown setting "show"'],
+    [{ strict: true }, '"strict" must be an object'],
+    [{ strict: { areas: [] } }, '"strict.enabled" must be true or false'],
+    [{ strict: { enabled: true } }, '"strict.areas" must be an array of "status", "trust", "issuance", "presentation"'],
+    [{ strict: { enabled: true, areas: ['federation'] } }, '"strict.areas" must be an array of'],
+    [{ strict: { enabled: true, areas: [], level: 'error' } }, '"strict" has an unknown setting "level"'],
+    // Status enforcement was folded into strict mode; the old section says where it went.
+    [
+      { status: { enforce: true } },
+      '"status" is no longer a setting: status enforcement is strict mode for the area "status"',
+    ],
   ])('refuses %j', (value, message) => {
     expect(() => parseConfig(value, DEFAULT_CONFIG)).toThrow(ConfigError)
     expect(() => parseConfig(value, DEFAULT_CONFIG)).toThrow(message)
+  })
+
+  it('takes strict mode on or off from --strict and --no-strict over the config, its areas from the config', () => {
+    const config = parseConfig({ strict: { enabled: false, areas: ['trust', 'presentation'] } }, DEFAULT_CONFIG)
+    expect(strictModeFrom({}, config)).toEqual({ enabled: false, areas: ['trust', 'presentation'] })
+    expect(strictModeFrom({ strict: true }, config)).toEqual({ enabled: true, areas: ['trust', 'presentation'] })
+    const on = parseConfig({ strict: { enabled: true, areas: ['status'] } }, DEFAULT_CONFIG)
+    expect(strictModeFrom({ strict: false }, on)).toEqual({ enabled: false, areas: ['status'] })
+    expect(strictModeFrom({}, on)).toEqual({ enabled: true, areas: ['status'] })
   })
 
   it('accepts a plain-http anchor with insecure http, and needs every section without a base', () => {
@@ -98,7 +124,8 @@ describe('config file', () => {
     const parsed = (trustAnchors: unknown[]) => ({
       federation: { enabled: true, trustAnchors },
       web: DEFAULT_CONFIG.web,
-      status: DEFAULT_CONFIG.status,
+      findings: DEFAULT_CONFIG.findings,
+      strict: DEFAULT_CONFIG.strict,
     })
     const vars = { MEDUSA_WALLET_DIR: dir }
 
@@ -128,7 +155,8 @@ describe('config file', () => {
     expect(config).toEqual({
       federation: { enabled: true, trustAnchors: [anchor] },
       web: DEFAULT_CONFIG.web,
-      status: DEFAULT_CONFIG.status,
+      findings: DEFAULT_CONFIG.findings,
+      strict: DEFAULT_CONFIG.strict,
     })
   })
 

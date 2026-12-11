@@ -1,6 +1,10 @@
 import {
   describeIssuerTrust,
+  type Finding,
+  type FindingSeverity,
+  formatFinding,
   type IssuerTrust,
+  isFindingShown,
   NoMatchingCredentialError,
   PresentationError,
   PresentationRequestError,
@@ -18,20 +22,22 @@ function toJsonValue(_key: string, value: unknown): unknown {
 
 export const toJson = (value: unknown): string => `${JSON.stringify(value, toJsonValue, 2)}\n`
 
-/** The stderr line for a notification the issuer did not get; the exchange holds its request and answer. */
-export const unnotified = (message: string, exchangeId: string): string =>
-  `warning: the issuer was not notified: ${message} (exchanges show ${exchangeId})\n`
+/**
+ * The stderr lines of the findings the user is shown, those from `level` up, one per finding:
+ * `<severity>: <area>: <message> [<code>] (<spec>)`. Every finding stays in the exchange log, shown or not.
+ */
+export const findingLines = (findings: readonly Finding[], level: FindingSeverity): string =>
+  findings
+    .filter((finding) => isFindingShown(finding, level))
+    .map((finding) => `${formatFinding(finding)}\n`)
+    .join('')
 
 /**
- * The stderr line with what the issuer's federation trust chain says of it, report only; the exchange holds the chain
- * and the federation requests. A trusted chain whose metadata differs from what medusa used says which parameters.
+ * The stderr line with what the issuer's federation trust chain says of it, report only; the exchange holds the chain,
+ * the federation requests and the `trust` findings (a metadata difference among them).
  */
 export function trustNote(trust: IssuerTrust, exchangeId: string): string {
-  const differs =
-    trust.status === 'trusted' && !trust.metadata.matches
-      ? `; the issuer metadata differs from the federation's in ${trust.metadata.differences.join(', ')}`
-      : ''
-  return `trust: ${describeIssuerTrust(trust)}${differs} (exchanges show ${exchangeId})\n`
+  return `trust: ${describeIssuerTrust(trust)} (exchanges show ${exchangeId})\n`
 }
 
 /** The exchange that logged a failure, for `exchanges show`: status checks and presentations name it. */

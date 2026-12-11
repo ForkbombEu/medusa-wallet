@@ -23,7 +23,11 @@
   "web": {
     "proxyUrl": "https://it.proxy.credimi.io/"
   },
-  "status": {
-    "enforce": false
+  "findings": {
+    "level": "warning"
+  },
+  "strict": {
+    "enabled": false,
+    "areas": ["status"]
   }
 }

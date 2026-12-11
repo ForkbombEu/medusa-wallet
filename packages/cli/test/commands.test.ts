@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Exchange } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { exchangeIdsOf, warnUndeleted } from '../src/commands/credentials.js'
+import { exchangeIdsOf, reportUndeleted } from '../src/commands/credentials.js'
 import type { Io } from '../src/io.js'
 import { runCli } from './support/run-cli.js'
 
@@ -134,13 +134,31 @@ describe('exchangeIdsOf', () => {
   })
 })
 
-describe('warnUndeleted', () => {
-  it('warns on stderr for each credential_deleted the issuer did not get, naming its exchange', () => {
+describe('reportUndeleted', () => {
+  it('prints the finding of each credential_deleted the issuer did not get, from its exchange', async () => {
     let stderr = ''
     const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
     const event = 'credential_deleted' as const
-
-    warnUndeleted(io, [
+    const refused: Exchange = {
+      id: 'refused',
+      kind: 'notification',
+      status: 'failed',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      credentialIds: ['cred-2'],
+      steps: [],
+      findings: [
+        {
+          code: 'issuance.notification_failed',
+          severity: 'warning',
+          message: 'the issuer was not notified (credential_deleted): … (HTTP 401)',
+          spec: 'OpenID4VCI 1.0 §11',
+          step: 'notification',
+          area: 'issuance',
+        },
+      ],
+    }
+    const log = { get: async (id: string) => (id === 'refused' ? refused : undefined) }
+    const notifications = [
       undefined,
       { credentialId: 'cred-1', event, exchangeId: 'sent' },
       {
@@ -149,10 +167,14 @@ describe('warnUndeleted', () => {
         exchangeId: 'refused',
         error: { name: 'IssuanceError', message: 'Notification (credential_deleted) failed: … (HTTP 401)' },
       },
-    ])
+    ]
 
+    await reportUndeleted(io, log, notifications, 'warning')
     expect(stderr).toBe(
-      'warning: the issuer was not notified: Notification (credential_deleted) failed: … (HTTP 401) (exchanges show refused)\n',
+      'warning: issuance: the issuer was not notified (credential_deleted): … (HTTP 401) [issuance.notification_failed] (OpenID4VCI 1.0 §11)\n',
     )
+    stderr = ''
+    await reportUndeleted(io, log, notifications, 'error')
+    expect(stderr).toBe('')
   })
 })
