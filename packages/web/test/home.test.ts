@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import Home from '../src/components/Home.svelte'
 import type { HomeTab } from '../src/lib/route.js'
-import { credential, exchange, stubWallet } from './support.js'
+import { credential, exchange, stubWallet, verification } from './support.js'
 
 const cells = (row: HTMLElement) =>
   within(row)
@@ -48,14 +48,13 @@ beforeEach(() => {
 })
 
 describe('Home', () => {
-  it('says what the wallet does, with a way to receive and verification marked as coming', async () => {
+  it('says what the wallet does, with a way to receive and a way to verify', async () => {
     setup()
     expect(screen.getByRole('heading', { level: 1, name: 'Get a credential or verify it' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Receive a credential' }).getAttribute('href')).toBe('#/receive')
     const verify = screen.getByRole('link', { name: 'Verify' })
     expect(verify.getAttribute('href')).toBe('#/verify')
-    expect(verify.getAttribute('aria-describedby')).toBe('verify-soon')
-    expect(document.getElementById('verify-soon')?.textContent).toMatch(/OpenID4VP is coming soon/)
+    expect(screen.queryByText(/coming soon/)).toBeNull()
     expect(screen.getByText(/failures included/)).toBeTruthy()
     expect(screen.getByText('Supported').nextElementSibling?.textContent).toBe('OpenID4VCI and OpenID4VP')
     expect(screen.queryByRole('heading', { level: 2, name: 'Exchanges' })).toBeNull()
@@ -91,12 +90,50 @@ describe('Home', () => {
     expect(document.activeElement?.id).toBe('tab-issuances')
   })
 
-  it('says verification is coming on the Verifications tab', async () => {
+  it('says there is no verification yet on the Verifications tab, with a way to verify', async () => {
     setup('verifications')
     expect(screen.getByRole('tab', { name: /Verifications/ }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText('No verifications yet')).toBeTruthy()
-    expect(screen.getByText(/OpenID4VP is coming. Its log will show here/)).toBeTruthy()
+    expect(await screen.findByText('No verifications yet')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Verify a credential' }).getAttribute('href')).toBe('#/verify')
     expect(document.getElementById('panel-issuances')?.hidden).toBe(true)
+  })
+
+  it('lists verifications newest first: verifier, what was presented, date, status and log', async () => {
+    const wallet = stubWallet()
+    wallet.stub.list.mockResolvedValue([credential()])
+    wallet.stub.exchanges.list.mockResolvedValue([
+      exchange(),
+      verification(),
+      verification({
+        id: 'vp-2',
+        status: 'failed',
+        startedAt: new Date(2026, 5, 2, 9, 0).toISOString(),
+        counterparty: 'redirect_uri:https://other.example/response',
+        credentialIds: [],
+      }),
+    ])
+    render(Home, { tab: 'verifications', getWallet: wallet.getWallet })
+
+    const table = await screen.findByRole('table', { name: 'Verifications' })
+    const [, failed, presented] = within(table).getAllByRole('row') as HTMLElement[]
+    expect(cells(failed as HTMLElement).slice(0, 4)).toEqual([
+      'redirect_uri:https://other.example/response',
+      'None',
+      '02 Jun 2026, 09:00',
+      'Failed',
+    ])
+    expect(cells(presented as HTMLElement).slice(0, 2)).toEqual(['x509_hash:verifier-hash', 'urn:eudi:pid:1'])
+    expect(
+      within(presented as HTMLElement)
+        .getByRole('link', { name: 'urn:eudi:pid:1' })
+        .getAttribute('href'),
+    ).toBe('#/credentials/cred-1')
+    expect(
+      within(presented as HTMLElement)
+        .getByRole('link', { name: /^Log of x509_hash:verifier-hash/ })
+        .getAttribute('href'),
+    ).toBe('#/verifications/vp-1/log')
+    expect(screen.getByRole('tab', { name: /Verifications/ }).textContent?.replace(/\s+/g, '')).toBe('Verifications2')
   })
 
   it('lists issuances newest first, failed ones and credentials stored before the log included', async () => {

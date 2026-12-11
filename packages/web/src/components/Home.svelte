@@ -1,6 +1,8 @@
 <script lang="ts">
 import type { Credential, Exchange, IssuerNotification } from '@medusa-wallet/core'
-import { issuanceRows } from '../lib/exchanges.js'
+import { issuanceRows, STATUS_LABELS } from '../lib/exchanges.js'
+import { formatDateTime } from '../lib/format.js'
+import { verificationRows } from '../lib/presentation.js'
 import { type HomeTab, links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import ErrorAlert from './ErrorAlert.svelte'
@@ -41,7 +43,7 @@ $effect(() => {
 })
 
 const rows = $derived(exchanges && credentials ? issuanceRows(exchanges, credentials) : undefined)
-const verifications = $derived(exchanges?.filter((exchange) => exchange.kind === 'verification'))
+const verifications = $derived(exchanges && credentials ? verificationRows(exchanges, credentials) : undefined)
 
 const tabs = [
   { id: 'issuances', label: 'Issuances', href: links.issuances },
@@ -68,14 +70,11 @@ function onkeydown(event: KeyboardEvent) {
 
 <PageHero
   title="Get a credential or verify it"
-  description="Receive credentials from any OpenID4VCI issuer, take each one apart, and keep every request and answer of the exchange, failures included."
+  description="Receive credentials from any OpenID4VCI issuer, present them to OpenID4VP verifiers, take each one apart, and keep every request and answer, failures included."
 >
   {#snippet actions()}
     <a class="btn btn-lg btn-on-primary" href={links.receive}>Receive a credential</a>
-    <a class="btn btn-lg btn-outline-on-primary" href={links.verify} aria-describedby="verify-soon">Verify</a>
-  {/snippet}
-  {#snippet meta()}
-    <span id="verify-soon">Verifying with OpenID4VP is coming soon.</span>
+    <a class="btn btn-lg btn-outline-on-primary" href={links.verify}>Verify</a>
   {/snippet}
   {#snippet flow()}
     <li class="hero-flow-issuer">
@@ -156,14 +155,51 @@ function onkeydown(event: KeyboardEvent) {
     </div>
 
     <div role="tabpanel" id="panel-verifications" aria-labelledby="tab-verifications" hidden={tab !== 'verifications'}>
-      <!-- DESIGN.md section 9: both empty-state illustrations are unusable (hitl-0004), so copy carries the state. -->
-      <div class="empty-state">
-        <h3 class="subsection-heading">No verifications yet</h3>
-        <p class="muted">
-          Presenting credentials to a verifier with OpenID4VP is coming. Its log will show here, request by request.
-        </p>
-        <a class="btn btn-lg btn-primary" href={links.receive}>Receive a credential</a>
-      </div>
+      {#if verifications && verifications.length > 0}
+        <div class="test-table-wrap">
+          <table class="test-table">
+            <caption class="sr-only">Verifications</caption>
+            <thead>
+              <tr>
+                <th scope="col">Verifier</th><th scope="col">Presented</th><th scope="col">Date</th>
+                <th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each verifications as row (row.exchange.id)}
+                <tr>
+                  <td class="test-name data cell-wrap">{row.verifier}</td>
+                  <td class="data cell-wrap">
+                    {#each row.items as item, index (index)}
+                      {#if item.href}<a class="row-item" href={item.href}>{item.label}</a>{:else}<span class="row-item">{item.label}</span>{/if}
+                    {:else}
+                      <span class="muted">None</span>
+                    {/each}
+                  </td>
+                  <td class="data cell-fit">{formatDateTime(row.date)}</td>
+                  <td class="cell-fit"><span class="status-chip status-{row.status}">{STATUS_LABELS[row.status]}</span></td>
+                  <td class="cell-fit">
+                    <a
+                      class="btn btn-sm btn-outline"
+                      href={links.log(row.exchange.kind, row.exchange.id)}
+                      aria-label="Log of {row.verifier}, {formatDateTime(row.date)}">Log</a
+                    >
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else if verifications}
+        <!-- DESIGN.md section 9: both empty-state illustrations are unusable (hitl-0004), so copy carries the state. -->
+        <div class="empty-state">
+          <h3 class="subsection-heading">No verifications yet</h3>
+          <p class="muted">Present a credential to a verifier and the exchange shows up here, with its log.</p>
+          <a class="btn btn-lg btn-primary" href={links.verify}>Verify a credential</a>
+        </div>
+      {:else if !error}
+        <p class="muted" role="status"><Spinner />Loading verifications…</p>
+      {/if}
     </div>
   </div>
 </section>

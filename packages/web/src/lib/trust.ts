@@ -1,4 +1,4 @@
-import type { IssuerTrust } from '@medusa-wallet/core'
+import type { IssuerTrust, VerifierTrust } from '@medusa-wallet/core'
 
 export interface TrustView {
   variant: 'success' | 'warning' | 'info'
@@ -40,4 +40,29 @@ export function trustView(trust: IssuerTrust): TrustView {
     }
   }
   return { variant: 'warning', title: 'Issuer trust chain invalid', detail: `${sentence(trust.reason)} ${REPORT_ONLY}` }
+}
+
+const VERIFIER_REPORT_ONLY = 'The wallet presents to the verifier either way: verifier trust is report only.'
+
+/** How an alert shows whether the trust policy trusts whoever signed a presentation request. */
+export function verifierTrustView(trust: VerifierTrust): TrustView {
+  if (trust.status === 'trusted') {
+    return {
+      variant: 'success',
+      title: `Verifier trusted via ${trust.anchor}`,
+      detail: 'The request is signed with a certificate chain that verifies up to a certificate the wallet pins.',
+    }
+  }
+  if (trust.status === 'unknown') {
+    return {
+      variant: 'info',
+      title: 'Verifier not trusted',
+      detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
+    }
+  }
+  return {
+    variant: 'warning',
+    title: 'Verifier trust not checked',
+    detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
+  }
 }

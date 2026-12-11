@@ -1,0 +1,316 @@
+import {
+  MedusaError,
+  NoMatchingCredentialError,
+  PresentationError,
+  PresentationRequestError,
+  type ResolvedPresentationRequest,
+} from '@medusa-wallet/core'
+import { render, screen, within } from '@testing-library/svelte'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import Verify from '../src/components/Verify.svelte'
+import { credential, declineResult, presentationRequest, presentationResult, stubWallet } from './support.js'
+
+const REQUEST_URI =
+  'openid4vp://?client_id=x509_hash%3Averifier-hash&request_uri=https%3A%2F%2Fverifier.example%2Frequest%2F1'
+
+function setup(
+  request: ResolvedPresentationRequest = presentationRequest(),
+  proxyUrl = 'https://it.proxy.credimi.io/',
+) {
+  const wallet = stubWallet()
+  wallet.stub.resolveRequest.mockResolvedValue(request)
+  wallet.stub.list.mockResolvedValue([credential()])
+  render(Verify, { getWallet: wallet.getWallet, proxyUrl })
+  return { ...wallet, request }
+}
+
+/** Pastes the request and resolves it; resolves once the verifier shows (or the resolution failed). */
+async function resolve(options: { notify?: boolean } = {}) {
+  const user = userEvent.setup()
+  await user.click(screen.getByLabelText('Request deeplink'))
+  await user.paste(REQUEST_URI)
+  if (options.notify) await user.click(screen.getByRole('switch', { name: 'Tell the verifier when something fails' }))
+  await user.click(screen.getByRole('button', { name: 'Resolve' }))
+  await screen.findByRole('heading', { level: 2, name: 'Verifier' }).catch(() => screen.findByRole('alert'))
+  return user
+}
+
+const kv = (term: string) => screen.getByText(term, { selector: 'dt' }).nextElementSibling?.textContent?.trim()
+
+/** The PID request with two candidates for `pid`: `cred-2`, stored last, first. */
+function twoCandidates() {
+  return presentationRequest({
+    matches: {
+      pid: [
+        { credentialId: 'cred-2', disclosedPaths: [['given_name']] },
+        { credentialId: 'cred-1', disclosedPaths: [['given_name']] },
+      ],
+    },
+  })
+}
+
+describe('Verify', () => {
+  it('asks for a request, with telling the verifier about failures off until switched on', () => {
+    setup()
+    expect((screen.getByRole('button', { name: 'Resolve' }) as HTMLButtonElement).disabled).toBe(true)
+    const notify = screen.getByRole('switch', { name: 'Tell the verifier when something fails' }) as HTMLInputElement
+    expect(notify.checked).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
+  })
+
+  it('shows the verifier and what it asks for once the request resolves', async () => {
+    const { stub } = setup()
+    await resolve()
+
+    expect(stub.resolveRequest).toHaveBeenCalledWith(REQUEST_URI, {})
+    expect(kv('Client id')).toBe('x509_hash:verifier-hash')
+    expect(kv('Client id prefix')).toBe('x509_hash')
+    expect(kv('Signer')).toBe('x5c · ES256')
+    expect(kv('Delivery')).toBe('By reference, GET')
+    expect(kv('Response mode')).toBe('direct_post.jwt')
+    expect(kv('Response URI')).toBe('https://verifier.example/response')
+    const trust = screen.getByText('Verifier not trusted').closest('.alert') as HTMLElement
+    expect(trust.classList.contains('alert-info')).toBe(true)
+    expect(within(trust).getByText(/The trust policy is presented-chain\. .*report only\./)).toBeTruthy()
+    const chain = screen.getByRole('list', { name: 'Certificate chain, leaf first' })
+    expect(chain.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'CN=verifier.example, issued by CN=verifier.example, valid 01/01/2026 to 01/01/2028, DNS verifier.example',
+    )
+
+    const query = screen.getByRole('group', { name: 'pid' })
+    expect(within(query).getByText('SD-JWT VC · urn:eudi:pid:1')).toBeTruthy()
+    expect(
+      within(query)
+        .getByText(/^Asks for/)
+        .textContent?.replace(/\s+/g, ' ')
+        .trim(),
+    ).toBe('Asks for given_name')
+    expect(
+      within(query)
+        .getByRole('link', { name: /^urn:eudi:pid:1 · SD-JWT VC · stored / })
+        .getAttribute('href'),
+    ).toBe('#/credentials/cred-1')
+    const table = within(query).getByRole('table', { name: 'Claims to disclose for pid' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((row) => within(row).getAllByRole('cell')[0]?.textContent)).toEqual([
+      'given_name',
+      'address',
+      'nationalities',
+      'portrait',
+    ])
+    expect(within(rows[0] as HTMLElement).getByText('Ada')).toBeTruthy()
+    expect(within(rows[0] as HTMLElement).getByText('Requested')).toBeTruthy()
+    expect(within(rows[0] as HTMLElement).queryByRole('switch')).toBeNull()
+    const extra = within(rows[1] as HTMLElement).getByRole('switch', { name: 'Disclose address for pid' })
+    expect((extra as HTMLInputElement).checked).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows what the request was warned about', async () => {
+    setup(presentationRequest({ warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'] }))
+    await resolve()
+    const alert = screen.getByText('1 warning').closest('.alert') as HTMLElement
+    expect(alert.classList.contains('alert-warning')).toBe(true)
+    expect(within(alert).getByText(/no wallet_metadata sent/)).toBeTruthy()
+  })
+
+  it('shares the default choice: the first candidate with the requested claims', async () => {
+    const { stub, request } = setup()
+    stub.present.mockResolvedValue(presentationResult({ redirectUri: 'https://verifier.example/done?session=1' }))
+    const user = await resolve()
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+
+    const success = await screen.findByText('Presented to the verifier')
+    expect(stub.present).toHaveBeenCalledWith(request, {
+      choice: { credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name']] } } },
+    })
+    const alert = success.closest('.alert') as HTMLElement
+    expect(within(alert).getByText(/accepted 1 credential, answering/)).toBeTruthy()
+    // The redirect is shown, never followed.
+    expect(within(alert).getByText('https://verifier.example/done?session=1')).toBeTruthy()
+    expect(within(alert).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-1/log',
+    )
+    expect(within(alert).getByRole('link', { name: 'See all verifications ↗' }).getAttribute('href')).toBe(
+      '#/verifications',
+    )
+    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Decline' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shares the credential picked and the claims switched on besides the requested ones', async () => {
+    const { stub, request } = setup(twoCandidates())
+    stub.list.mockResolvedValue([
+      credential(),
+      credential({
+        id: 'cred-2',
+        claims: { given_name: 'Grace', family_name: 'Hopper' },
+        storedAt: new Date(2026, 5, 1),
+      }),
+    ])
+    stub.present.mockResolvedValue(presentationResult())
+    const user = await resolve()
+
+    const picker = screen.getByRole('combobox', { name: 'Credential for pid' }) as HTMLSelectElement
+    expect(picker.value).toBe('cred-2')
+    await user.click(screen.getByRole('switch', { name: 'Disclose family_name for pid' }))
+    // Picking another credential starts over from its requested claims.
+    await user.selectOptions(picker, 'cred-1')
+    expect(screen.queryByRole('switch', { name: 'Disclose family_name for pid' })).toBeNull()
+    await user.click(screen.getByRole('switch', { name: 'Disclose nationalities for pid' }))
+    await user.click(screen.getByRole('switch', { name: 'Disclose address for pid' }))
+    await user.click(screen.getByRole('switch', { name: 'Disclose nationalities for pid' }))
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+
+    await screen.findByText('Presented to the verifier')
+    expect(stub.present).toHaveBeenCalledWith(request, {
+      choice: { credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name'], ['address']] } } },
+    })
+  })
+
+  it('declines with the error code and description chosen', async () => {
+    const { stub, request } = setup()
+    stub.decline.mockResolvedValue(
+      declineResult({
+        error: 'invalid_request',
+        verifierResponse: { status: 200, body: { status: 'error_received' } },
+      }),
+    )
+    const user = await resolve()
+    await user.click(screen.getByText('Decline options'))
+    const code = screen.getByRole('combobox', { name: 'Error code' }) as HTMLSelectElement
+    expect(code.value).toBe('access_denied')
+    expect([...code.options].map((option) => option.value)).toContain('invalid_transaction_data')
+    await user.selectOptions(code, 'invalid_request')
+    await user.type(screen.getByRole('textbox', { name: 'Error description' }), 'Not today')
+    await user.click(screen.getByRole('button', { name: 'Decline' }))
+
+    const declined = (await screen.findByText('Request declined')).closest('.alert') as HTMLElement
+    expect(stub.decline).toHaveBeenCalledWith(request, { error: 'invalid_request', errorDescription: 'Not today' })
+    expect(stub.present).not.toHaveBeenCalled()
+    expect(within(declined).getByRole('group', { name: 'Verifier response' }).textContent).toContain('error_received')
+    expect(within(declined).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-2/log',
+    )
+  })
+
+  it('declines with access_denied by default', async () => {
+    const { stub, request } = setup()
+    stub.decline.mockResolvedValue(declineResult())
+    const user = await resolve()
+    await user.click(screen.getByRole('button', { name: 'Decline' }))
+    await screen.findByText('Request declined')
+    expect(stub.decline).toHaveBeenCalledWith(request, { error: 'access_denied' })
+  })
+
+  it('passes the consent to tell the verifier about failures to resolving and presenting', async () => {
+    const { stub, request } = setup()
+    stub.present.mockResolvedValue(presentationResult())
+    const user = await resolve({ notify: true })
+    expect(stub.resolveRequest).toHaveBeenCalledWith(REQUEST_URI, { notifyVerifier: true })
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+    await screen.findByText('Presented to the verifier')
+    expect(stub.present).toHaveBeenCalledWith(request, {
+      choice: { credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name']] } } },
+      notifyVerifier: true,
+    })
+  })
+
+  it('reports a query nothing matches, and lets core refuse it, telling the verifier when asked', async () => {
+    const { stub, request } = setup(
+      presentationRequest({
+        matches: { pid: [] },
+        unmatched: [{ queryId: 'pid', reasons: ['cred-1 has no claim family_name'] }],
+      }),
+    )
+    stub.present.mockRejectedValue(
+      new NoMatchingCredentialError(['pid'], {
+        exchangeId: 'vp-7',
+        sentErrorResponse: { error: 'access_denied', verifierResponse: { status: 200, body: {} } },
+      }),
+    )
+    const user = await resolve({ notify: true })
+
+    expect(screen.getByText('No credential for pid').closest('.alert')?.textContent).toMatch(/telling the verifier/)
+    const query = screen.getByRole('group', { name: 'pid' })
+    expect(within(query).getByText('No credential in this wallet satisfies this query.')).toBeTruthy()
+    expect(within(query).getByRole('list', { name: 'Why pid matches nothing' }).textContent).toContain(
+      'cred-1 has no claim family_name',
+    )
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(stub.present).toHaveBeenCalledWith(request, { notifyVerifier: true })
+    expect(within(alert).getByText('NoMatchingCredentialError')).toBeTruthy()
+    expect(within(alert).getByText('access_denied', { selector: '.data' })).toBeTruthy()
+    expect(within(alert).getByText('The wallet sent access_denied to the verifier, which answered 200.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-7/log',
+    )
+  })
+
+  it('shows a request that fails to resolve with its error code, the answer and the exchange log', async () => {
+    const { stub } = setup()
+    stub.resolveRequest.mockRejectedValue(
+      new PresentationRequestError('The request_uri answered HTTP 404', 'invalid_request', {
+        exchangeId: 'vp-9',
+        response: { error: 'not_found' },
+        sentErrorResponse: { error: 'invalid_request', failure: 'no response_uri known' },
+      }),
+    )
+    await resolve({ notify: true })
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('PresentationRequestError')).toBeTruthy()
+    expect(within(alert).getByText('The request_uri answered HTTP 404')).toBeTruthy()
+    expect(within(alert).getByText('invalid_request', { selector: '.data' })).toBeTruthy()
+    expect(
+      within(alert).getByText(
+        'The wallet tried to send invalid_request to the verifier, and failed: no response_uri known',
+      ),
+    ).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Verifier response' }).textContent).toContain('not_found')
+    expect(screen.getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-9/log',
+    )
+    expect(screen.queryByRole('heading', { level: 2, name: 'Verifier' })).toBeNull()
+  })
+
+  it('shows a refused presentation with what the verifier answered', async () => {
+    const { stub } = setup()
+    stub.present.mockRejectedValue(
+      new PresentationError(
+        'The verifier refused the presentation (HTTP 400)',
+        { status: 400, body: { error: 'invalid_request', error_description: 'nonce mismatch' } },
+        { exchangeId: 'vp-3' },
+      ),
+    )
+    const user = await resolve()
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('PresentationError')).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Verifier response' }).textContent).toContain('nonce mismatch')
+    expect(within(alert).queryByText(/Error code/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-3/log',
+    )
+    // The request stays: the user may decline it instead.
+    expect((screen.getByRole('button', { name: 'Decline' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('shows any other failure without a log link', async () => {
+    const { stub } = setup()
+    stub.resolveRequest.mockRejectedValue(new MedusaError('OpenID4VP presentation is not implemented yet'))
+    await resolve()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('OpenID4VP presentation is not implemented yet')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'See the exchange log ↗' })).toBeNull()
+  })
+
+  it('says requests go direct without a proxy', () => {
+    setup(presentationRequest(), '')
+    expect(screen.getByText('Requests go direct')).toBeTruthy()
+  })
+})
