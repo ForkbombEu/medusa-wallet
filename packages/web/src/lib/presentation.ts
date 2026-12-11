@@ -1,0 +1,202 @@
+import {
+  type ClaimPath,
+  type ClaimsPathPointer,
+  type Credential,
+  type Exchange,
+  type ExchangeStatus,
+  NoMatchingCredentialError,
+  type PresentationChoice,
+  PresentationError,
+  type PresentationErrorCode,
+  type PresentationQuery,
+  type PresentationRequestDelivery,
+  PresentationRequestError,
+  type ResolvedPresentationRequest,
+  type SentErrorResponse,
+} from '@medusa-wallet/core'
+import { formatDateTime, formatLabel } from './format.js'
+import { links } from './route.js'
+
+/** What a query asks for: its SD-JWT VC types or its mdoc doctype, as the verifier sent them. */
+export function queryType(query: PresentationQuery): string | undefined {
+  const { vct_values: vcts, doctype_value: doctype } = query.meta ?? {}
+  if (Array.isArray(vcts) && vcts.length > 0) return vcts.map(String).join(', ')
+  if (typeof doctype === 'string') return doctype
+  return undefined
+}
+
+/** A query's heading line: its format and type, e.g. `SD-JWT VC · urn:eudi:pid:1`. */
+export function describeQuery(query: PresentationQuery): string {
+  const type = queryType(query)
+  const format = formatLabel(query.format)
+  return type ? `${format} · ${type}` : format
+}
+
+/**
+ * A claim path as text: dotted keys with `[n]` positions and `[*]` for every element (SD-JWT VC), or
+ * `namespace / element` for an mdoc, whose namespaces hold dots.
+ */
+export function pathLabel(path: ClaimsPathPointer, format: string): string {
+  if (format === 'mso_mdoc') return path.map(String).join(' / ')
+  return path.reduce<string>((label, part) => {
+    if (part === null) return `${label}[*]`
+    if (typeof part === 'number') return `${label}[${part}]`
+    return label === '' ? part : `${label}.${part}`
+  }, '')
+}
+
+export const samePath = (a: ClaimsPathPointer, b: ClaimsPathPointer) =>
+  a.length === b.length && a.every((part, index) => part === b[index])
+
+/** The value a path points at in a credential's claims; undefined when it has none. */
+export function claimAt(claims: unknown, path: ClaimPath): unknown {
+  let value = claims
+  for (const part of path) {
+    if (value === null || typeof value !== 'object') return undefined
+    value = (value as Record<string | number, unknown>)[part]
+  }
+  return value
+}
+
+/** One claim the user can see in a query's disclosure: the minimum is disclosed always, the rest on request. */
+export interface DisclosureOption {
+  path: ClaimPath
+  /** Stable key of the path, for the switches and the `extra` lists. */
+  key: string
+  label: string
+  /** In the candidate's minimum disclosure: the request needs it, so it cannot be switched off. */
+  required: boolean
+}
+
+export const pathKey = (path: ClaimPath) => JSON.stringify(path)
+
+/**
+ * The claims a query's chosen credential can disclose: the candidate's minimum (`disclosedPaths`, which covers a claim
+ * set of the query) first, locked on, then every other top-level claim of the credential (for an mdoc each element of
+ * each namespace), which the user may add. A path stands for everything below it.
+ */
+export function disclosureOptions(
+  minimum: ClaimPath[],
+  credential: Pick<Credential, 'format' | 'claims'> | undefined,
+): DisclosureOption[] {
+  const format = credential?.format ?? 'dc+sd-jwt'
+  const options: DisclosureOption[] = minimum.map((path) => ({
+    path,
+    key: pathKey(path),
+    label: pathLabel(path, format),
+    required: true,
+  }))
+  if (!credential) return options
+  const paths: ClaimPath[] =
+    format === 'mso_mdoc'
+      ? Object.entries(credential.claims).flatMap(([namespace, elements]) =>
+          typeof elements === 'object' && elements !== null
+            ? Object.keys(elements).map((element) => [namespace, element])
+            : [],
+        )
+      : Object.keys(credential.claims).map((key) => [key])
+  for (const path of paths) {
+    if (minimum.some((required) => samePath(required, path))) continue
+    options.push({ path, key: pathKey(path), label: pathLabel(path, format), required: false })
+  }
+  return options
+}
+
+/** What the user picked for one query: a candidate, and the claims added to its minimum disclosure. */
+export interface QueryPick {
+  credentialId: string
+  /** `pathKey`s of the extra claims switched on. */
+  extra: string[]
+}
+
+/**
+ * The choice to present: for each picked query, its credential and the candidate's minimum disclosure plus the extra
+ * claims switched on, in the order the credential lists them.
+ */
+export function buildChoice(
+  request: ResolvedPresentationRequest,
+  picks: Record<string, QueryPick>,
+  credentials: ReadonlyMap<string, Pick<Credential, 'format' | 'claims'>>,
+): PresentationChoice {
+  const choice: PresentationChoice = { credentials: {} }
+  for (const [queryId, pick] of Object.entries(picks)) {
+    const candidate = request.matches[queryId]?.find((match) => match.credentialId === pick.credentialId)
+    if (!candidate) continue
+    const options = disclosureOptions(candidate.disclosedPaths, credentials.get(pick.credentialId))
+    const extra = options.filter((option) => !option.required && pick.extra.includes(option.key))
+    choice.credentials[queryId] = {
+      credentialId: pick.credentialId,
+      disclosedPaths: [...candidate.disclosedPaths, ...extra.map((option) => option.path)],
+    }
+  }
+  return choice
+}
+
+/** How the request reached the wallet, in words. */
+export function deliveryLabel(delivery: PresentationRequestDelivery): string {
+  if (delivery.type === 'plain') return 'Plain, unsigned'
+  if (delivery.type === 'by_value') return 'By value'
+  return `By reference, ${delivery.requestUriMethod.toUpperCase()}`
+}
+
+/** A candidate as the picker names it: type, format and when it was stored; its id when the wallet lists no such credential. */
+export function candidateLabel(credential: Credential | undefined, credentialId: string): string {
+  if (!credential) return credentialId
+  return `${credential.type} · ${formatLabel(credential.format)} · stored ${formatDateTime(credential.storedAt)}`
+}
+
+/** What a presentation failure carries besides its message: the §8.5 code, the exchange, and what the verifier was told. */
+export interface PresentationFailure {
+  errorCode: PresentationErrorCode | undefined
+  exchangeId: string | undefined
+  sentErrorResponse: SentErrorResponse | undefined
+}
+
+export function presentationFailure(error: unknown): PresentationFailure | undefined {
+  if (
+    error instanceof PresentationRequestError ||
+    error instanceof PresentationError ||
+    error instanceof NoMatchingCredentialError
+  ) {
+    return { errorCode: error.errorCode, exchangeId: error.exchangeId, sentErrorResponse: error.sentErrorResponse }
+  }
+  return undefined
+}
+
+/** One line on the Error Response sent with `notifyVerifier`: what was sent and how the verifier took it. */
+export function describeSentErrorResponse(sent: SentErrorResponse): string {
+  const answer = sent.verifierResponse ? `, which answered ${sent.verifierResponse.status}` : ''
+  return sent.failure
+    ? `The wallet tried to send ${sent.error} to the verifier${answer}, and failed: ${sent.failure}`
+    : `The wallet sent ${sent.error} to the verifier${answer}.`
+}
+
+/** A row of the Verifications tab. */
+export interface VerificationRow {
+  exchange: Exchange
+  verifier: string
+  /** The credentials presented, linked when the wallet still holds them. */
+  items: { label: string; href: string | undefined }[]
+  date: Date
+  status: ExchangeStatus
+}
+
+/** Every `verification` exchange, newest first, naming the credentials it presented. */
+export function verificationRows(exchanges: Exchange[], credentials: Credential[]): VerificationRow[] {
+  const byId = new Map(credentials.map((credential) => [credential.id, credential]))
+  return exchanges
+    .filter((exchange) => exchange.kind === 'verification')
+    .map((exchange) => ({
+      exchange,
+      verifier: exchange.counterparty ?? '—',
+      items: exchange.credentialIds.map((id) => {
+        const credential = byId.get(id)
+        return credential
+          ? { label: credential.type, href: links.credential(id) }
+          : { label: 'Deleted credential', href: undefined }
+      }),
+      date: new Date(exchange.startedAt),
+      status: exchange.status,
+    }))
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+}

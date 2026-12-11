@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ExchangeLog from '../src/components/ExchangeLog.svelte'
 import IssuanceDetail from '../src/components/IssuanceDetail.svelte'
-import { exchange, message, stubWallet } from './support.js'
+import { exchange, message, stubWallet, verification } from './support.js'
 
 const at = (ms: number) => new Date(Date.UTC(2026, 4, 20, 12, 32, 0, ms)).toISOString()
 
@@ -400,6 +400,43 @@ describe('ExchangeLog', () => {
       '#/issuances/ex-9',
     )
     expect(screen.queryByRole('link', { name: 'See the credential' })).toBeNull()
+  })
+
+  it('shows a verification: the request with the verifier trust and warnings, then the presentation', async () => {
+    setup(verification({ warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'] }))
+
+    await screen.findByRole('heading', { level: 2, name: 'Presentation' })
+    const steps = screen.getAllByRole('heading', { level: 2 })
+    expect(steps.map((step) => step.textContent)).toEqual(['Presentation request', 'Presentation'])
+    const request = (steps[0] as HTMLElement).closest('section') as HTMLElement
+    const trust = within(request).getByText('Verifier not trusted').closest('.alert') as HTMLElement
+    expect(trust.classList.contains('alert-info')).toBe(true)
+    expect(
+      within(trust).getByText(
+        'The trust policy is presented-chain. The wallet presents to the verifier either way: verifier trust is report only.',
+      ),
+    ).toBeTruthy()
+    const warnings = within(request).getByText('1 warning').closest('.alert') as HTMLElement
+    expect(within(warnings).getByText(/no wallet_metadata sent/)).toBeTruthy()
+    expect(screen.getByText(/Everything the wallet sent to x509_hash:verifier-hash/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'See the credential' }).getAttribute('href')).toBe('#/credentials/cred-1')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a refused presentation with what the verifier answered', async () => {
+    setup(
+      verification({
+        status: 'failed',
+        error: {
+          name: 'PresentationError',
+          message: 'The verifier refused the presentation (HTTP 400)',
+          detail: { status: 400, body: { error: 'invalid_request' } },
+        },
+      }),
+    )
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('PresentationError')).toBeTruthy()
+    expect(within(alert).getByRole('group', { name: 'Verifier response' }).textContent).toContain('invalid_request')
   })
 
   it('says so when the exchange is gone', async () => {
