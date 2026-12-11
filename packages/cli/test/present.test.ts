@@ -1,6 +1,7 @@
 import {
   type DeclineOptions,
   type DeclineResult,
+  type Finding,
   IssuanceError,
   NoMatchingCredentialError,
   type Presentation,
@@ -215,7 +216,7 @@ describe('present choice', () => {
 })
 
 describe('present output', () => {
-  it('names the verifier, its trust and every warning', () => {
+  it('names the verifier, its trust and every finding from the level up', () => {
     expect(verifierNote(request())).toBe(
       `verifier: ${CLIENT_ID} (x509_hash): not trusted: the trust policy is presented-chain\n`,
     )
@@ -238,7 +239,10 @@ describe('present output', () => {
     })
     expect(verifierNote(trusted)).toBe(
       'verifier: x509_san_dns:verifier.medusa.test (x509_san_dns): trusted via CN=Root\n' +
-        'warning: request_uri_method=post: no wallet_metadata sent\n',
+        'warning: presentation: request_uri_method=post: no wallet_metadata sent [vp.request.request_uri_post] (OpenID4VP 1.0 §5.10)\n',
+    )
+    expect(verifierNote(trusted, 'error')).toBe(
+      'verifier: x509_san_dns:verifier.medusa.test (x509_san_dns): trusted via CN=Root\n',
     )
   })
 
@@ -342,6 +346,32 @@ describe('present against core', () => {
       ['present', { notifyVerifier: false }],
     ])
     expect(io.err).toBe(verifierNote(request()))
+  })
+
+  it('prints what presenting found after what the request was found with, from the level up', async () => {
+    const found = (code: string, severity: Finding['severity'], message: string): Finding => ({
+      code,
+      severity,
+      message,
+      step: 'presentation',
+      area: 'presentation',
+    })
+    const requestFinding = found('vp.request.x', 'warning', 'in the request')
+    const resolved = request({ findings: [requestFinding] })
+    const { presentation, presented } = fakePresentation(resolved)
+    presented.findings = [
+      requestFinding,
+      found('vp.response.y', 'info', 'a fact'),
+      found('vp.response.z', 'warning', 'odd'),
+    ]
+    const io = capturingIo()
+    await answerRequest(io, presentation, uri, presentAction({}), false)
+    expect(io.err).toBe(`${verifierNote(resolved)}warning: presentation: odd [vp.response.z]\n`)
+    const all = capturingIo()
+    await answerRequest(all, presentation, uri, presentAction({}), false, 'info')
+    expect(all.err).toBe(
+      `${verifierNote(resolved, 'info')}info: presentation: a fact [vp.response.y]\nwarning: presentation: odd [vp.response.z]\n`,
+    )
   })
 
   it('presents the choice the flags make, telling the verifier of a failure when asked', async () => {

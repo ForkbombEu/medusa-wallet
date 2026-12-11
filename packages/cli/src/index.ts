@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { IssuanceError, MedusaError, StatusCheckError } from '@medusa-wallet/core'
+import { formatFinding, IssuanceError, MedusaError, StatusCheckError, StrictModeError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
@@ -32,10 +32,10 @@ export function createProgram(io: Io = processIo): Command {
     )
     .option('--no-federation', 'skip the issuer federation trust check')
     .option(
-      '--enforce-status',
-      'enforce credential status as the Token Status List draft has a relying party do: refuse a credential whose status is not VALID or whose status list breaks a MUST, on receipt and on check (default: config status.enforce, else off: warn only)',
+      '--strict',
+      `strict mode: refuse a flow for an error finding of the config's strict.areas (by default ${DEFAULT_CONFIG.strict.areas.join(', ')}) instead of only reporting it (default: config strict.enabled, else off)`,
     )
-    .option('--no-enforce-status', 'only warn about credential status, whatever the config says')
+    .option('--no-strict', 'only report findings, whatever the config says')
     .option(
       '--config-file <file>',
       'the one JSON config file over the defaults (else env MEDUSA_WALLET_CONFIG, else <wallet-dir>/config.json; flags win over it)',
@@ -64,6 +64,9 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
     }
     if (error instanceof MedusaError) {
       io.stderr(errorLine(error))
+      // What strict mode refused the flow for: errors, shown whatever the visible level.
+      if (error instanceof StrictModeError)
+        io.stderr(error.findings.map((finding) => `${formatFinding(finding)}\n`).join(''))
       if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
       io.stderr(presentationFailureDetail(error))

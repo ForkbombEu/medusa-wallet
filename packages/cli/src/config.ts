@@ -1,5 +1,14 @@
 import { createRequire } from 'node:module'
-import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
+import {
+  type FederationTrustAnchor,
+  FINDING_SEVERITIES,
+  type FindingSeverity,
+  isFindingSeverity,
+  isStrictArea,
+  STRICT_AREAS,
+  type StrictArea,
+  trustAnchorProblem,
+} from '@medusa-wallet/core'
 
 /**
  * The configuration the CLI and the web app share, in the format of `@medusa-wallet/config/defaults.json`:
@@ -8,7 +17,8 @@ import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/c
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
  *   "web": { "proxyUrl": "https://…/" },
- *   "status": { "enforce": false }
+ *   "findings": { "level": "warning" },
+ *   "strict": { "enabled": false, "areas": ["status"] }
  * }
  * ```
  *
@@ -23,9 +33,18 @@ export interface Config {
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
-  status: {
-    /** Enforce credential status as the Token Status List draft has a relying party do (core `enforceStatus`). */
-    enforce: boolean
+  findings: {
+    /**
+     * The least severe finding the user is shown (CLI stderr lines, web alerts): `warning` shows warnings and errors.
+     * Every finding is kept in the exchange log whatever it says.
+     */
+    level: FindingSeverity
+  }
+  strict: {
+    /** Strict mode (core `strict`): refuse a flow for an `error` finding of one of `areas`. */
+    enabled: boolean
+    /** The areas strict mode applies to, when it is enabled. */
+    areas: StrictArea[]
   }
 }
 
@@ -65,11 +84,26 @@ function webSection(value: unknown): Config['web'] {
   return { proxyUrl: value.proxyUrl }
 }
 
-function statusSection(value: unknown): Config['status'] {
-  if (!isObject(value)) throw new ConfigError('"status" must be an object')
-  onlyKeys(value, ['enforce'], '"status"')
-  if (typeof value.enforce !== 'boolean') throw new ConfigError('"status.enforce" must be true or false')
-  return { enforce: value.enforce }
+function findingsSection(value: unknown): Config['findings'] {
+  if (!isObject(value)) throw new ConfigError('"findings" must be an object')
+  onlyKeys(value, ['level'], '"findings"')
+  if (!isFindingSeverity(value.level)) {
+    throw new ConfigError(
+      `"findings.level" must be one of ${FINDING_SEVERITIES.map((level) => `"${level}"`).join(', ')}`,
+    )
+  }
+  return { level: value.level }
+}
+
+function strictSection(value: unknown): Config['strict'] {
+  if (!isObject(value)) throw new ConfigError('"strict" must be an object')
+  onlyKeys(value, ['enabled', 'areas'], '"strict"')
+  if (typeof value.enabled !== 'boolean') throw new ConfigError('"strict.enabled" must be true or false')
+  const { areas } = value
+  if (!Array.isArray(areas) || !areas.every(isStrictArea)) {
+    throw new ConfigError(`"strict.areas" must be an array of ${STRICT_AREAS.map((area) => `"${area}"`).join(', ')}`)
+  }
+  return { enabled: value.enabled, areas: [...new Set(areas)] }
 }
 
 /**
@@ -78,15 +112,22 @@ function statusSection(value: unknown): Config['status'] {
  */
 export function parseConfig(value: unknown, base: Config | undefined, { allowInsecureHttp = false } = {}): Config {
   if (!isObject(value)) throw new ConfigError('a config is a JSON object')
-  onlyKeys(value, ['federation', 'web', 'status'], 'the config')
+  if (value.status !== undefined) {
+    throw new ConfigError(
+      '"status" is no longer a setting: status enforcement is strict mode for the area "status", e.g. "strict": { "enabled": true, "areas": ["status"] }',
+    )
+  }
+  onlyKeys(value, ['federation', 'web', 'findings', 'strict'], 'the config')
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
-  const status = value.status === undefined ? base?.status : statusSection(value.status)
+  const findings = value.findings === undefined ? base?.findings : findingsSection(value.findings)
+  const strict = value.strict === undefined ? base?.strict : strictSection(value.strict)
   if (!web) throw new ConfigError('the config has no "web"')
-  if (!status) throw new ConfigError('the config has no "status"')
-  return { federation, web, status }
+  if (!findings) throw new ConfigError('the config has no "findings"')
+  if (!strict) throw new ConfigError('the config has no "strict"')
+  return { federation, web, findings, strict }
 }
 
 const require = createRequire(import.meta.url)

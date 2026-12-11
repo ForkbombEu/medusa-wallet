@@ -3,6 +3,7 @@ import {
   type DeclineResult,
   defaultPresentationChoice,
   describeVerifierTrust,
+  type FindingSeverity,
   NoMatchingCredentialError,
   PRESENTATION_ERROR_CODES,
   type Presentation,
@@ -13,7 +14,7 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { toJson } from '../output.js'
+import { findingLines, toJson } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 
 export interface PresentFlags {
@@ -145,14 +146,13 @@ export function buildChoice(
   return { credentials }
 }
 
-/** The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, then each warning. */
-export function verifierNote(request: ResolvedPresentationRequest): string {
+/**
+ * The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, then each finding of
+ * the request from `level` up.
+ */
+export function verifierNote(request: ResolvedPresentationRequest, level: FindingSeverity = 'warning'): string {
   const { clientId, clientIdPrefix, trust } = request.verifier
-  const warnings = request.findings
-    .filter((finding) => finding.severity !== 'info')
-    .map((finding) => `warning: ${finding.message}\n`)
-    .join('')
-  return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${warnings}`
+  return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${findingLines(request.findings, level)}`
 }
 
 /**
@@ -165,9 +165,10 @@ export async function answerRequest(
   uri: string,
   action: PresentAction,
   notifyVerifier: boolean,
+  level: FindingSeverity = 'warning',
 ): Promise<PresentationResult | DeclineResult> {
   const request = await presentation.resolveRequest(uri, { notifyVerifier })
-  io.stderr(verifierNote(request))
+  io.stderr(verifierNote(request, level))
   if (action.action === 'decline') {
     return presentation.decline(request, {
       ...(action.error && { error: action.error }),
@@ -175,7 +176,10 @@ export async function answerRequest(
     })
   }
   const choice = buildChoice(request, action)
-  return presentation.present(request, { ...(choice && { choice }), notifyVerifier })
+  const result = await presentation.present(request, { ...(choice && { choice }), notifyVerifier })
+  // Those of the request are printed already: what presenting found comes after them.
+  io.stderr(findingLines(result.findings.slice(request.findings.length), level))
+  return result
 }
 
 /** `present inspect`: resolves the request and reports its verifier, without answering it. */
@@ -184,9 +188,10 @@ export async function inspectRequest(
   presentation: Presentation,
   uri: string,
   notifyVerifier: boolean,
+  level: FindingSeverity = 'warning',
 ): Promise<ResolvedPresentationRequest> {
   const request = await presentation.resolveRequest(uri, { notifyVerifier })
-  io.stderr(verifierNote(request))
+  io.stderr(verifierNote(request, level))
   return request
 }
 
@@ -218,8 +223,8 @@ export function registerPresent(program: Command, io: Io): void {
     .option('--error-description <text>', 'with --decline: the error_description to send')
     .action(async (uri: string, flags: PresentFlags) => {
       const action = presentAction(flags)
-      const result = await withWallet(io, program.opts<WalletFlags>(), (wallet) =>
-        answerRequest(io, wallet.presentation, uri, action, Boolean(flags.notifyVerifier)),
+      const result = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level }) =>
+        answerRequest(io, wallet.presentation, uri, action, Boolean(flags.notifyVerifier), level),
       )
       io.stdout(toJson(result))
     })
@@ -235,8 +240,8 @@ export function registerPresent(program: Command, io: Io): void {
       if (given.length > 0) {
         throw new UsageError(`present inspect: only --notify-verifier applies, not ${given.join(', ')}`)
       }
-      const request = await withWallet(io, program.opts<WalletFlags>(), (wallet) =>
-        inspectRequest(io, wallet.presentation, uri, Boolean(notifyVerifier)),
+      const request = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level }) =>
+        inspectRequest(io, wallet.presentation, uri, Boolean(notifyVerifier), level),
       )
       io.stdout(toJson(request))
     })

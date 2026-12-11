@@ -1,6 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { type FederationTrustAnchor, openWallet, trustAnchorProblem, type Wallet } from '@medusa-wallet/core'
+import {
+  type FederationTrustAnchor,
+  type FindingSeverity,
+  openWallet,
+  type StrictMode,
+  trustAnchorProblem,
+  type Wallet,
+} from '@medusa-wallet/core'
 import { nodePlatform } from '@medusa-wallet/node'
 import { type Config, ConfigError, DEFAULT_CONFIG, parseConfig } from './config.js'
 import { defaultWalletDir, type Io } from './io.js'
@@ -14,9 +21,24 @@ export interface WalletFlags {
   federation?: boolean
   /** `--config-file <file>`: the user config, over the defaults. */
   configFile?: string
-  /** True with `--enforce-status`, false with `--no-enforce-status`; the config's `status.enforce` otherwise. */
-  enforceStatus?: boolean
+  /** True with `--strict`, false with `--no-strict`; the config's `strict.enabled` otherwise. */
+  strict?: boolean
 }
+
+/** What a command needs of the config besides the wallet: which findings to show the user. */
+export interface WalletRun {
+  /** The config's `findings.level`: the least severe finding shown on stderr. */
+  level: FindingSeverity
+}
+
+/**
+ * Strict mode: `--strict` or `--no-strict` turn it on or off over the config's `strict.enabled`; the areas it applies
+ * to are always the config's `strict.areas`.
+ */
+export const strictModeFrom = (flags: WalletFlags, config: Config): StrictMode => ({
+  enabled: flags.strict ?? config.strict.enabled,
+  areas: config.strict.areas,
+})
 
 export class UsageError extends Error {
   override name = 'UsageError'
@@ -136,7 +158,11 @@ export async function loadConfig(
 export const configNote = (file: string): string => `config: ${file}\n`
 
 /** Opens the wallet selected by flags and environment, runs `use`, and always closes it. */
-export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wallet) => Promise<T>): Promise<T> {
+export async function withWallet<T>(
+  io: Io,
+  flags: WalletFlags,
+  use: (wallet: Wallet, run: WalletRun) => Promise<T>,
+): Promise<T> {
   const key = io.env.MEDUSA_WALLET_KEY
   if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const allowInsecureHttp = flags.insecureHttp ?? false
@@ -147,10 +173,10 @@ export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wa
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,
     federationTrustAnchors,
-    strict: { enabled: flags.enforceStatus ?? config.status.enforce, areas: ['status'] },
+    strict: strictModeFrom(flags, config),
   })
   try {
-    return await use(wallet)
+    return await use(wallet, { level: config.findings.level })
   } finally {
     await wallet.close()
   }
