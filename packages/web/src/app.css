@@ -339,7 +339,8 @@
   flex: 1;
   min-width: 0;
 }
-.log-method {
+.log-method,
+.log-facet {
   font-weight: 700;
   color: var(--brand-primary);
 }
