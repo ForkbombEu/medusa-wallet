@@ -157,6 +157,15 @@ describe('issuer trust note', () => {
       'trust: not in a known federation: no hints (exchanges show e-1)\n',
     ],
     [
+      {
+        status: 'unknown',
+        reason: 'could not fetch https://issuer.example/.well-known/openid-federation: HTTP 502 Bad Gateway',
+        unreachable: true,
+        checkedAt: '',
+      },
+      'trust: unknown, federation unreachable: could not fetch https://issuer.example/.well-known/openid-federation: HTTP 502 Bad Gateway (exchanges show e-1)\n',
+    ],
+    [
       { status: 'invalid', reason: 'bad signature', checkedAt: '' },
       'trust: chain invalid: bad signature (exchanges show e-1)\n',
     ],

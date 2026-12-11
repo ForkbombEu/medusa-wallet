@@ -132,6 +132,7 @@ Every `receive` resolves the issuer's OpenID Federation trust chain first (see `
 ```text
 trust: trusted via https://federation.credimi.io (exchanges show <id>)
 trust: not in a known federation: https://federation.credimi.io has no Subordinate Statement about https://… (HTTP 404) (exchanges show <id>)
+trust: unknown, federation unreachable: could not fetch https://federation.credimi.io/federation_fetch?sub=…: HTTP 502 Bad Gateway (exchanges show <id>)
 trust: chain invalid: the statement of https://federation.credimi.io about https://… expired at … (exchanges show <id>)
 ```
 

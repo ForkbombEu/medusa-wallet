@@ -45,8 +45,10 @@ export interface FederationMetadataCheck {
  *   signed, current and naming the right `iss` and `sub`.
  * - `unknown`: the issuer is not in a known federation: it publishes no Entity Configuration, names no
  *   `authority_hints`, its superiors have no statement about it, or its chain ends at an anchor medusa does not know.
- * - `invalid`: the chain is broken: a signature that does not verify, an expired statement, a statement about
- *   another entity, an unreachable superior.
+ *   With `unreachable`, medusa could not fetch the chain: a request got no answer (a network error, a timeout) or a
+ *   transient one (HTTP 5xx, 408, 429), and `reason` names the URL and the error.
+ * - `invalid`: the chain was fetched and is broken: a signature that does not verify, an expired statement, a
+ *   statement about another entity, a superior that publishes no Entity Configuration.
  */
 export type IssuerTrust =
   | {
@@ -58,11 +60,22 @@ export type IssuerTrust =
       metadata: FederationMetadataCheck
       checkedAt: string
     }
-  | { status: 'unknown' | 'invalid'; reason: string; checkedAt: string }
+  | {
+      status: 'unknown'
+      reason: string
+      /** The chain could not be fetched: the reason says which request failed and how. */
+      unreachable?: true
+      checkedAt: string
+    }
+  | { status: 'invalid'; reason: string; checkedAt: string }
 
 /** The one-line summary the CLI and the web app show: `trusted via <anchor>`, or why not. */
 export function describeIssuerTrust(trust: IssuerTrust): string {
   if (trust.status === 'trusted') return `trusted via ${trust.anchor}`
-  if (trust.status === 'unknown') return `not in a known federation: ${trust.reason}`
+  if (trust.status === 'unknown') {
+    return trust.unreachable
+      ? `unknown, federation unreachable: ${trust.reason}`
+      : `not in a known federation: ${trust.reason}`
+  }
   return `chain invalid: ${trust.reason}`
 }

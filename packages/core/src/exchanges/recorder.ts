@@ -1,4 +1,4 @@
-import { describeRequest, describeResponse } from './http.js'
+import { describeRequest, describeResponse, fetchErrorMessage } from './http.js'
 import type { Exchange, ExchangeError, ExchangeKind, ExchangeStep, ExchangeStepName } from './types.js'
 
 /**
@@ -90,7 +90,7 @@ export function createExchangeRecorder(platformFetch: typeof globalThis.fetch): 
       message.response = await describeResponse(response)
       return response
     } catch (error) {
-      message.error = { message: errorMessage(error), at: now() }
+      message.error = { message: fetchErrorMessage(error), at: now() }
       throw error
     } finally {
       if (step !== current) step.finishedAt = now()

@@ -475,6 +475,19 @@ describe('trustView', () => {
       variant: 'info',
       title: 'Issuer not in a known federation',
     })
+    expect(
+      trustView({
+        status: 'unknown',
+        reason: 'could not fetch https://issuer.example/.well-known/openid-federation: HTTP 502',
+        unreachable: true,
+        checkedAt: '',
+      }),
+    ).toEqual({
+      variant: 'info',
+      title: 'Issuer trust unknown: federation unreachable',
+      detail:
+        'Could not fetch https://issuer.example/.well-known/openid-federation: HTTP 502. The wallet does not refuse an issuer for it: issuer trust is report only.',
+    })
     expect(trustView({ status: 'invalid', reason: 'bad signature', checkedAt: '' })).toMatchObject({
       variant: 'warning',
       title: 'Issuer trust chain invalid',

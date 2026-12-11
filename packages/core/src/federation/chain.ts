@@ -1,3 +1,4 @@
+import { fetchErrorMessage } from '../exchanges/http.js'
 import { type DecodedJws, decodeJws, verifyJws } from './jws.js'
 import type { FederationJwk } from './types.js'
 
@@ -7,6 +8,10 @@ import type { FederationJwk } from './types.js'
  * from its `federation_fetch_endpoint`, and so on up to a trust anchor whose keys are pinned. Each statement is checked
  * for its `typ`, `iss`, `sub`, `iat` and `exp`, and verified with the keys the statement above it gives for its issuer,
  * the pinned keys for the anchor's.
+ *
+ * `invalid` means a statement was fetched and is wrong, or the chain the statements declare is broken. A request
+ * that gets no answer (a network error, a timeout) or a transient one (HTTP 5xx, 408, 429) is `unknown`, with
+ * `unreachable` set and a reason naming the URL and the error: it says nothing of the issuer.
  */
 
 export const ENTITY_STATEMENT_TYPE = 'entity-statement+jwt'
@@ -41,7 +46,8 @@ export interface EntityStatement {
 
 export type ChainResolution =
   | { status: 'trusted'; anchor: string; statements: EntityStatement[] }
-  | { status: 'unknown' | 'invalid'; reason: string }
+  | { status: 'unknown'; reason: string; unreachable?: true }
+  | { status: 'invalid'; reason: string }
 
 type Failure = Extract<ChainResolution, { reason: string }>
 
@@ -50,14 +56,29 @@ class ChainFailure extends Error {
   constructor(
     readonly status: Failure['status'],
     message: string,
+    /** A request got no answer, or a transient one: the chain could not be fetched, rather than found wrong. */
+    readonly unreachable = false,
   ) {
     super(message)
+  }
+
+  toResolution(): Failure {
+    if (this.status === 'invalid') return { status: 'invalid', reason: this.message }
+    return { status: 'unknown', reason: this.message, ...(this.unreachable && { unreachable: true }) }
   }
 }
 
 const unknown = (reason: string) => new ChainFailure('unknown', reason)
+const unreachable = (reason: string) => new ChainFailure('unknown', reason, true)
 const invalid = (reason: string) => new ChainFailure('invalid', reason)
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * HTTP statuses that say the server could not answer now, not that the statement is absent: 5xx (RFC 9110 §15.6,
+ * OpenID Federation 1.0 §8.9 `server_error` and `temporarily_unavailable`), 408 Request Timeout and 429 Too Many
+ * Requests.
+ */
+const isTransientStatus = (status: number) => status >= 500 || status === 408 || status === 429
 
 export const entityConfigurationUrl = (entityId: string) => `${entityId.replace(/\/$/, '')}${WELL_KNOWN}`
 
@@ -93,7 +114,15 @@ function statementReader({
     return parsed
   }
 
-  /** Fetches an entity statement; `missing` says what an HTTP error answer means for the chain. */
+  const failedRequest = (cause: unknown) =>
+    cause instanceof Error && cause.name === 'TimeoutError'
+      ? `no answer within ${timeoutMs} ms`
+      : fetchErrorMessage(cause)
+
+  /**
+   * Fetches an entity statement. No answer, or a transient HTTP error, is `unreachable`; `missing` says what any
+   * other HTTP error means for the chain.
+   */
   async function fetchStatement(url: URL, missing: (status: number) => ChainFailure): Promise<DecodedJws> {
     let response: Response
     try {
@@ -102,12 +131,22 @@ function statementReader({
         signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (cause) {
-      throw invalid(`could not fetch ${url}: ${errorMessage(cause)}`)
+      throw unreachable(`could not fetch ${url}: ${failedRequest(cause)}`)
+    }
+    if (isTransientStatus(response.status)) {
+      const statusText = response.statusText === '' ? '' : ` ${response.statusText}`
+      throw unreachable(`could not fetch ${url}: HTTP ${response.status}${statusText}`)
     }
     if (!response.ok) throw missing(response.status)
+    let body: string
+    try {
+      body = await response.text()
+    } catch (cause) {
+      throw unreachable(`could not read the answer of ${url}: ${failedRequest(cause)}`)
+    }
     let jws: DecodedJws
     try {
-      jws = decodeJws(await response.text())
+      jws = decodeJws(body)
     } catch (cause) {
       throw invalid(`${url} answered no entity statement (${errorMessage(cause)})`)
     }
@@ -195,6 +234,7 @@ export async function resolveTrustChain(entityId: string, options: ChainResoluti
     if (visited.length > maxSuperiors) throw invalid(`the chain climbs more than ${maxSuperiors} superiors`)
     if (visited.includes(superiorId)) throw invalid(`the authority_hints loop through ${superiorId}`)
     const subjectId = subject.sub
+    // A superior MUST publish its Entity Configuration (§9): a 4xx for it breaks the chain the subject declares.
     const superior = await entityConfiguration(
       superiorId,
       (status) => invalid(`authority hint ${superiorId} publishes no Entity Configuration (HTTP ${status})`),
@@ -251,6 +291,9 @@ export async function resolveTrustChain(entityId: string, options: ChainResoluti
   }
 
   try {
+    // OpenID Federation 1.0 §9: a Leaf Entity SHOULD publish its Entity Configuration, Intermediates and Trust
+    // Anchors MUST. An issuer that answers HTTP 4xx for it publishes none: it is in no federation medusa can see, and
+    // no chain was fetched that could be wrong. A superior that answers 4xx breaks the chain (`climb`).
     const leaf = await entityConfiguration(
       entityId,
       (status) => unknown(`${entityId} publishes no Entity Configuration (HTTP ${status})`),
@@ -262,8 +305,9 @@ export async function resolveTrustChain(entityId: string, options: ChainResoluti
     const { anchor, statements } = await firstChain(hints, (hint) => climb(leaf, hint, []))
     return { status: 'trusted', anchor, statements: [leaf, ...statements] }
   } catch (error) {
-    if (error instanceof ChainFailure) return { status: error.status, reason: error.message }
-    return { status: 'invalid', reason: errorMessage(error) }
+    if (error instanceof ChainFailure) return error.toResolution()
+    // Not a verdict on any statement, so not `invalid`: medusa could not tell.
+    return { status: 'unknown', reason: `trust resolution failed: ${errorMessage(error)}` }
   }
 }
 
