@@ -47,7 +47,9 @@ async function statusListToken(uri: string, statuses: number[], aggregationUri?:
   return `${signed}.${Buffer.from(signature).toString('base64url')}`
 }
 
-describe('credentials status', () => {
+// Every runCli opens the encrypted wallet anew, and a test runs several of them: under a full parallel run they
+// outlast the default 5 s, as in exchanges.test.ts.
+describe('credentials status', { timeout: 20_000 }, () => {
   let dir: string
   let env: Record<string, string>
   let server: Server
