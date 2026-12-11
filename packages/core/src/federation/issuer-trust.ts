@@ -62,7 +62,7 @@ export function createIssuerTrustCheck(options: IssuerTrustOptions): IssuerTrust
     const issuer = offer.metadata.credentialIssuer.credential_issuer
     const result = await resolveTrustChain(issuer, resolution)
     const checkedAt = new Date(now()).toISOString()
-    if (result.status !== 'trusted') return { status: result.status, reason: result.reason, checkedAt }
+    if (result.status !== 'trusted') return { ...result, checkedAt }
     return {
       status: 'trusted',
       anchor: result.anchor,
@@ -80,10 +80,10 @@ export function createIssuerTrustCheck(options: IssuerTrustOptions): IssuerTrust
     try {
       exchange.issuerTrust = await options.recorder.step('federation', () => evaluate(offer))
     } catch (error) {
-      // A bug, not a verdict on the issuer: still report only.
+      // A bug, not a verdict on the issuer: report it as unknown.
       exchange.issuerTrust = {
-        status: 'invalid',
-        reason: error instanceof Error ? error.message : String(error),
+        status: 'unknown',
+        reason: `trust resolution failed: ${error instanceof Error ? error.message : String(error)}`,
         checkedAt: new Date(now()).toISOString(),
       }
     }
