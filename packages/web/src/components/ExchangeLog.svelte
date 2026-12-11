@@ -12,6 +12,8 @@ import IssuerTrust from './IssuerTrust.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
+import VerificationRequestLog from './VerificationRequestLog.svelte'
+import VerificationResponseLog from './VerificationResponseLog.svelte'
 import VerifierTrust from './VerifierTrust.svelte'
 
 let { id, getWallet }: { id: string; getWallet: GetWallet } = $props()
@@ -157,6 +159,16 @@ function download() {
               {/each}
             </ul>
           </Alert>
+        {/if}
+
+        {#if exchange.verification && (step.name === 'request' || step.name === 'presentation')}
+          <p class="log-label">Decoded</p>
+          {#if step.name === 'request'}
+            <VerificationRequestLog request={exchange.verification.request} />
+          {:else}
+            <VerificationResponseLog log={exchange.verification} />
+          {/if}
+          <p class="log-label">HTTP messages</p>
         {/if}
 
         {#if step.messages.length === 0}
