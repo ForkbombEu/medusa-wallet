@@ -13,6 +13,7 @@ import {
   PresentationError,
   PresentationRequestError,
   type ResolvedPresentationRequest,
+  StrictModeError,
   type TrustPolicy,
   type Wallet,
 } from '../src/index.js'
@@ -209,7 +210,8 @@ describe('presentation', () => {
           },
         ],
         unmatched: [],
-        findings: [],
+        // direct_post, where HAIP expects direct_post.jwt: a fact, not a warning.
+        findings: [expect.objectContaining({ code: 'vp.response.unencrypted', severity: 'info' })],
         raw: { client_id: `x509_san_dns:${FAKE_VERIFIER_HOST}`, nonce: payload.nonce },
       })
       expect(request.matches['pid-sd-jwt']).toEqual([
@@ -314,6 +316,7 @@ describe('presentation', () => {
           area: 'presentation',
           message: expect.stringContaining('request_uri_method=post'),
         }),
+        expect.objectContaining({ code: 'vp.response.unencrypted' }),
       ])
     })
 
@@ -729,7 +732,12 @@ describe('presentation', () => {
       expect(exchanges.map(({ id }) => id).sort()).toEqual([first.exchangeId, second.exchangeId].sort())
       for (const exchange of exchanges) {
         expect(exchange.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
-        expect(exchange.findings).toEqual([expect.objectContaining({ code: 'vp.request.request_uri_post' })])
+        // Each starts from the findings of the request; only the presentation was answered without redirect_uri.
+        expect(exchange.findings.map(({ code }) => code)).toEqual([
+          'vp.request.request_uri_post',
+          'vp.response.unencrypted',
+          ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
+        ])
       }
     })
 
@@ -1134,6 +1142,263 @@ describe('presentation', () => {
         'nope is not an OpenID4VP 1.0 §8.5 error code',
       )
       expect(verifier.responses).toEqual([])
+    })
+  })
+
+  describe('checks Credo skips', () => {
+    const codes = (request: ResolvedPresentationRequest) => request.findings.map(({ code }) => code)
+    const found = (request: ResolvedPresentationRequest, code: string) =>
+      request.findings.find((finding) => finding.code === code)
+
+    it('reports a Request Object aud that is not the static discovery value, and one missing (§5.8)', async () => {
+      const mismatch = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        parameters: { aud: 'https://wallet.example' },
+      })
+      expect(found(mismatch.request, 'vp.request_object.aud_mismatch')).toEqual({
+        code: 'vp.request_object.aud_mismatch',
+        severity: 'error',
+        message: expect.stringContaining('"https://wallet.example", not https://self-issued.me/v2'),
+        spec: 'OpenID4VP 1.0 §5.8',
+        step: 'request',
+        area: 'presentation',
+      })
+      const missing = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { aud: undefined } })
+      expect(found(missing.request, 'vp.request_object.aud_missing')?.severity).toBe('warning')
+      const listed = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        parameters: { aud: ['https://other.example', 'https://self-issued.me/v2'] },
+      })
+      expect(codes(listed.request).filter((code) => code.includes('aud'))).toEqual([])
+    })
+
+    it('reports a Request Object iat that is missing or in the future', async () => {
+      const missing = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { iat: undefined } })
+      expect(found(missing.request, 'vp.request_object.iat_missing')).toMatchObject({
+        severity: 'warning',
+        spec: 'RFC 7519 §4.1.6',
+      })
+      const future = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        parameters: { iat: Math.floor(Date.now() / 1000) + 3600 },
+      })
+      expect(found(future.request, 'vp.request_object.iat_future')?.severity).toBe('warning')
+      // A plain request has no Request Object to check.
+      const plain = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, delivery: 'plain' })
+      expect(codes(plain.request).filter((code) => code.startsWith('vp.request_object.'))).toEqual([])
+    })
+
+    it('reports a state that is not URL safe, and no state when a query needs no holder binding (§5.3)', async () => {
+      const unsafe = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { state: 'a b/c' } })
+      expect(found(unsafe.request, 'vp.request.state_not_url_safe')).toMatchObject({
+        severity: 'error',
+        spec: 'OpenID4VP 1.0 §5.3',
+      })
+      const [query] = FAKE_SD_JWT_PID_QUERY.credentials
+      const unbound = { credentials: [{ ...query, require_cryptographic_holder_binding: false }] }
+      const stateless = await resolve({ dcqlQuery: unbound, parameters: { state: undefined } })
+      expect(found(stateless.request, 'vp.request.state_missing')).toMatchObject({
+        severity: 'error',
+        message: expect.stringContaining('pid-sd-jwt'),
+      })
+      // Bound queries need no state.
+      const bound = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { state: undefined } })
+      expect(codes(bound.request).filter((code) => code.startsWith('vp.request.state'))).toEqual([])
+    })
+
+    it('reports a redirect_uri beside the response_uri (§8.2)', async () => {
+      const { request } = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        parameters: { redirect_uri: `${FAKE_VERIFIER}/callback` },
+      })
+      expect(found(request, 'vp.request.redirect_uri_with_response_uri')).toMatchObject({
+        severity: 'error',
+        spec: 'OpenID4VP 1.0 §8.2',
+      })
+    })
+
+    it('reports a request_uri served with another content type than application/oauth-authz-req+jwt', async () => {
+      const { uri, requestObject } = await verifier.request({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })
+      const requestUri = new URL(uri).searchParams.get('request_uri') ?? ''
+      verifier.routes[requestUri] = () =>
+        new Response(requestObject, { headers: { 'content-type': 'application/jwt' } })
+
+      const request = await wallet.presentation.resolveRequest(uri)
+
+      expect(found(request, 'vp.request_object.content_type')).toMatchObject({
+        severity: 'error',
+        message: expect.stringContaining('"application/jwt", not application/oauth-authz-req+jwt'),
+      })
+      // FakeVerifier's own answer has the right type.
+      expect(codes((await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })).request)).not.toContain(
+        'vp.request_object.content_type',
+      )
+    })
+
+    it('reports transaction_data of a type medusa does not support, and still signs it (§5.1, §8.4)', async () => {
+      const entry = { type: 'payment', credential_ids: ['pid-sd-jwt'], amount: '10 EUR' }
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, transactionData: [entry] })
+      expect(found(request, 'vp.transaction_data.unknown_type')).toMatchObject({
+        severity: 'error',
+        message: expect.stringContaining('type "payment", which medusa does not support, nor its fields amount'),
+        spec: 'OpenID4VP 1.0 §5.1, §8.4',
+      })
+
+      await wallet.presentation.present(request)
+      const kbJwt = sdJwtPresentation(presentationOf(verifier.responses.at(-1), 'pid-sd-jwt')).kbJwt
+      expect(kbJwt.transaction_data_hashes).toHaveLength(1)
+    })
+
+    it('reports claim ids a query repeats (§6.3), and a meta missing or not for the format (§6.1)', async () => {
+      const [query] = FAKE_SD_JWT_PID_QUERY.credentials
+      const repeated = await resolve({
+        dcqlQuery: {
+          credentials: [
+            {
+              ...query,
+              claims: [
+                { id: 'name', path: ['given_name'] },
+                { id: 'name', path: ['family_name'] },
+              ],
+            },
+          ],
+        },
+      })
+      expect(found(repeated.request, 'vp.dcql.duplicate_claim_id')).toMatchObject({
+        severity: 'error',
+        message: 'the query pid-sd-jwt names the claim id name more than once',
+      })
+      const foreign = await resolve({
+        dcqlQuery: { credentials: [{ ...query, meta: { doctype_value: 'eu.europa.ec.eudi.pid.1' } }] },
+      })
+      expect(found(foreign.request, 'vp.dcql.meta_not_applicable')).toMatchObject({
+        severity: 'error',
+        message: expect.stringMatching(/lacks vct_values and has doctype_value, not defined for the format$/),
+      })
+    })
+
+    it('reports a response encryption key without alg (§8.3), and one an earlier request used', async () => {
+      const first = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
+      expect(codes(first.request)).toEqual([])
+      // The same request resolved again (inspect, then present) is not a reuse.
+      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([])
+      const second = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
+      expect(found(second.request, 'vp.client_metadata.key_reused')).toMatchObject({
+        severity: 'warning',
+        message: expect.stringContaining('was used in another request'),
+      })
+
+      const metadata = first.payload.client_metadata as { jwks: { keys: Array<Record<string, unknown>> } }
+      const { alg: _, ...withoutAlg } = metadata.jwks.keys[0] ?? {}
+      const bare = await resolve({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        responseMode: 'direct_post.jwt',
+        parameters: { client_metadata: { ...metadata, jwks: { keys: [withoutAlg] } } },
+      })
+      expect(found(bare.request, 'vp.client_metadata.jwk_alg_missing')).toMatchObject({
+        severity: 'error',
+        spec: 'OpenID4VP 1.0 §8.3',
+      })
+    })
+
+    it('reports an unencrypted response mode as a fact, where HAIP expects direct_post.jwt', async () => {
+      const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })
+      expect(found(request, 'vp.response.unencrypted')).toMatchObject({
+        severity: 'info',
+        spec: 'OpenID4VC HAIP 1.0 §5',
+      })
+    })
+
+    it("reports a verifier's 200 without redirect_uri, and algorithms its vp_formats_supported leaves out", async () => {
+      const { request } = await resolve({
+        dcqlQuery: FAKE_MDOC_PID_QUERY,
+        parameters: {
+          client_metadata: {
+            vp_formats_supported: { mso_mdoc: { issuerauth_alg_values: [-35], deviceauth_alg_values: [-7] } },
+          },
+        },
+      })
+
+      const result = await wallet.presentation.present(request)
+
+      const presented = result.findings.filter((finding) => finding.step === 'presentation')
+      expect(presented).toEqual([
+        {
+          code: 'vp.formats.alg_not_supported',
+          severity: 'warning',
+          message:
+            "the credential presented for pid-mdoc uses the issuer's ES256 (issuerauth_alg_values), which the verifier's vp_formats_supported does not list",
+          spec: 'OpenID4VP 1.0 Appendix B.2.2',
+          step: 'presentation',
+          area: 'presentation',
+        },
+        expect.objectContaining({ code: 'vp.response.no_redirect_uri', severity: 'info' }),
+      ])
+      const [exchange] = await verifications()
+      expect(exchange?.findings).toEqual(result.findings)
+
+      verifier.answer = () => Response.json({ redirect_uri: `${FAKE_VERIFIER}/done` })
+      const redirected = await wallet.presentation.present(
+        (await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })).request,
+      )
+      expect(redirected.findings.map(({ code }) => code)).toEqual(['vp.response.unencrypted'])
+    })
+
+    describe('in strict mode for presentation', () => {
+      beforeEach(async () => {
+        await wallet.close()
+        wallet = await openWallet({
+          platform: verifier.platform(join(dir, 'wallet.db')),
+          strict: { enabled: true, areas: ['presentation'] },
+        })
+      })
+
+      it('refuses a request with an error finding, telling the verifier nothing unless asked', async () => {
+        const { uri } = await verifier.request({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { state: 'a b' } })
+
+        const error = await wallet.presentation.resolveRequest(uri).catch((caught: unknown) => caught)
+
+        expect(error).toBeInstanceOf(StrictModeError)
+        expect(error).toMatchObject({
+          errorCode: 'invalid_request',
+          findings: [expect.objectContaining({ code: 'vp.request.state_not_url_safe' })],
+        })
+        expect((error as StrictModeError).sentErrorResponse).toBeUndefined()
+        expect(verifier.responses).toEqual([])
+        const [exchange] = await verifications()
+        expect(exchange).toMatchObject({
+          id: (error as StrictModeError).exchangeId,
+          status: 'failed',
+          error: { name: 'StrictModeError', code: 'invalid_request' },
+        })
+      })
+
+      it('sends the Error Response with notifyVerifier, the code of the Request Object finding', async () => {
+        const { uri, payload } = await verifier.request({
+          dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+          parameters: { aud: 'https://wallet.example' },
+        })
+
+        const error = await wallet.presentation
+          .resolveRequest(uri, { notifyVerifier: true })
+          .catch((caught: unknown) => caught)
+
+        expect(error).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request_object' })
+        expect((error as StrictModeError).sentErrorResponse).toMatchObject({
+          error: 'invalid_request_object',
+          verifierResponse: { status: 200 },
+        })
+        expect(verifier.responses.at(-1)?.payload).toMatchObject({
+          error: 'invalid_request_object',
+          state: payload.state,
+        })
+      })
+
+      it('answers a request with warnings and info only', async () => {
+        const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { aud: undefined } })
+        expect(codes(request)).toEqual(['vp.request_object.aud_missing', 'vp.response.unencrypted'])
+        await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      })
     })
   })
 })

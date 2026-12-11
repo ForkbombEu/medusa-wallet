@@ -1,9 +1,18 @@
+import { Kms, MdocRecord, TypedArrayEncoder } from '@credo-ts/core'
+import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
 import type { MedusaAgent, TrustPolicy } from '../agent.js'
 import { NoMatchingCredentialError, PresentationError, PresentationRequestError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
 import { type Finding, type StrictMode, strictRefusals } from '../findings.js'
+import {
+  keyReused,
+  type PresentedCredential,
+  presentationFindings,
+  requestFindings,
+  responseEncryptionKeys,
+} from './checks.js'
 import { defaultPresentationChoice } from './choice.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
@@ -25,6 +34,7 @@ import {
   type ResolvedPresentationRequest,
   type SentErrorResponse,
 } from './types.js'
+import { createVerifierKeyStore } from './verifier-keys.js'
 
 export interface ResolveRequestOptions {
   /**
@@ -98,11 +108,13 @@ export interface PresentationExchanges {
 
 /**
  * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
- * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_request` otherwise.
+ * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_client` for one about
+ * `client_metadata`, `invalid_request` otherwise.
  */
 export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
   if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
   if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
+  if (findings.some((finding) => finding.code.startsWith('vp.client_metadata.'))) return 'invalid_client'
   return 'invalid_request'
 }
 
@@ -117,6 +129,7 @@ export function createPresentation(
   { recorder, store, trust, strict }: PresentationExchanges,
 ): Presentation {
   const holder = agent.openid4vc.holder
+  const verifierKeys = createVerifierKeyStore(agent)
   // The exchange each resolved request started, holding its request step.
   const requestExchanges = new WeakMap<ResolvedPresentationRequest, Exchange>()
 
@@ -153,6 +166,67 @@ export function createPresentation(
       counterparty: request.verifier.clientId,
       verifierTrust: request.verifier.trust,
       findings: [...request.findings],
+    })
+  }
+
+  /**
+   * What the request breaks or does that Credo does not check (`checks.ts`), and a response encryption key an earlier
+   * request carried, from the request as Credo resolved it and the `request_uri` answer the step recorded.
+   */
+  async function checkRequest(
+    request: ResolvedPresentationRequest,
+    credo: OpenId4VpResolvedAuthorizationRequest,
+    exchange: Exchange,
+  ) {
+    const payload = credo.authorizationRequestPayload as Record<string, unknown>
+    const delivery = request.requestDelivery
+    const answer =
+      delivery.type === 'by_reference'
+        ? exchange.steps
+            .flatMap((step) => step.messages)
+            .findLast((message) => message.request.url === delivery.requestUri && message.response)
+        : undefined
+    const found = requestFindings({
+      payload,
+      signed: credo.signedAuthorizationRequest !== undefined,
+      delivery,
+      ...(answer?.response && { requestObjectContentType: answer.response.headers['content-type'] ?? null }),
+      responseMode: request.responseMode,
+      queries: request.queries,
+      transactionData: request.transactionData,
+      now: Date.now(),
+    })
+    for (const jwk of responseEncryptionKeys(payload)) {
+      let thumbprint: string
+      try {
+        thumbprint = TypedArrayEncoder.toBase64Url(Kms.PublicJwk.fromUnknown(jwk).getJwkThumbprint('sha-256'))
+      } catch {
+        continue
+      }
+      // A key another request carried; the same request resolved again (inspect, then present) is no reuse.
+      const session = { clientId: request.verifier.clientId, nonce: request.nonce }
+      if (await verifierKeys.usedByAnotherRequest(thumbprint, session)) found.push(keyReused(thumbprint, jwk.kid))
+    }
+    return found
+  }
+
+  /** What the wallet presented, as `vp_formats_supported` sees it: the issuer's and the key binding's algorithms. */
+  function presentedCredentials(state: ReturnType<typeof stateFor>, choice: PresentationChoice): PresentedCredential[] {
+    return Object.entries(choice.credentials).flatMap(([queryId, { credentialId }]): PresentedCredential[] => {
+      const record = state.candidates.get(queryId)?.get(credentialId)?.record
+      if (!record) return []
+      if (record instanceof MdocRecord) {
+        return [{ queryId, format: 'mso_mdoc' as const, issuerAlg: record.firstCredential.alg, holderAlg: 'ES256' }]
+      }
+      const alg = (record.firstCredential.header as Record<string, unknown>).alg
+      return [
+        {
+          queryId,
+          format: 'dc+sd-jwt' as const,
+          issuerAlg: typeof alg === 'string' ? alg : undefined,
+          holderAlg: 'ES256',
+        },
+      ]
     })
   }
 
@@ -256,6 +330,7 @@ export function createPresentation(
           const resolved = await recorder.step('request', async () => {
             const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
             const request = await toResolvedRequest(agent.context, trust, uri, credo)
+            request.findings.push(...(await checkRequest(request, credo, exchange)))
             recorder.report(...request.findings)
             return request
           })
@@ -340,6 +415,14 @@ export function createPresentation(
           }
           log.verifierResponse = verifierResponse
           if (typeof result.redirectUri === 'string') log.redirectUri = result.redirectUri
+          recorder.report(
+            ...presentationFindings({
+              clientMetadata,
+              presented: presentedCredentials(state, plan.choice),
+              // Only an accepted presentation is expected to carry one.
+              redirected: !result.ok || typeof result.redirectUri === 'string',
+            }),
+          )
           if (!result.ok) {
             throw new PresentationError(
               `The verifier refused the presentation: HTTP ${verifierResponse.status}`,
