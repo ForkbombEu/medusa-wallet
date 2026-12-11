@@ -416,11 +416,34 @@ describe('ExchangeLog', () => {
         'The trust policy is presented-chain. The wallet presents to the verifier either way: verifier trust is report only.',
       ),
     ).toBeTruthy()
-    const warnings = within(request).getByText('1 warning').closest('.alert') as HTMLElement
-    expect(within(warnings).getByText(/no wallet_metadata sent/)).toBeTruthy()
+    const found = within(request).getByText('1 finding').closest('.alert') as HTMLElement
+    expect(found.textContent).toContain('request_uri_method=post: no wallet_metadata sent')
+    expect(found.textContent).toContain('vp.request.request_uri_post · OpenID4VP 1.0 §5.10')
     expect(screen.getByText(/Everything the wallet sent to x509_hash:verifier-hash/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'See the credential' }).getAttribute('href')).toBe('#/credentials/cred-1')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows each finding in the step it was found in, from the level up', async () => {
+    const { step: _, ...stepless } = finding({ code: 'presentation.unclassified', message: 'kept before findings' })
+    const answered = finding({ code: 'vp.response.x', message: 'found answering', step: 'presentation' })
+    const fact = finding({ code: 'vp.response.y', severity: 'info', message: 'a fact', step: 'presentation' })
+    setup(verification({ findings: [finding(), stepless, answered, fact] }))
+
+    await screen.findByRole('heading', { level: 2, name: 'Presentation' })
+    const [request, presentation] = screen
+      .getAllByRole('heading', { level: 2 })
+      .map((heading) => heading.closest('section') as HTMLElement)
+    const inRequest = within(request as HTMLElement)
+      .getByText('2 findings')
+      .closest('.alert') as HTMLElement
+    expect(inRequest.textContent).toContain('no wallet_metadata sent')
+    expect(inRequest.textContent).toContain('kept before findings')
+    const inPresentation = within(presentation as HTMLElement)
+      .getByText('1 finding')
+      .closest('.alert') as HTMLElement
+    expect(inPresentation.textContent).toContain('found answering')
+    expect(inPresentation.textContent).toContain('1 more finding is below the level shown (Settings).')
   })
 
   it('shows a refused presentation with what the verifier answered', async () => {

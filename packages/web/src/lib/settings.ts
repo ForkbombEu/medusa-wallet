@@ -1,5 +1,14 @@
 import defaults from '@medusa-wallet/config/defaults.json'
-import { type FederationTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
+import {
+  type FederationTrustAnchor,
+  type FindingSeverity,
+  isFindingSeverity,
+  isStrictArea,
+  STRICT_AREAS,
+  type StrictArea,
+  type StrictMode,
+  trustAnchorProblem,
+} from '@medusa-wallet/core'
 
 export interface Settings {
   /** CORS proxy every cross-origin request goes through; empty sends requests directly. */
@@ -10,11 +19,12 @@ export interface Settings {
   federation: boolean
   /** The federation's trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
   trustAnchors: readonly FederationTrustAnchor[]
-  /**
-   * Enforce credential status (core `enforceStatus`): refuse a credential whose status is not Valid or whose status
-   * list breaks a MUST of the Token Status List draft, on receipt and on check. Off, the wallet only warns.
-   */
-  enforceStatus: boolean
+  /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
+  findingsLevel: FindingSeverity
+  /** Strict mode (core `strict`): refuse a flow for an error finding of one of `strictAreas`. Off, only report. */
+  strict: boolean
+  /** The areas strict mode applies to, when it is on. */
+  strictAreas: readonly StrictArea[]
 }
 
 // First-run values and Restore defaults come from `@medusa-wallet/config`, the defaults the CLI starts from too.
@@ -25,7 +35,34 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInsecureHttp: false,
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
-  enforceStatus: defaults.strict.enabled && defaults.strict.areas.includes('status'),
+  findingsLevel: defaults.findings.level as FindingSeverity,
+  strict: defaults.strict.enabled,
+  strictAreas: defaults.strict.areas as StrictArea[],
+}
+
+/** The strict mode core opens the wallet with. */
+export const strictModeOf = (settings: Settings): StrictMode => ({
+  enabled: settings.strict,
+  areas: settings.strictAreas,
+})
+
+/** Stored areas, when they are all areas; in the order of `STRICT_AREAS`, once each. */
+function storedAreas(value: unknown): StrictArea[] | undefined {
+  if (!Array.isArray(value) || !value.every(isStrictArea)) return undefined
+  return STRICT_AREAS.filter((area) => value.includes(area))
+}
+
+/**
+ * Strict mode as stored, or as the Enforce credential status switch stored it before strict mode replaced it: that
+ * switch on is strict mode on, with `status` among its areas.
+ */
+function storedStrict(stored: Record<string, unknown>): Pick<Settings, 'strict' | 'strictAreas'> {
+  const areas = storedAreas(stored.strictAreas) ?? DEFAULT_SETTINGS.strictAreas
+  if (typeof stored.strict === 'boolean') return { strict: stored.strict, strictAreas: areas }
+  if (stored.enforceStatus === true) {
+    return { strict: true, strictAreas: STRICT_AREAS.filter((area) => area === 'status' || areas.includes(area)) }
+  }
+  return { strict: DEFAULT_SETTINGS.strict, strictAreas: areas }
 }
 
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */
@@ -48,14 +85,15 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, enforceStatus } = stored as Record<string, unknown>
+    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel } = stored as Record<string, unknown>
     const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
       allowInsecureHttp: insecure,
       federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
-      enforceStatus: typeof enforceStatus === 'boolean' ? enforceStatus : DEFAULT_SETTINGS.enforceStatus,
+      findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
+      ...storedStrict(stored as Record<string, unknown>),
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

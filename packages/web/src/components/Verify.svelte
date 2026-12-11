@@ -3,6 +3,7 @@ import {
   type Credential,
   type DeclineResult,
   defaultPresentationChoice,
+  type FindingSeverity,
   NoMatchingCredentialError,
   PRESENTATION_ERROR_CODES,
   type PresentationErrorCode,
@@ -30,6 +31,7 @@ import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ClaimValue from './ClaimValue.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import Findings from './Findings.svelte'
 import JsonView from './JsonView.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -38,9 +40,11 @@ import VerifierTrust from './VerifierTrust.svelte'
 interface Props {
   getWallet: GetWallet
   proxyUrl: string
+  /** The least severe finding shown (Settings). */
+  findingsLevel?: FindingSeverity
 }
 
-let { getWallet, proxyUrl }: Props = $props()
+let { getWallet, proxyUrl, findingsLevel = 'warning' }: Props = $props()
 
 let requestText = $state('')
 /** Send the verifier an Error Response when resolving or presenting fails (OpenID4VP 1.0 §15.1: ask first). */
@@ -287,16 +291,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
       <VerifierTrust trust={verifier.trust} />
 
-      {#if request.findings.some((finding) => finding.severity !== 'info')}
-        {@const warnings = request.findings.filter((finding) => finding.severity !== 'info')}
-        <Alert variant="warning" title={plural(warnings.length, 'warning', 'warnings')}>
-          <ul class="plain-list">
-            {#each warnings as warning, index (index)}
-              <li class="error-message">{warning.message}</li>
-            {/each}
-          </ul>
-        </Alert>
-      {/if}
+      <Findings findings={request.findings} level={findingsLevel} title="What the request was found with" />
 
       <dl class="kv">
         <div><dt>Client id</dt><dd class="data cell-wrap">{verifier.clientId}</dd></div>
@@ -540,6 +535,12 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
           </p>
           {@render answer(presented.verifierResponse, presented.redirectUri, presented.exchangeId)}
         </Alert>
+        <Findings
+          findings={presented.findings.slice(request?.findings.length ?? 0)}
+          level={findingsLevel}
+          title="What presenting found"
+          log={links.log('verification', presented.exchangeId)}
+        />
       {/if}
 
       {#if declined}

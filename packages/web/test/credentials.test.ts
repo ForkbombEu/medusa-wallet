@@ -190,9 +190,26 @@ describe('CredentialDetail', () => {
       expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
     })
 
-    it('checks on demand and reports the status, who signed the list, and that it is not the issuer key', async () => {
+    const notValid = finding({
+      code: 'status.not_valid',
+      severity: 'error',
+      message: "The credential's status is INVALID (0x01) in https://status.example/lists/1 at index 7",
+      spec: 'draft-ietf-oauth-status-list-16 §8.3',
+      step: 'status',
+      area: 'status',
+    })
+    const unlinked = finding({
+      code: 'status.signer_not_linked',
+      severity: 'info',
+      message: "the status list is not signed by the credential's issuer key: CN=Status List",
+      spec: 'draft-ietf-oauth-status-list-16 §11.3',
+      step: 'status',
+      area: 'status',
+    })
+
+    it('checks on demand and reports the status, who signed the list, and what the check found', async () => {
       const { stub } = setup(credential({ statusList }))
-      stub.checkStatus.mockResolvedValue(checked())
+      stub.checkStatus.mockResolvedValue(checked({ findings: [notValid, unlinked] }))
       const user = userEvent.setup()
       await screen.findByRole('button', { name: 'Check status' })
       expect(statusSection().textContent).toContain(statusList.uri)
@@ -205,9 +222,12 @@ describe('CredentialDetail', () => {
       expect(await within(section).findByText('Invalid (revoked)', { exact: false, selector: 'dd' })).toBeTruthy()
       expect(within(section).getByText('0x01')).toBeTruthy()
       expect(within(section).getAllByText('CN=Status List', { exact: false }).length).toBeGreaterThan(0)
-      expect(within(section).getByText("The status list is not signed by the issuer's key")).toBeTruthy()
-      // Reported and warned about, never a failure.
-      expect(within(section).getByText('The credential is not Valid')).toBeTruthy()
+      // Reported, never a failure: the error is shown, the unlinked signer (info) is below the default level.
+      const found = within(section).getByText('What the check found').closest('.alert') as HTMLElement
+      expect(found.textContent).toContain("Error · Credential status: The credential's status is INVALID (0x01)")
+      expect(found.textContent).toContain('status.not_valid · draft-ietf-oauth-status-list-16 §8.3')
+      expect(found.textContent).not.toContain('not signed by')
+      expect(found.textContent).toContain('1 more finding is below the level shown (Settings).')
       expect(within(section).getByText('22 May 2026, 10:01')).toBeTruthy()
       const log = within(section).getByRole('link', { name: 'See the exchange log ↗' })
       expect(log.getAttribute('href')).toBe('#/statuses/st-1/log')
@@ -223,8 +243,7 @@ describe('CredentialDetail', () => {
 
       expect(await within(statusSection()).findByText('Valid', { exact: false, selector: 'dd' })).toBeTruthy()
       expect(within(statusSection()).getByText('0x00')).toBeTruthy()
-      expect(screen.queryByText("The status list is not signed by the issuer's key")).toBeNull()
-      expect(screen.queryByText('The credential is not Valid')).toBeNull()
+      expect(screen.queryByText('What the check found')).toBeNull()
     })
 
     it('lists what is wrong with a list the status was read from', async () => {
@@ -245,8 +264,9 @@ describe('CredentialDetail', () => {
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Check status' }))
 
-      const title = await within(statusSection()).findByText('The status list does not follow the draft')
+      const title = await within(statusSection()).findByText('What the check found')
       expect(title.closest('.alert')?.textContent).toContain('expired at 2026-05-22T09:00:00.000Z')
+      expect(title.closest('.alert')?.textContent).toContain('status.list_expired')
     })
 
     it('shows why a check failed, with the answer and the log of the attempt', async () => {
@@ -310,7 +330,7 @@ describe('CredentialDetail', () => {
       expect(within(section).getByText('On receipt').nextElementSibling?.textContent).toMatch(
         /^\s*Invalid \(revoked\),\s*22 May 2026, 09:30\s*$/,
       )
-      const title = within(section).getByText('The status check on receipt warned')
+      const title = within(section).getByText('What the check on receipt found')
       expect(title.closest('.alert')?.textContent).toContain('status is INVALID (0x01)')
     })
 
@@ -343,7 +363,7 @@ describe('CredentialDetail', () => {
       ).toEqual([statusList.uri, `${statusList.uri}2`])
     })
 
-    it('says when no aggregation is advertised, and warns when it could not be fetched', async () => {
+    it('says when no aggregation is advertised, and shows the finding when it could not be fetched', async () => {
       const { stub } = setup(credential({ statusList }))
       stub.checkStatus.mockResolvedValueOnce(checked())
       const user = userEvent.setup()
@@ -359,10 +379,20 @@ describe('CredentialDetail', () => {
             uri: 'https://status.example/aggregation',
             error: { name: 'StatusCheckError', message: 'The status list aggregation answered HTTP 503' },
           },
+          findings: [
+            finding({
+              code: 'status.aggregation_unavailable',
+              severity: 'warning',
+              message:
+                'the status list aggregation could not be fetched: The status list aggregation answered HTTP 503',
+              area: 'status',
+              step: 'status',
+            }),
+          ],
         }),
       )
       await user.click(screen.getByRole('button', { name: 'Check status' }))
-      expect(await within(statusSection()).findByText('The status list aggregation could not be fetched')).toBeTruthy()
+      expect(await within(statusSection()).findByText('What the check found')).toBeTruthy()
       expect(statusSection().textContent).toContain('answered HTTP 503')
       expect(screen.queryByText(/No status list aggregation is advertised/)).toBeNull()
     })

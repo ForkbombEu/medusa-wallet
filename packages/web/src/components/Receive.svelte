@@ -1,6 +1,8 @@
 <script lang="ts">
 import {
   type Credential,
+  type Finding,
+  type FindingSeverity,
   type IssuerTrust as IssuerTrustResult,
   type ProofType,
   type ResolvedOffer,
@@ -14,14 +16,13 @@ import {
   loadPendingAuthorization,
   savePendingAuthorization,
 } from '../lib/authorization.js'
-import type { NotificationWarning as Warning } from '../lib/exchanges.js'
 import { formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import Findings from './Findings.svelte'
 import IssuerTrust from './IssuerTrust.svelte'
-import NotificationWarning from './NotificationWarning.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
 
@@ -36,6 +37,8 @@ interface Props {
   navigate?: (url: string) => void
   /** Keeps the pending login between the two steps; sessionStorage unless replaced. */
   storage?: Storage | undefined
+  /** The least severe finding shown (Settings). */
+  findingsLevel?: FindingSeverity
 }
 
 let {
@@ -45,6 +48,7 @@ let {
   onredirecthandled,
   navigate = (url) => location.assign(url),
   storage,
+  findingsLevel = 'warning',
 }: Props = $props()
 
 let offerText = $state('')
@@ -82,12 +86,13 @@ const PROOF_CHOICES: { value: ProofType | ''; label: string }[] = [
   { value: 'attestation', label: 'Attestation' },
 ]
 const proofOptions = $derived(proofType === '' ? {} : { proofType })
-/** Why the issuer was not told the credentials were stored, with the log of the issuance that stored them. */
-let unnotified = $state.raw<Warning | undefined>()
 /** What the issuer's federation trust chain said of it, with the log of the issuance that stored the credentials. */
 let issuerTrust = $state.raw<{ trust: IssuerTrustResult; log: string } | undefined>()
-/** What the status check on receipt found wrong, with the log of the issuance: the credentials are stored anyway. */
-let statusWarning = $state.raw<Warning | undefined>()
+/**
+ * What core found during the issuance that stored the credentials (trust, status on receipt, a failed notification),
+ * none of which failed it, with its log.
+ */
+let found = $state.raw<{ findings: Finding[]; log: string } | undefined>()
 
 function reset() {
   offer = undefined
@@ -101,9 +106,8 @@ function reset() {
   txSpec = undefined
   txCode = ''
   failedLog = undefined
-  unnotified = undefined
   issuerTrust = undefined
-  statusWarning = undefined
+  found = undefined
 }
 
 // core runs exchanges one at a time and stores each before the flow returns, so the newest one is the one that failed.
@@ -118,26 +122,17 @@ async function fail(cause: unknown) {
   }
 }
 
-// What core left on the issuance exchange besides the credentials: the issuer's federation trust, and a failed
-// notification, which does not fail the issuance either.
+// What core left on the issuance exchange besides the credentials: the issuer's federation trust, and the findings
+// (trust, status on receipt, a failed notification), none of which failed the issuance.
 async function checkNotification(credentials: Credential[]) {
   const [first] = credentials
   if (!first) return
   try {
     const exchanges = await (await getWallet()).exchanges.list({ kind: 'issuance' })
     const stored = exchanges.find((candidate) => candidate.credentialIds.includes(first.id))
-    if (stored?.issuerTrust && received === credentials) {
-      issuerTrust = { trust: stored.issuerTrust, log: links.log(stored.kind, stored.id) }
-    }
-    const failed = stored?.steps.find((step) => step.name === 'notification')?.error
-    if (stored && failed && received === credentials) {
-      unnotified = { message: failed.message, log: links.log(stored.kind, stored.id) }
-    }
-    // Nor does a status problem found on receipt without status enforced: core leaves it on the `status` step.
-    const status = stored?.steps.find((step) => step.name === 'status')?.error
-    if (stored && status && received === credentials) {
-      statusWarning = { message: status.message, log: links.log(stored.kind, stored.id) }
-    }
+    if (!stored || received !== credentials) return
+    if (stored.issuerTrust) issuerTrust = { trust: stored.issuerTrust, log: links.log(stored.kind, stored.id) }
+    found = { findings: stored.findings, log: links.log(stored.kind, stored.id) }
   } catch {
     // No warning, then: the credentials are stored either way.
   }
@@ -455,13 +450,9 @@ const txHint = $derived.by(() => {
         <a href={links.issuances}>See all issuances ↗</a>
       </Alert>
       {#if issuerTrust}<IssuerTrust trust={issuerTrust.trust} log={issuerTrust.log} />{/if}
-      {#if statusWarning}
-        <Alert variant="warning" title="The status check on receipt warned">
-          <span class="error-message">{statusWarning.message}</span>
-          <a href={statusWarning.log}>See the exchange log ↗</a>
-        </Alert>
+      {#if found}
+        <Findings findings={found.findings} level={findingsLevel} title="What the issuance was found with" log={found.log} />
       {/if}
-      <NotificationWarning warnings={unnotified ? [unnotified] : []} />
     {/if}
   </div>
 </section>
