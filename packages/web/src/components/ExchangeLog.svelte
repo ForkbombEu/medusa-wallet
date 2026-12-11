@@ -12,6 +12,7 @@ import IssuerTrust from './IssuerTrust.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
+import VerifierTrust from './VerifierTrust.svelte'
 
 let { id, getWallet }: { id: string; getWallet: GetWallet } = $props()
 
@@ -67,7 +68,7 @@ function download() {
       <a class="btn btn-lg btn-outline-on-primary" href={links.credential(exchange.credentialIds[0])}>See the credential</a>
     {:else if exchange.kind === 'issuance'}
       <a class="btn btn-lg btn-outline-on-primary" href={links.issuance(exchange.id)}>See the issuance</a>
-    {:else if exchange.kind === 'status' && exchange.credentialIds[0]}
+    {:else if (exchange.kind === 'status' || exchange.kind === 'verification') && exchange.credentialIds[0]}
       <a class="btn btn-lg btn-outline-on-primary" href={links.credential(exchange.credentialIds[0])}>See the credential</a>
     {/if}
   {/if}
@@ -144,6 +145,18 @@ function download() {
 
         {#if step.name === 'federation' && exchange.issuerTrust}
           <IssuerTrust trust={exchange.issuerTrust} />
+        {/if}
+        {#if step.name === 'request' && exchange.verifierTrust}
+          <VerifierTrust trust={exchange.verifierTrust} />
+        {/if}
+        {#if index === 0 && exchange.warnings && exchange.warnings.length > 0}
+          <Alert variant="warning" title={plural(exchange.warnings.length, 'warning', 'warnings')}>
+            <ul class="plain-list">
+              {#each exchange.warnings as warning, position (position)}
+                <li class="error-message">{warning}</li>
+              {/each}
+            </ul>
+          </Alert>
         {/if}
 
         {#if step.messages.length === 0}

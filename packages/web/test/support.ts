@@ -219,6 +219,75 @@ export function exchange(overrides: Overrides<Exchange> = {}): Exchange {
   })
 }
 
+/**
+ * A succeeded `verification` that presented `cred-1` to `presentationRequest()`'s verifier: the Request Object fetched
+ * by reference, then the encrypted Authorization Response, answered 200.
+ */
+export function verification(overrides: Overrides<Exchange> = {}): Exchange {
+  return defined<Exchange>({
+    id: 'vp-1',
+    kind: 'verification',
+    status: 'succeeded',
+    startedAt: '2026-05-20T12:40:00.000Z',
+    finishedAt: '2026-05-20T12:40:01.000Z',
+    counterparty: VERIFIER_CLIENT_ID,
+    request:
+      'openid4vp://?client_id=x509_hash%3Averifier-hash&request_uri=https%3A%2F%2Fverifier.example%2Frequest%2F1',
+    credentialIds: ['cred-1'],
+    verifierTrust: {
+      status: 'unknown',
+      reason: 'the trust policy is presented-chain',
+      checkedAt: '2026-05-20T12:40:00.300Z',
+    },
+    steps: [
+      {
+        name: 'request',
+        startedAt: '2026-05-20T12:40:00.000Z',
+        finishedAt: '2026-05-20T12:40:00.400Z',
+        messages: [
+          message({
+            request: {
+              method: 'GET',
+              url: 'https://verifier.example/request/1',
+              headers: { accept: 'application/oauth-authz-req+jwt' },
+              at: '2026-05-20T12:40:00.000Z',
+            },
+            response: {
+              status: 200,
+              headers: { 'content-type': 'application/oauth-authz-req+jwt' },
+              body: 'eyJhbGciOiJFUzI1NiJ9.e30.c2ln',
+              at: '2026-05-20T12:40:00.100Z',
+            },
+          }),
+        ],
+      },
+      {
+        name: 'presentation',
+        startedAt: '2026-05-20T12:40:00.500Z',
+        finishedAt: '2026-05-20T12:40:01.000Z',
+        messages: [
+          message({
+            request: {
+              method: 'POST',
+              url: 'https://verifier.example/response',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: 'response=eyJhbGciOiJFQ0RILUVTIn0..aXY.Y2lwaGVy.dGFn',
+              at: '2026-05-20T12:40:00.600Z',
+            },
+            response: {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              body: '{}',
+              at: '2026-05-20T12:40:00.900Z',
+            },
+          }),
+        ],
+      },
+    ],
+    ...overrides,
+  })
+}
+
 type Stub = {
   resolveOffer: ReturnType<typeof vi.fn>
   receivePreAuthorized: ReturnType<typeof vi.fn>
