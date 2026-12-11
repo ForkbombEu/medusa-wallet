@@ -10,7 +10,7 @@ import { registerReceive } from './commands/receive.js'
 import { registerTrustAnchor } from './commands/trust-anchor.js'
 import { DEFAULT_CONFIG } from './config.js'
 import { type Io, processIo } from './io.js'
-import { loggedExchange, presentationFailureDetail, toJson } from './output.js'
+import { errorLine, presentationFailureDetail, toJson } from './output.js'
 import { UsageError } from './wallet.js'
 
 const require = createRequire(import.meta.url)
@@ -63,8 +63,7 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
       return 2
     }
     if (error instanceof MedusaError) {
-      const logged = loggedExchange(error)
-      io.stderr(`error: ${error.name}: ${error.message}${logged ? ` (exchanges show ${logged})` : ''}\n`)
+      io.stderr(errorLine(error))
       if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
       io.stderr(presentationFailureDetail(error))
