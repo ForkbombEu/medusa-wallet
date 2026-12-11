@@ -176,11 +176,17 @@ describe('Settings', () => {
     await user.clear(proxy)
     await user.type(proxy, ' http://localhost:8787/ ')
     await user.click(screen.getByRole('switch', { name: 'Allow insecure http' }))
-    const enforce = within(screen.getByRole('region', { name: 'Credential status' })).getByRole('switch', {
-      name: 'Enforce credential status',
-    })
-    expect((enforce as HTMLInputElement).checked).toBe(false)
-    await user.click(enforce)
+    const findings = screen.getByRole('region', { name: 'Findings' })
+    const strict = within(findings).getByRole('switch', { name: 'Strict mode' }) as HTMLInputElement
+    expect(strict.checked).toBe(false)
+    await user.click(strict)
+    const areas = within(findings).getByRole('group', { name: 'Strict mode applies to' })
+    expect((within(areas).getByRole('switch', { name: 'Credential status' }) as HTMLInputElement).checked).toBe(true)
+    await user.click(within(areas).getByRole('switch', { name: 'Presentation' }))
+    await user.click(within(areas).getByRole('switch', { name: 'Issuer trust' }))
+    const level = within(findings).getByRole('radiogroup', { name: 'Findings shown' })
+    expect((within(level).getByRole('radio', { name: 'Warning' }) as HTMLInputElement).checked).toBe(true)
+    await user.click(within(level).getByRole('radio', { name: 'Info' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
@@ -189,7 +195,10 @@ describe('Settings', () => {
       allowInsecureHttp: true,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
-      enforceStatus: true,
+      findingsLevel: 'info',
+      strict: true,
+      // In the order of core's areas, whatever order they were chosen in.
+      strictAreas: ['status', 'trust', 'presentation'],
     }
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual(saved)
     expect(close).toHaveBeenCalledTimes(1)
@@ -204,7 +213,9 @@ describe('Settings', () => {
     render(App, { source: fakeSource().source })
     expect(((await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement).value).toBe('http://localhost:8787/')
     expect((screen.getByRole('switch', { name: 'Allow insecure http' }) as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByRole('switch', { name: 'Enforce credential status' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('switch', { name: 'Strict mode' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('switch', { name: 'Presentation' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('radio', { name: 'Info' }) as HTMLInputElement).checked).toBe(true)
     expect(loadSettings().allowInsecureHttp).toBe(true)
   })
 
@@ -345,13 +356,20 @@ describe('Settings', () => {
     const proxy = (await screen.findByLabelText('CORS proxy URL')) as HTMLInputElement
     await user.clear(proxy)
     await user.type(proxy, 'https://other.example/')
-    const enforce = screen.getByRole('switch', { name: 'Enforce credential status' }) as HTMLInputElement
-    await user.click(enforce)
-    expect(screen.getByText(/^On: a credential whose status is not Valid/)).toBeTruthy()
+    const strict = screen.getByRole('switch', { name: 'Strict mode' }) as HTMLInputElement
+    await user.click(strict)
+    expect(screen.getByText(/^On: an error finding in one of the areas below refuses the flow/)).toBeTruthy()
+    const trust = screen.getByRole('switch', { name: 'Issuer trust' }) as HTMLInputElement
+    await user.click(trust)
+    const errors = screen.getByRole('radio', { name: 'Error' }) as HTMLInputElement
+    await user.click(errors)
+    expect(screen.getByText('Errors only: what breaks a MUST of the specification.')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(proxy.value).toBe(DEFAULT_PROXY_URL)
-    expect(enforce.checked).toBe(false)
-    expect(screen.getByText(/^Off: every status problem is a warning/)).toBeTruthy()
+    expect(strict.checked).toBe(false)
+    expect(trust.checked).toBe(false)
+    expect((screen.getByRole('radio', { name: 'Warning' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(/^Off: every finding is reported/)).toBeTruthy()
   })
 
   it('says so when the browser refuses to store the settings', async () => {

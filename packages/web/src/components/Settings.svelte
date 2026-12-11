@@ -1,5 +1,14 @@
 <script lang="ts">
-import { type FederationTrustAnchor, type FetchedTrustAnchor, trustAnchorProblem } from '@medusa-wallet/core'
+import {
+  type FederationTrustAnchor,
+  type FetchedTrustAnchor,
+  FINDING_SEVERITIES,
+  type FindingSeverity,
+  STRICT_AREAS,
+  type StrictArea,
+  trustAnchorProblem,
+} from '@medusa-wallet/core'
+import { AREA_LABELS, SEVERITY_LABELS } from '../lib/findings.js'
 import { formatDateTime } from '../lib/format.js'
 import {
   DEFAULT_PROXY_URL,
@@ -35,7 +44,11 @@ let federation = $state(settings.federation)
 // svelte-ignore state_referenced_locally
 let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAnchors)
 // svelte-ignore state_referenced_locally
-let enforceStatus = $state(settings.enforceStatus)
+let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
+// svelte-ignore state_referenced_locally
+let strict = $state(settings.strict)
+// svelte-ignore state_referenced_locally
+let strictAreas = $state<StrictArea[]>([...settings.strictAreas])
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 // The add form: an entity identifier and its JWKS, pasted or fetched.
@@ -73,9 +86,23 @@ function edited() {
 function save(event: SubmitEvent) {
   event.preventDefault()
   if (problem || anchorsProblem) return
-  status = onsave({ proxyUrl: proxyUrl.trim(), allowInsecureHttp, federation, trustAnchors, enforceStatus })
+  status = onsave({
+    proxyUrl: proxyUrl.trim(),
+    allowInsecureHttp,
+    federation,
+    trustAnchors,
+    findingsLevel,
+    strict,
+    strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
+  })
     ? 'saved'
     : 'unsaved'
+}
+
+const LEVEL_HINTS: Record<FindingSeverity, string> = {
+  info: 'Every finding, notable facts included (a trusted issuer, a status list signed by another key).',
+  warning: 'Warnings and errors: what breaks a SHOULD or looks suspicious, and what breaks a MUST.',
+  error: 'Errors only: what breaks a MUST of the specification.',
 }
 
 function restoreFederation() {
@@ -87,7 +114,9 @@ function restoreFederation() {
 function restoreDefaults() {
   proxyUrl = DEFAULT_PROXY_URL
   allowInsecureHttp = DEFAULT_SETTINGS.allowInsecureHttp
-  enforceStatus = DEFAULT_SETTINGS.enforceStatus
+  findingsLevel = DEFAULT_SETTINGS.findingsLevel
+  strict = DEFAULT_SETTINGS.strict
+  strictAreas = [...DEFAULT_SETTINGS.strictAreas]
   restoreFederation()
 }
 
@@ -318,32 +347,57 @@ function onAnchorIdKey(event: KeyboardEvent) {
     </div>
   </section>
 
-  <section class="page-section" aria-labelledby="credential-status-title">
+  <section class="page-section" aria-labelledby="findings-title">
     <div class="container stack">
       <header class="section-intro">
         <div class="section-intro-heading">
-          <h2 class="section-intro-title" id="credential-status-title">Credential status</h2>
+          <h2 class="section-intro-title" id="findings-title">Findings</h2>
         </div>
         <div class="section-intro-description">
           <p>
-            On every issuance the wallet checks the Token Status List of each credential that points at one, before
-            storing it, and again whenever you check a credential's status.
+            What the wallet notices about issuers, verifiers and status lists, each with its code and the specification
+            it cites. Every finding is kept in the exchange log; here you choose which ones the pages show, and whether
+            an error stops the flow.
           </p>
         </div>
       </header>
 
       <div class="featured-option">
         <label class="switch">
-          <input type="checkbox" role="switch" name="enforceStatus" bind:checked={enforceStatus} onchange={edited} />
+          <input type="checkbox" role="switch" name="strict" bind:checked={strict} onchange={edited} />
           <span class="switch-track" aria-hidden="true"></span>
-          <span class="featured-option-label">Enforce credential status</span>
+          <span class="featured-option-label">Strict mode</span>
         </label>
         <p class="featured-option-hint">
-          {enforceStatus
-            ? 'On: a credential whose status is not Valid, or whose status list breaks a MUST of the draft or cannot be read, is refused and nothing is stored; a check fails the same way. Other problems stay warnings.'
-            : 'Off: every status problem is a warning, and the credential is stored all the same.'}
+          {strict
+            ? 'On: an error finding in one of the areas below refuses the flow, as the protocol has it fail: nothing is stored, the issuer hears credential_failure, a verifier gets no answer. Warnings never refuse.'
+            : 'Off: every finding is reported, and no flow stops for one.'}
         </p>
       </div>
+
+      <div class="form-field" role="group" aria-labelledby="strict-areas-label">
+        <span class="subsection-heading" id="strict-areas-label">Strict mode applies to</span>
+        {#each STRICT_AREAS as area (area)}
+          <label class="switch">
+            <input type="checkbox" role="switch" name="strictArea" value={area} bind:group={strictAreas} onchange={edited} />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>{AREA_LABELS[area]}</span>
+          </label>
+        {/each}
+      </div>
+
+      <div class="form-field">
+        <span class="subsection-heading" id="findings-level-label">Findings shown</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="findings-level-label" aria-describedby="findings-level-help">
+          {#each FINDING_SEVERITIES as level (level)}
+            <label>
+              <input type="radio" name="findingsLevel" value={level} bind:group={findingsLevel} onchange={edited} />
+              <span>{SEVERITY_LABELS[level]}</span>
+            </label>
+          {/each}
+        </div>
+      </div>
+      <p class="muted" id="findings-level-help">{LEVEL_HINTS[findingsLevel]}</p>
     </div>
   </section>
 

@@ -107,12 +107,16 @@ describe('Verify', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('shows what the request was warned about', async () => {
-    setup(presentationRequest({ findings: [finding()] }))
+  it('shows what the request was found with, from the level up, with code and spec', async () => {
+    const fact = finding({ code: 'vp.response.mode_unencrypted', severity: 'info', message: 'answered in clear' })
+    setup(presentationRequest({ findings: [finding(), fact] }))
     await resolve()
-    const alert = screen.getByText('1 warning').closest('.alert') as HTMLElement
+    const alert = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
     expect(alert.classList.contains('alert-warning')).toBe(true)
-    expect(within(alert).getByText(/no wallet_metadata sent/)).toBeTruthy()
+    expect(alert.textContent).toContain('Warning · Presentation: request_uri_method=post: no wallet_metadata sent')
+    expect(alert.textContent).toContain('vp.request.request_uri_post · OpenID4VP 1.0 §5.10')
+    expect(alert.textContent).not.toContain('answered in clear')
+    expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
   })
 
   it('shares the default choice: the first candidate with the requested claims', async () => {
@@ -137,6 +141,26 @@ describe('Verify', () => {
     )
     expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Decline' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows what presenting found after the request, from the level up', async () => {
+    const { stub } = setup(presentationRequest({ findings: [finding()] }))
+    const noRedirect = finding({
+      code: 'vp.response.no_redirect_uri',
+      severity: 'warning',
+      message: "the verifier's 200 has no redirect_uri",
+      step: 'presentation',
+    })
+    stub.present.mockResolvedValue(presentationResult({ findings: [finding(), noRedirect] }))
+    const user = await resolve()
+    await user.click(screen.getByRole('button', { name: 'Share' }))
+
+    const alert = (await screen.findByText('What presenting found')).closest('.alert') as HTMLElement
+    expect(within(alert).getAllByRole('listitem')).toHaveLength(1)
+    expect(alert.textContent).toContain("the verifier's 200 has no redirect_uri")
+    expect(within(alert).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+      '#/verifications/vp-1/log',
+    )
   })
 
   it('shares the credential picked and the claims switched on besides the requested ones', async () => {

@@ -258,7 +258,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     }
     // The code leaves the address bar.
     expect(page.url()).toBe(`${appUrl}#/receive`)
-    expect(await page.getByText('The issuer was not notified').count()).toBe(0)
+    expect(await page.getByText(/the issuer was not notified/).count()).toBe(0)
 
     await page.getByRole('link', { name: 'See all issuances ↗' }).click()
     const table = page.getByRole('table', { name: 'Issuances' })
@@ -414,11 +414,11 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
   }, 90_000)
 
   // The status list is fetched through the proxy, afresh on each check: the revocation shows at once.
-  it('checks the status of a received credential on receipt and on demand, warning or, enforced, failing', async () => {
+  it('checks the status of a received credential on receipt and on demand, reporting or, in strict mode, failing', async () => {
     const session = await createSession('pre_authorized_code', SESSION, { status_list_enabled: true })
     await page.goto(`${appUrl}#/receive`)
     await page.getByLabel('Offer deeplink').fill(session.deeplink)
-    // Checked on receipt, always, through the proxy: Valid, so no warning.
+    // Checked on receipt, always, through the proxy: Valid, so no status finding at the default level.
     await page.getByRole('button', { name: 'Receive', exact: true }).click()
     const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
     await outcome.first().waitFor({ timeout: 60_000 })
@@ -426,7 +426,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     if (await alert.count()) {
       expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
     }
-    expect(await page.getByText('The status check on receipt warned').count()).toBe(0)
+    expect(await page.getByText(/· Credential status:/).count()).toBe(0)
 
     await page.getByRole('link', { name: 'See all issuances ↗' }).click()
     const table = page.getByRole('table', { name: 'Issuances' })
@@ -447,8 +447,9 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     }
     const [reference] = issued.status_list_references ?? []
     expect(await status.getByRole('listitem').allTextContents()).toContain(reference?.uri)
-    // capture-wallet's Status List service signs with a certificate of its own.
-    expect(await status.getByText("The status list is not signed by the issuer's key").count()).toBe(1)
+    // capture-wallet's Status List service signs with a certificate of its own: an info finding, below the default
+    // level, so the Valid check shows no finding.
+    expect(await status.getByText('What the check found').count()).toBe(0)
 
     const revoked = await fetch(`${captureWalletUrl}/sessions/${session.session_id}/status`, {
       method: 'POST',
@@ -459,14 +460,16 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await check.click()
     await status.getByText('0x01', { exact: true }).waitFor({ timeout: 30_000 })
     expect(await status.textContent()).toContain('Invalid (revoked)')
-    // Reported and warned about, never a failure, while status is not enforced.
+    // Reported, never a failure, without strict mode: an error finding.
     expect(await status.getByRole('alert').count()).toBe(0)
-    expect(await status.getByText('The credential is not Valid').count()).toBe(1)
+    const found = status.locator('.alert', { hasText: 'What the check found' })
+    expect(await found.textContent()).toContain('status.not_valid')
     const credentialPage = page.url()
 
-    // Enforced from Settings, the same check fails, as a relying party must refuse a revoked credential.
+    // In strict mode from Settings (its default areas hold credential status), the same check fails, as a relying
+    // party must refuse a revoked credential.
     await page.goto(`${appUrl}#/settings`)
-    await page.locator('label.switch', { hasText: 'Enforce credential status' }).click()
+    await page.locator('label.switch', { hasText: 'Strict mode' }).click()
     await page.getByRole('button', { name: 'Save' }).click()
     await page.getByText('Settings saved').waitFor()
     await page.goto(credentialPage)
@@ -476,7 +479,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(refused).toContain('StrictModeError')
     expect(refused).toContain("Strict mode (status) refuses it: The credential's status is INVALID (0x01)")
     await page.goto(`${appUrl}#/settings`)
-    await page.locator('label.switch', { hasText: 'Enforce credential status' }).click()
+    await page.locator('label.switch', { hasText: 'Strict mode' }).click()
     await page.getByRole('button', { name: 'Save' }).click()
     await page.getByText('Settings saved').waitFor()
     await page.goto(credentialPage)

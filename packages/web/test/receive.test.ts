@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Receive from '../src/components/Receive.svelte'
 import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/authorization.js'
-import { credential, exchange, offer, session, stubWallet } from './support.js'
+import { credential, exchange, finding, offer, session, stubWallet } from './support.js'
 
 async function paste(text = 'openid-credential-offer://?credential_offer_uri=https://issuer.example/o/1') {
   const user = userEvent.setup()
@@ -478,90 +478,100 @@ describe('Receive', () => {
     )
   })
 
-  it('warns about what the status check on receipt found, the credential stored', async () => {
+  const notValid = finding({
+    code: 'status.not_valid',
+    severity: 'error',
+    message: "The credential's status is INVALID (0x01) in https://status.example/1 at index 3",
+    spec: 'draft-ietf-oauth-status-list-16 §8.3',
+    step: 'status',
+    area: 'status',
+  })
+  const notNotified = finding({
+    code: 'issuance.notification_failed',
+    severity: 'warning',
+    message: 'the issuer was not notified (credential_accepted): Notification (credential_accepted) failed',
+    spec: 'OpenID4VCI 1.0 §11',
+    step: 'notification',
+    area: 'issuance',
+  })
+  const trusted = finding({
+    code: 'trust.trusted',
+    severity: 'info',
+    message: 'trusted via https://federation.credimi.io',
+    step: 'federation',
+    area: 'trust',
+  })
+
+  it('shows what the issuance was found with from the level up, the credential stored, with its log', async () => {
     const { stub } = setup()
     const resolved = offer()
     stub.resolveOffer.mockResolvedValue(resolved)
     stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
     stub.exchanges.list.mockResolvedValue([
-      exchange({
-        id: 'stored',
-        credentialIds: ['new id'],
-        steps: [
-          {
-            name: 'status',
-            startedAt: '2026-05-20T12:32:01.000Z',
-            messages: [],
-            error: {
-              name: 'StatusListWarning',
-              message: "The credential's status is INVALID (0x01) in https://status.example/1 at index 3",
-            },
-          },
-        ],
-      }),
+      exchange({ id: 'other', credentialIds: [], findings: [notNotified] }),
+      exchange({ id: 'stored', credentialIds: ['new id'], findings: [trusted, notValid, notNotified] }),
     ])
     await paste()
 
     expect(await screen.findByText('1 credential received')).toBeTruthy()
     // Core checks on every receipt: there is no option to ask for it.
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, {})
-    const warning = (await screen.findByText('The status check on receipt warned')).closest('.alert') as HTMLElement
-    expect(warning.textContent).toContain('status is INVALID (0x01)')
-    expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
-      '#/issuances/stored/log',
-    )
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('warns when the issuer was not notified, linking to the log of the issuance that stored the credential', async () => {
-    const { stub } = setup()
-    stub.resolveOffer.mockResolvedValue(offer())
-    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
-    stub.exchanges.list.mockResolvedValue([
-      exchange({ id: 'other', credentialIds: [] }),
-      exchange({
-        id: 'stored',
-        credentialIds: ['new id'],
-        steps: [
-          {
-            name: 'notification',
-            startedAt: '2026-05-20T12:32:01.000Z',
-            messages: [],
-            error: { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' },
-          },
-        ],
-      }),
-    ])
-    await paste()
-
-    expect(await screen.findByText('1 credential received')).toBeTruthy()
-    const warning = (await screen.findByText('The issuer was not notified')).closest('.alert') as HTMLElement
-    expect(within(warning).getByText('Notification (credential_accepted) failed')).toBeTruthy()
-    expect(within(warning).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+    const alert = (await screen.findByText('What the issuance was found with')).closest('.alert') as HTMLElement
+    expect(alert.classList.contains('alert-warning')).toBe(true)
+    expect(alert.textContent).toContain("Error · Credential status: The credential's status is INVALID (0x01)")
+    expect(alert.textContent).toContain('status.not_valid · draft-ietf-oauth-status-list-16 §8.3')
+    expect(alert.textContent).toContain('Warning · Issuance: the issuer was not notified (credential_accepted)')
+    expect(alert.textContent).not.toContain('trusted via')
+    expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
+    expect(within(alert).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
       '#/issuances/stored/log',
     )
     expect(stub.exchanges.list).toHaveBeenCalledWith({ kind: 'issuance' })
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('warns after a login too when the issuer was not notified', async () => {
+  it('shows every finding at level info, and errors only at level error', async () => {
+    for (const [findingsLevel, shown] of [
+      ['info', ['trusted via', 'status is INVALID', 'not notified']],
+      ['error', ['status is INVALID']],
+    ] as const) {
+      const wallet = stubWallet()
+      const view = render(Receive, { getWallet: wallet.getWallet, proxyUrl: '', findingsLevel })
+      wallet.stub.resolveOffer.mockResolvedValue(offer())
+      wallet.stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
+      wallet.stub.exchanges.list.mockResolvedValue([
+        exchange({ id: 'stored', credentialIds: ['new id'], findings: [trusted, notValid, notNotified] }),
+      ])
+      await paste()
+      const alert = (await screen.findByText('What the issuance was found with')).closest('.alert') as HTMLElement
+      const items = within(alert)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent ?? '')
+      expect(items).toHaveLength(shown.length)
+      for (const [index, text] of shown.entries()) expect(items[index]).toContain(text)
+      view.unmount()
+    }
+  })
+
+  it('shows nothing when the issuance was found with nothing at the level', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential({ id: 'new id' })])
+    stub.exchanges.list.mockResolvedValue([exchange({ id: 'stored', credentialIds: ['new id'], findings: [trusted] })])
+    await paste()
+
+    expect(await screen.findByText('1 credential received')).toBeTruthy()
+    expect(screen.queryByText('What the issuance was found with')).toBeNull()
+  })
+
+  it('shows the findings after a login too', async () => {
     savePendingAuthorization(session())
     const { stub } = callback()
     stub.completeAuthorization.mockResolvedValue([credential()])
-    stub.exchanges.list.mockResolvedValue([
-      exchange({
-        steps: [
-          {
-            name: 'notification',
-            startedAt: '2026-05-20T12:32:01.000Z',
-            messages: [],
-            error: { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' },
-          },
-        ],
-      }),
-    ])
+    stub.exchanges.list.mockResolvedValue([exchange({ findings: [notNotified] })])
 
-    expect(await screen.findByText('The issuer was not notified')).toBeTruthy()
+    const alert = (await screen.findByText('What the issuance was found with')).closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain('the issuer was not notified')
   })
 
   it('shows what the federation found about the issuer, linking to the log', async () => {
