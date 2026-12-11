@@ -4,7 +4,23 @@ import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { decodeStatusList, readStatusReference, statusAt } from '../src/credentials/status-list.js'
-import { IssuanceError, openWallet, StatusCheckError, StatusNotValidError, type Wallet } from '../src/index.js'
+import {
+  type Finding,
+  openWallet,
+  StatusCheckError,
+  type StrictMode,
+  StrictModeError,
+  type Wallet,
+} from '../src/index.js'
+
+/** The status rules a list breaks: the warnings and errors found, but a status that is not VALID. */
+const problems = (findings: readonly Finding[] | undefined) =>
+  (findings ?? [])
+    .filter((finding) => finding.severity !== 'info' && finding.code !== 'status.not_valid')
+    .map((finding) => finding.message)
+
+const STRICT_STATUS: StrictMode = { enabled: true, areas: ['status'] }
+
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import {
   encodeStatusList,
@@ -257,21 +273,21 @@ describe('checkStatus', () => {
     expect(exchange).toMatchObject({ kind: 'status', status: 'failed', error: { name: 'StatusCheckError' } })
   })
 
-  // Each warning names the rule it breaks and how hard: a MUST fails the check with status enforced.
+  // Each finding names the rule it breaks and how hard: an error fails the check with strict mode on for status.
   it.each([
     [
       'a sub that is not the uri',
       { payload: { sub: `${STATUS_URI}/other` } },
-      'lists/1/other" is not the credential\'s uri (Token Status List §8.3: MUST)',
+      'lists/1/other" is not the credential\'s uri',
     ],
-    ['no sub', { payload: { sub: undefined } }, 'has no `sub` (Token Status List §5.1: MUST)'],
+    ['no sub', { payload: { sub: undefined } }, 'has no `sub`'],
     ['an expired list', { payload: { exp: NOW() - 3600 } }, 'the Status List Token expired at'],
     ['a list not valid yet', { payload: { nbf: NOW() + 3600 } }, 'is not valid before'],
-    ['no iat', { payload: { iat: undefined } }, 'the Status List Token has no `iat` (Token Status List §5.1: MUST)'],
+    ['no iat', { payload: { iat: undefined } }, 'the Status List Token has no `iat`'],
     ['an iat in the future', { payload: { iat: NOW() + 3600 } }, 'issued in the future, at'],
     ['a ttl that is not positive', { payload: { ttl: 0 } }, '`ttl` is not positive'],
     ['a ttl that is not a number', { payload: { ttl: 'soon' } }, '`ttl` is not a number'],
-    ['another typ', { header: { typ: 'JWT' } }, '`typ` is "JWT", not "statuslist+jwt" (Token Status List §5.1: MUST)'],
+    ['another typ', { header: { typ: 'JWT' } }, '`typ` is "JWT", not "statuslist+jwt"'],
   ])('reads the status of %s, with a warning', async (_name, token, warning) => {
     const credential = await credentialAt(1)
     await serve([0, 1], token as Partial<StatusListTokenOptions>)
@@ -279,7 +295,8 @@ describe('checkStatus', () => {
     const checked = await wallet.credentials.checkStatus(credential.id)
 
     expect(checked.status).toBe('INVALID')
-    expect(checked.warnings).toEqual([expect.stringContaining(warning)])
+    expect(problems(checked.findings)).toEqual([expect.stringContaining(warning)])
+    expect(checked.findings[0]).toMatchObject({ code: 'status.not_valid', severity: 'error', area: 'status' })
     expect(await wallet.exchanges.get(checked.exchangeId)).toMatchObject({ status: 'succeeded' })
   })
 
@@ -291,17 +308,22 @@ describe('checkStatus', () => {
     const checked = await wallet.credentials.checkStatus(credential.id)
 
     expect(checked).toMatchObject({ status: 'VALID', list: { format: 'jwt' } })
-    expect(checked.warnings).toEqual([
-      'the answer\'s content type is "text/plain", not application/statuslist+jwt (Token Status List §8.2: MUST)',
-    ])
+    expect(checked.findings).toContainEqual({
+      code: 'status.content_type',
+      severity: 'error',
+      message: 'the answer\'s content type is "text/plain", not application/statuslist+jwt',
+      spec: 'draft-ietf-oauth-status-list-16 §8.2',
+      step: 'status',
+      area: 'status',
+    })
   })
 
   it('reports no warning for a list that follows the draft, its typ with the application/ prefix included', async () => {
     const credential = await credentialAt(0)
     await serve([0])
-    expect((await wallet.credentials.checkStatus(credential.id)).warnings).toEqual([])
+    expect(problems((await wallet.credentials.checkStatus(credential.id)).findings)).toEqual([])
     await serve([0], { header: { typ: 'application/statuslist+jwt' } })
-    expect((await wallet.credentials.checkStatus(credential.id)).warnings).toEqual([])
+    expect(problems((await wallet.credentials.checkStatus(credential.id)).findings)).toEqual([])
   })
 
   it('fails with the answer of a list that is not served', async () => {
@@ -433,17 +455,15 @@ describe('checkStatus', () => {
       await serveCwt([0])
       const cwt = await wallet.credentials.checkStatus(sdJwtVc.id)
       expect(cwt).toMatchObject({ status: 'VALID', list: { format: 'cwt' } })
-      expect(cwt.warnings).toEqual([
-        "an SD-JWT VC's status list must be a JWT, and this one is a CWT (SD-JWT VC §3.2.2.2: MUST)",
-      ])
+      expect(problems(cwt.findings)).toEqual(["an SD-JWT VC's status list must be a JWT, and this one is a CWT"])
 
       const mdoc = await mdocAt(0)
       await serve([0])
       const checked = await wallet.credentials.checkStatus(mdoc.id)
       expect(checked).toMatchObject({ status: 'VALID', list: { format: 'jwt' } })
-      expect(checked.warnings).toEqual([
-        "an mdoc's status list must be a CWT, and this one is a JWT (ISO/IEC 18013-5: shall)",
-      ])
+      expect(checked.findings).toContainEqual(
+        expect.objectContaining({ code: 'status.jwt_for_mdoc', severity: 'error', spec: 'ISO/IEC 18013-5' }),
+      )
     })
 
     it.each([
@@ -492,7 +512,7 @@ describe('checkStatus', () => {
       [
         'another content type',
         { contentType: 'application/cbor' },
-        '"application/cbor", not application/statuslist+cwt (Token Status List §8.2: MUST)',
+        '"application/cbor", not application/statuslist+cwt',
       ],
     ])('reads the status of a CWT list with %s, with a warning', async (_name, options, warning) => {
       const credential = await mdocAt(1)
@@ -501,7 +521,7 @@ describe('checkStatus', () => {
       const checked = await wallet.credentials.checkStatus(credential.id)
 
       expect(checked).toMatchObject({ status: 'INVALID', list: { format: 'cwt' } })
-      expect(checked.warnings).toEqual([expect.stringContaining(warning)])
+      expect(problems(checked.findings)).toEqual([expect.stringContaining(warning)])
     })
 
     it('receives an mdoc whose list is revoked and signed by another key, checking it once, with a warning', async () => {
@@ -553,7 +573,10 @@ describe('checkStatus', () => {
       expect(statusRequests()).toHaveLength(1)
       expect(credential?.statusOnReceipt).toMatchObject({
         status: 'INVALID',
-        warnings: [expect.stringContaining('INVALID')],
+        findings: [
+          expect.objectContaining({ code: 'status.not_valid', message: expect.stringContaining('INVALID') }),
+          expect.objectContaining({ code: 'status.signer_not_linked', severity: 'info' }),
+        ],
       })
       expect((await wallet.credentials.checkStatus(credential?.id ?? '')).status).toBe('INVALID')
     })
@@ -683,10 +706,10 @@ describe('checkStatus', () => {
     })
   })
 
-  describe('with status enforced', () => {
+  describe('with strict mode on for status', () => {
     beforeEach(async () => {
       await wallet.close()
-      wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), enforceStatus: true })
+      wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), strict: STRICT_STATUS })
     })
 
     it('reports a VALID status from a list signed by another key, the unlinked signer only reported', async () => {
@@ -696,25 +719,40 @@ describe('checkStatus', () => {
       expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({
         status: 'VALID',
         signerLinkedToIssuer: false,
-        warnings: [],
+        findings: [expect.objectContaining({ code: 'status.signer_not_linked', severity: 'info' })],
       })
     })
 
-    it('fails with StatusNotValidError for a revoked credential, and logs the check as failed', async () => {
+    it('ignores strict mode when it is on for other areas only', async () => {
+      await wallet.close()
+      wallet = await openWallet({
+        platform: issuer.platform(join(dir, 'wallet.db')),
+        strict: { enabled: true, areas: ['trust', 'presentation'] },
+      })
+      const credential = await credentialAt(1)
+      await serve([0, 1])
+
+      expect(await wallet.credentials.checkStatus(credential.id)).toMatchObject({ status: 'INVALID' })
+    })
+
+    it('fails with StrictModeError for a revoked credential, and logs the check as failed', async () => {
       const credential = await credentialAt(1)
       await serve([0, 1])
 
       const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
 
-      expect(error).toBeInstanceOf(StatusNotValidError)
-      expect((error as StatusNotValidError).status).toMatchObject({ status: 'INVALID', value: 1 })
-      expect((error as StatusNotValidError).message).toBe(
-        `Status is enforced, and the credential's status is INVALID (0x01) in ${STATUS_URI} at index 1`,
+      expect(error).toBeInstanceOf(StrictModeError)
+      const strict = error as StrictModeError
+      expect(strict.status).toMatchObject({ status: 'INVALID', value: 1 })
+      expect(strict.findings).toEqual([expect.objectContaining({ code: 'status.not_valid', severity: 'error' })])
+      expect(strict.message).toBe(
+        `Strict mode (status) refuses it: The credential's status is INVALID (0x01) in ${STATUS_URI} at index 1 [status.not_valid]`,
       )
-      expect(await wallet.exchanges.get((error as StatusNotValidError).exchangeId)).toMatchObject({
+      expect(await wallet.exchanges.get(strict.exchangeId ?? '')).toMatchObject({
         kind: 'status',
         status: 'failed',
-        error: { name: 'StatusNotValidError' },
+        error: { name: 'StrictModeError' },
+        findings: expect.arrayContaining([expect.objectContaining({ code: 'status.not_valid', step: 'status' })]),
       })
       // Checking never deletes: the credential stays stored.
       expect(await wallet.credentials.get(credential.id)).toMatchObject({ id: credential.id })
@@ -725,17 +763,17 @@ describe('checkStatus', () => {
       ['a sub that is not the uri', { payload: { sub: `${STATUS_URI}/other` } }, "is not the credential's uri"],
       ['another typ', { header: { typ: 'JWT' } }, '`typ` is "JWT"'],
       ['no iat', { payload: { iat: undefined } }, 'has no `iat`'],
-    ])('fails with StatusCheckError for %s, which breaks a MUST', async (_name, token, message) => {
+    ])('fails with StrictModeError for %s, which breaks a MUST', async (_name, token, message) => {
       const credential = await credentialAt(0)
       await serve([0], token as Partial<StatusListTokenOptions>)
 
       const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
 
-      expect(error).toBeInstanceOf(StatusCheckError)
-      expect((error as StatusCheckError).message).toMatch(/^Status is enforced, and no statement about the status can/)
-      expect((error as StatusCheckError).message).toContain(message)
-      const exchange = await wallet.exchanges.get((error as StatusCheckError).exchangeId ?? '')
-      expect(exchange).toMatchObject({ status: 'failed', error: { name: 'StatusCheckError' } })
+      expect(error).toBeInstanceOf(StrictModeError)
+      expect((error as StrictModeError).message).toMatch(/^Strict mode \(status\) refuses it: /)
+      expect((error as StrictModeError).message).toContain(message)
+      const exchange = await wallet.exchanges.get((error as StrictModeError).exchangeId ?? '')
+      expect(exchange).toMatchObject({ status: 'failed', error: { name: 'StrictModeError' } })
     })
 
     it('reports a VALID status from a list issued in the future, which breaks only a SHOULD, with a warning', async () => {
@@ -745,7 +783,13 @@ describe('checkStatus', () => {
       const checked = await wallet.credentials.checkStatus(credential.id)
 
       expect(checked.status).toBe('VALID')
-      expect(checked.warnings).toEqual([expect.stringContaining('(Token Status List §8.3: SHOULD)')])
+      expect(checked.findings).toContainEqual(
+        expect.objectContaining({
+          code: 'status.iat_future',
+          severity: 'warning',
+          spec: 'draft-ietf-oauth-status-list-16 §8.3',
+        }),
+      )
     })
   })
 })
@@ -759,12 +803,12 @@ describe('checking status on receipt', () => {
 
   // A wallet over the fake issuer, which advertises a notification endpoint and answers it.
   let opened = false
-  async function open(enforceStatus?: boolean) {
+  async function open(strict?: StrictMode) {
     if (opened) await wallet.close()
     opened = true
     wallet = await openWallet({
       platform: issuer.platform(join(dir, 'wallet.db')),
-      ...(enforceStatus !== undefined && { enforceStatus }),
+      ...(strict !== undefined && { strict }),
     })
   }
 
@@ -838,11 +882,11 @@ describe('checking status on receipt', () => {
     expect(credential?.statusList).toEqual({ uri: STATUS_URI, idx: 1 })
     expect(credential?.statusOnReceipt).toEqual({
       checkedAt: expect.any(Date),
-      enforced: false,
+      strict: false,
       status: 'VALID',
       value: 0,
       signerLinkedToIssuer: false,
-      warnings: [],
+      findings: [expect.objectContaining({ code: 'status.signer_not_linked', severity: 'info', step: 'status' })],
     })
     // Kept with the credential.
     expect((await wallet.credentials.get(credential?.id ?? '')).statusOnReceipt).toEqual(credential?.statusOnReceipt)
@@ -859,6 +903,7 @@ describe('checking status on receipt', () => {
     ])
     expect(exchange?.steps[3]?.messages[0]?.request.url).toBe(STATUS_URI)
     expect(exchange?.steps[3]?.error).toBeUndefined()
+    expect(exchange?.findings).toEqual(credential?.statusOnReceipt?.findings)
   })
 
   it('checks nothing for a credential that points at no status list', async () => {
@@ -891,7 +936,7 @@ describe('checking status on receipt', () => {
       'The status list answered HTTP 404',
     ],
   ])(
-    'without status enforced, stores a %s credential, warning on the status step',
+    'without strict mode, stores a %s credential, with an error finding on the status step',
     async (_name, prepare, read, warning) => {
       await prepare()
       issue(reference)
@@ -899,11 +944,14 @@ describe('checking status on receipt', () => {
       const [credential] = await receive()
 
       expect(await wallet.credentials.get(credential?.id ?? '')).toMatchObject({ id: credential?.id })
-      expect(credential?.statusOnReceipt).toMatchObject({ ...read, enforced: false })
-      expect(credential?.statusOnReceipt?.warnings).toEqual([expect.stringContaining(warning)])
+      expect(credential?.statusOnReceipt).toMatchObject({ ...read, strict: false })
+      expect(credential?.statusOnReceipt?.findings).toContainEqual(
+        expect.objectContaining({ severity: 'error', area: 'status', message: expect.stringContaining(warning) }),
+      )
       const exchange = await issuance()
       expect(exchange).toMatchObject({ status: 'succeeded', credentialIds: [credential?.id] })
       expect(exchange?.error).toBeUndefined()
+      expect(exchange?.findings).toContainEqual(expect.objectContaining({ message: expect.stringContaining(warning) }))
       expect((await statusStep())?.error).toEqual({
         name: 'StatusListWarning',
         message: expect.stringContaining(warning),
@@ -912,21 +960,24 @@ describe('checking status on receipt', () => {
     },
   )
 
-  it('without status enforced, warns about a malformed reference without a request', async () => {
+  it('without strict mode, reports a malformed reference without a request', async () => {
     issue({ status_list: { uri: STATUS_URI, idx: -1 } })
 
     const [credential] = await receive()
 
-    expect(credential?.statusOnReceipt?.warnings).toEqual([
-      expect.stringContaining("The credential's status list reference is malformed"),
+    expect(credential?.statusOnReceipt?.findings).toEqual([
+      expect.objectContaining({
+        code: 'status.reference_malformed',
+        message: expect.stringContaining("The credential's status list reference is malformed"),
+      }),
     ])
     expect((await statusStep())?.error?.message).toContain("The credential's status list reference is malformed")
     expect(statusRequests()).toEqual([])
   })
 
-  describe('with status enforced', () => {
+  describe('with strict mode on for status', () => {
     beforeEach(async () => {
-      await open(true)
+      await open(STRICT_STATUS)
     })
 
     it('stores a VALID credential from a list signed by another key', async () => {
@@ -935,7 +986,8 @@ describe('checking status on receipt', () => {
 
       const [credential] = await receive()
 
-      expect(credential?.statusOnReceipt).toMatchObject({ enforced: true, status: 'VALID', warnings: [] })
+      expect(credential?.statusOnReceipt).toMatchObject({ strict: true, status: 'VALID' })
+      expect(problems(credential?.statusOnReceipt?.findings)).toEqual([])
       expect((await issuance())?.status).toBe('succeeded')
       expect(await notified()).toEqual(['credential_accepted'])
     })
@@ -956,20 +1008,21 @@ describe('checking status on receipt', () => {
         'The status list answered HTTP 404',
       ],
     ])(
-      'refuses a credential %s: IssuanceError, nothing stored, credential_failure',
+      'refuses a credential %s: StrictModeError, nothing stored, credential_failure',
       async (_name, prepare, message) => {
         await prepare()
         issue(reference)
 
         const error = await receive().catch((caught: unknown) => caught)
 
-        expect(error).toBeInstanceOf(IssuanceError)
-        expect((error as IssuanceError).message).toMatch(/^Status is enforced, and nothing was stored: /)
-        expect((error as IssuanceError).message).toContain(message)
+        expect(error).toBeInstanceOf(StrictModeError)
+        expect((error as StrictModeError).message).toMatch(/^Strict mode \(status\) refuses it: /)
+        expect((error as StrictModeError).message).toContain(message)
         expect(await wallet.credentials.list()).toEqual([])
         const exchange = await issuance()
-        expect(exchange).toMatchObject({ status: 'failed', credentialIds: [], error: { name: 'IssuanceError' } })
-        expect((await statusStep())?.error?.name).toBe('IssuanceError')
+        expect((error as StrictModeError).exchangeId).toBe(exchange?.id)
+        expect(exchange).toMatchObject({ status: 'failed', credentialIds: [], error: { name: 'StrictModeError' } })
+        expect((await statusStep())?.error?.name).toBe('StrictModeError')
         expect(await notified()).toEqual(['credential_failure'])
       },
     )
@@ -988,7 +1041,7 @@ describe('checking status on receipt', () => {
 
       const [credential] = await receive()
 
-      expect(credential?.statusOnReceipt?.warnings).toEqual([expect.stringContaining('SHOULD')])
+      expect(problems(credential?.statusOnReceipt?.findings)).toEqual([expect.stringContaining('issued in the future')])
       expect((await statusStep())?.error?.name).toBe('StatusListWarning')
     })
   })

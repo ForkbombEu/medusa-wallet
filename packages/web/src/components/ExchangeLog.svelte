@@ -151,11 +151,12 @@ function download() {
         {#if step.name === 'request' && exchange.verifierTrust}
           <VerifierTrust trust={exchange.verifierTrust} />
         {/if}
-        {#if index === 0 && exchange.warnings && exchange.warnings.length > 0}
-          <Alert variant="warning" title={plural(exchange.warnings.length, 'warning', 'warnings')}>
+        {#if index === 0 && exchange.findings.some((finding) => finding.severity !== 'info')}
+          {@const warnings = exchange.findings.filter((finding) => finding.severity !== 'info')}
+          <Alert variant="warning" title={plural(warnings.length, 'warning', 'warnings')}>
             <ul class="plain-list">
-              {#each exchange.warnings as warning, position (position)}
-                <li class="error-message">{warning}</li>
+              {#each warnings as warning, position (position)}
+                <li class="error-message">{warning.message}</li>
               {/each}
             </ul>
           </Alert>

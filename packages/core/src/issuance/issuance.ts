@@ -8,11 +8,19 @@ import {
   type StatusChecker,
 } from '../credentials/status.js'
 import type { Credential } from '../credentials/types.js'
-import { IssuanceError, OfferResolutionError, TxCodeRequiredError, UnsupportedCredentialError } from '../errors.js'
+import {
+  IssuanceError,
+  OfferResolutionError,
+  StrictModeError,
+  TxCodeRequiredError,
+  UnsupportedCredentialError,
+} from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
+import { issuerTrustFindings } from '../federation/findings.js'
 import type { IssuerTrustCheck } from '../federation/issuer-trust.js'
+import { type StrictMode, strictRefusals } from '../findings.js'
 import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import {
@@ -101,9 +109,11 @@ export interface IssuanceExchanges {
   issuerTrust?: IssuerTrustCheck
   /**
    * Checks the status of the received credentials that point at a status list before any is stored, as the `status`
-   * step of the issuance exchange; throws IssuanceError only with status enforced.
+   * step of the issuance exchange; throws StrictModeError only with strict mode on for `status`.
    */
   checkStatusOnReceipt: StatusChecker['checkOnReceipt']
+  /** Strict mode: an `error` finding of an area it is on for refuses the issuance (StrictModeError). */
+  strict: StrictMode
 }
 
 /**
@@ -120,6 +130,7 @@ export function createIssuance(
     authorizationDetails: details,
     issuerTrust,
     checkStatusOnReceipt,
+    strict,
   }: IssuanceExchanges,
 ): Issuance {
   const holder = agent.openid4vc.holder
@@ -132,6 +143,18 @@ export function createIssuance(
     })
     return keyAttester
   }
+  /**
+   * Resolves the issuer's federation trust (when the wallet has anchors) and reports it as findings of area `trust`;
+   * with strict mode on for `trust`, an invalid chain refuses the issuance before any request to the issuer.
+   */
+  async function checkIssuerTrust(exchange: Exchange, offer: CredoOffer): Promise<void> {
+    if (!issuerTrust) return
+    await issuerTrust(exchange, offer)
+    if (!exchange.issuerTrust) return
+    const refused = strictRefusals(strict, recorder.report(...issuerTrustFindings(exchange.issuerTrust)))
+    if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
+  }
+
   // The exchange each resolved offer started, holding its offer step.
   const offerExchanges = new WeakMap<ResolvedOffer, Exchange>()
 
@@ -283,6 +306,7 @@ export function createIssuance(
         response.credentials
           .map(({ record }) => record)
           .filter((record) => record instanceof SdJwtVcRecord || record instanceof MdocRecord),
+        exchange.id,
       )
       await recorder.step('storage', async () => {
         for (const { record, notificationId } of response.credentials) {
@@ -347,7 +371,16 @@ export function createIssuance(
             ...(dpop !== undefined && { dpop }),
           }),
         )
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          recorder.report({
+            code: 'issuance.notification_failed',
+            severity: 'warning',
+            message: `the issuer was not notified (${notificationEvent}): ${errorMessage(error)}`,
+            spec: 'OpenID4VCI 1.0 §11',
+            step: 'notification',
+            area: 'issuance',
+          })
+        })
     }
   }
 
@@ -462,7 +495,7 @@ export function createIssuance(
       const resolvedCredentialOffer = credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
-        await issuerTrust?.(exchange, resolvedCredentialOffer)
+        await checkIssuerTrust(exchange, resolvedCredentialOffer)
         const preAuthorized = offer.grants.preAuthorizedCode
         if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
         if (options.proofType) {
@@ -495,7 +528,7 @@ export function createIssuance(
       return run(
         exchange,
         async () => {
-          await issuerTrust?.(exchange, credoOfferFor(offer))
+          await checkIssuerTrust(exchange, credoOfferFor(offer))
           const { authorizationUrl, session } = await authorize(offer, options)
           return { authorizationUrl, session: { ...session, exchangeId: exchange.id } }
         },
@@ -512,8 +545,9 @@ export function createIssuance(
       const exchange = await resume(session)
       return run(exchange, async () => {
         // Checked by startAuthorization, unless its exchange is gone.
-        if (!exchange.issuerTrust)
-          await issuerTrust?.(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
+        if (!exchange.issuerTrust) {
+          await checkIssuerTrust(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
+        }
         return complete(exchange, session, redirectUrl)
       })
     },
@@ -522,7 +556,7 @@ export function createIssuance(
       credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
-        await issuerTrust?.(exchange, credoOfferFor(offer))
+        await checkIssuerTrust(exchange, credoOfferFor(offer))
         const { authorizationUrl, session } = await authorize(offer, options)
         const redirectUrl = await recorder.step('authorization', () =>
           followAuthorizationRedirects(authorizationUrl, session.redirectUri, {

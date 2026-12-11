@@ -255,7 +255,16 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
     "bits": 1,
     "aggregationUri": "https://tsl.credimi.io/token_status_list/aggregation"
   },
-  "warnings": [],
+  "findings": [
+    {
+      "code": "status.signer_not_linked",
+      "severity": "info",
+      "message": "the status list is not signed by the credential's issuer key: CN=Mock EUDI Status List",
+      "spec": "draft-ietf-oauth-status-list-16 §11.3",
+      "step": "status",
+      "area": "status"
+    }
+  ],
   "checkedAt": "…",
   "exchangeId": "…"
 }
@@ -267,11 +276,11 @@ The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs an
 task run -- credentials status <id> --aggregation
 ```
 
-Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Without status enforced, a status that is not `VALID` is reported and warned about, never a failure: stderr says `warning: the credential's status is INVALID (0x01)` and the exit code stays `0`. So is a list the status could still be read from but that breaks a rule: `warnings` lists what, each message naming its rule and how hard, e.g. `the Status List Token expired at … (Token Status List §8.3: MUST)`, and stderr says `warning: <each>`. The rule table of every check, with its outcome in each mode and its reference, is in `STANDARDS.md` (Token Status List rules).
+Each check is a `status` exchange in the log, failed ones included (`exchanges list --kind status`); the error names it as `(exchanges show <id>)`. Without status enforced, a status that is not `VALID` is reported and warned about, never a failure: stderr says `warning: the credential's status is INVALID (0x01)` and the exit code stays `0`. So is a list the status could still be read from but that breaks a rule: `findings` lists what (and every other finding of the check), each with its `code`, `severity` (`error` for a MUST, `warning` for a SHOULD), `message` and the rule as `spec`, e.g. `status.list_expired`, and stderr says `warning: <message>` for each warning or error. The rule table of every check, with its finding code and its reference, is in `STANDARDS.md` (Token Status List rules).
 
 ### Enforcing the status
 
-`--enforce-status` (or `"status": { "enforce": true }` in the config file; `--no-enforce-status` turns it off over the config) makes medusa refuse a credential as draft-ietf-oauth-status-list has a relying party refuse it. `credentials status` then exits with `1`: `error: StatusNotValidError: Status is enforced, and the credential's status is INVALID (0x01) in <uri> at index <idx> (exchanges show <id>)` for a status that is not `VALID`, or `error: StatusCheckError: Status is enforced, and no statement about the status can be made: <what breaks a MUST> (exchanges show <id>)` for a list that breaks a MUST of the draft; stdout stays empty and the credential stays in the wallet. Problems that break only a SHOULD (an `iat` in the future) stay warnings, and so does a list signed by another key than the credential's: the draft leaves trust in the list's signer to the ecosystem (§11.3).
+`--enforce-status` (or `"status": { "enforce": true }` in the config file; `--no-enforce-status` turns it off over the config) makes medusa refuse a credential as draft-ietf-oauth-status-list has a relying party refuse it. It is strict mode for area `status` (core `strict`, see `STANDARDS.md`, Findings and strict mode). `credentials status` then exits with `1`: `error: StrictModeError: Strict mode (status) refuses it: The credential's status is INVALID (0x01) in <uri> at index <idx> [status.not_valid] (exchanges show <id>)` for a status that is not `VALID`, or the same with `<what breaks a MUST> [<code>]` for a list that breaks a MUST of the draft; stdout stays empty and the credential stays in the wallet. Problems that break only a SHOULD (an `iat` in the future) stay warnings, and so does a list signed by another key than the credential's: the draft leaves trust in the list's signer to the ecosystem (§11.3).
 
 ```sh
 task run -- --enforce-status credentials status <id>
@@ -279,7 +288,7 @@ task run -- --enforce-status credentials status <id>
 
 ### Checking the status on receipt
 
-Every `receive` (and `receive --complete`) checks every received credential that points at a status list before it is stored, exactly as `credentials status` does, as the `status` step of the issuance exchange, between `issuance` and `storage`; a credential without a reference is not checked. stdout prints each credential with `statusOnReceipt`, what the check found: `{ "checkedAt", "enforced", "status", "value", "signerLinkedToIssuer", "warnings" }` (`status` and `value` absent when none could be established), also kept for `credentials show`. Without status enforced it never fails: the credentials are stored, the exit code is `0`, and when anything was wrong (a status that is not `VALID`, a rule the list breaks, or a status that cannot be established at all) stderr says `warning: status: <what was found> (exchanges show <id>)`, after the `trust:` line, e.g. `warning: status: The credential's status is INVALID (0x01) in <uri> at index <idx> (exchanges show <id>)` or `warning: status: The credential's status list reference is malformed: … (exchanges show <id>)`. With `--enforce-status` the same findings, but for SHOULD-level ones, fail the receive: exit `1`, `error: IssuanceError: Status is enforced, and nothing was stored: <what was found>`, nothing is stored, the issuer is told `credential_failure`, and the issuance exchange is logged as failed.
+Every `receive` (and `receive --complete`) checks every received credential that points at a status list before it is stored, exactly as `credentials status` does, as the `status` step of the issuance exchange, between `issuance` and `storage`; a credential without a reference is not checked. stdout prints each credential with `statusOnReceipt`, what the check found: `{ "checkedAt", "strict", "status", "value", "signerLinkedToIssuer", "findings" }` (`status` and `value` absent when none could be established), also kept for `credentials show`. Without status enforced it never fails: the credentials are stored, the exit code is `0`, and when anything was wrong (a status that is not `VALID`, a rule the list breaks, or a status that cannot be established at all) stderr says `warning: status: <what was found> (exchanges show <id>)`, after the `trust:` line, e.g. `warning: status: The credential's status is INVALID (0x01) in <uri> at index <idx> (exchanges show <id>)` or `warning: status: The credential's status list reference is malformed: … (exchanges show <id>)`. With `--enforce-status` the same findings, but for SHOULD-level ones, fail the receive: exit `1`, `error: StrictModeError: Strict mode (status) refuses it: <what was found> [<code>] (exchanges show <id>)`, nothing is stored, the issuer is told `credential_failure`, and the issuance exchange is logged as failed.
 
 ```sh
 task run -- --enforce-status receive "$OFFER"

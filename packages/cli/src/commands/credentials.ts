@@ -49,7 +49,9 @@ export function warnNotValid(io: Io, checked: CredentialStatus): void {
       `warning: the credential's status is ${checked.status} (0x${checked.value.toString(16).padStart(2, '0')})\n`,
     )
   }
-  for (const warning of checked.warnings ?? []) io.stderr(`warning: ${warning}\n`)
+  for (const finding of checked.findings) {
+    if (finding.severity !== 'info' && finding.code !== 'status.not_valid') io.stderr(`warning: ${finding.message}\n`)
+  }
 }
 
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({

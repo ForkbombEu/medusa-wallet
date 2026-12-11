@@ -1,9 +1,9 @@
-import { type CredentialStatus, StatusCheckError, StatusNotValidError, WalletOpenError } from '@medusa-wallet/core'
+import { type CredentialStatus, StatusCheckError, StrictModeError, WalletOpenError } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
-import { credential, exchange, stubWallet } from './support.js'
+import { credential, exchange, finding, stubWallet } from './support.js'
 
 describe('CredentialDetail', () => {
   function setup(found = credential(), logged = [exchange()]) {
@@ -177,7 +177,7 @@ describe('CredentialDetail', () => {
       list: { format: 'jwt', issuedAt: new Date(2026, 4, 22, 10, 0), bits: 1 },
       checkedAt: new Date(2026, 4, 22, 10, 1),
       exchangeId: 'st-1',
-      warnings: [],
+      findings: [],
       ...overrides,
     })
     const statusSection = () => screen.getByRole('region', { name: 'Status' })
@@ -230,7 +230,17 @@ describe('CredentialDetail', () => {
     it('lists what is wrong with a list the status was read from', async () => {
       const { stub } = setup(credential({ statusList }))
       stub.checkStatus.mockResolvedValue(
-        checked({ warnings: ['the Status List Token expired at 2026-05-22T09:00:00.000Z'] }),
+        checked({
+          findings: [
+            finding({
+              code: 'status.list_expired',
+              severity: 'error',
+              message: 'the Status List Token expired at 2026-05-22T09:00:00.000Z',
+              area: 'status',
+              step: 'status',
+            }),
+          ],
+        }),
       )
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Check status' }))
@@ -255,15 +265,23 @@ describe('CredentialDetail', () => {
         '#/statuses/st-2/log',
       )
     })
-    it('fails a check with status enforced when the status is not Valid, with the log of the check', async () => {
+    it('fails a check in strict mode when the status is not Valid, with the log of the check', async () => {
       const { stub } = setup(credential({ statusList }))
-      stub.checkStatus.mockRejectedValue(new StatusNotValidError(checked({ exchangeId: 'st-3' })))
+      const notValid = finding({
+        code: 'status.not_valid',
+        severity: 'error',
+        message: "The credential's status is INVALID (0x01) in https://status.example/lists/1 at index 7",
+        area: 'status',
+      })
+      stub.checkStatus.mockRejectedValue(
+        new StrictModeError([notValid], { exchangeId: 'st-3', status: checked({ exchangeId: 'st-3' }) }),
+      )
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Check status' }))
 
       const alert = await within(statusSection()).findByRole('alert')
-      expect(alert.textContent).toContain('StatusNotValidError')
-      expect(alert.textContent).toContain("Status is enforced, and the credential's status is INVALID (0x01)")
+      expect(alert.textContent).toContain('StrictModeError')
+      expect(alert.textContent).toContain("Strict mode (status) refuses it: The credential's status is INVALID (0x01)")
       expect(within(statusSection()).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
         '#/statuses/st-3/log',
       )
@@ -272,11 +290,18 @@ describe('CredentialDetail', () => {
     it('shows what the check on receipt found, and its warnings', async () => {
       const statusOnReceipt = {
         checkedAt: new Date(2026, 4, 22, 9, 30),
-        enforced: false,
+        strict: false,
         status: 'INVALID' as const,
         value: 1,
         signerLinkedToIssuer: false,
-        warnings: ["The credential's status is INVALID (0x01) in https://status.example/lists/1 at index 7"],
+        findings: [
+          finding({
+            code: 'status.not_valid',
+            severity: 'error',
+            message: "The credential's status is INVALID (0x01) in https://status.example/lists/1 at index 7",
+            area: 'status',
+          }),
+        ],
       }
       setup(credential({ statusList, statusOnReceipt }))
       await screen.findByRole('button', { name: 'Check status' })

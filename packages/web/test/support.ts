@@ -4,6 +4,7 @@ import type {
   DeclineResult,
   Exchange,
   ExchangeMessage,
+  Finding,
   PresentationResult,
   ResolvedOffer,
   ResolvedPresentationRequest,
@@ -107,7 +108,7 @@ export function presentationRequest(overrides: Partial<ResolvedPresentationReque
     ],
     matches: { pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }] },
     unmatched: [],
-    warnings: [],
+    findings: [],
     raw: {
       client_id: VERIFIER_CLIENT_ID,
       response_type: 'vp_token',
@@ -137,6 +138,7 @@ export function presentationResult(overrides: Partial<PresentationResult> = {}):
     ok: true,
     verifierResponse: { status: 200, body: {} },
     presentedCredentialIds: ['cred-1'],
+    findings: [],
     choice: { credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name']] } } },
     ...overrides,
   }
@@ -180,6 +182,19 @@ export function message(overrides: Overrides<ExchangeMessage> = {}): ExchangeMes
 }
 
 /** A succeeded issuance that stored `cred-1`, its offer by reference. */
+/** A finding; by default the warning a request by reference with `request_uri_method=post` gets. */
+export function finding(overrides: Partial<Finding> = {}): Finding {
+  return {
+    code: 'vp.request.request_uri_post',
+    severity: 'warning',
+    message: 'request_uri_method=post: no wallet_metadata sent',
+    spec: 'OpenID4VP 1.0 §5.10',
+    step: 'request',
+    area: 'presentation',
+    ...overrides,
+  }
+}
+
 export function exchange(overrides: Overrides<Exchange> = {}): Exchange {
   return defined<Exchange>({
     id: 'ex-1',
@@ -190,6 +205,7 @@ export function exchange(overrides: Overrides<Exchange> = {}): Exchange {
     counterparty: 'https://issuer.example',
     offer: `openid-credential-offer://?credential_offer_uri=${encodeURIComponent(OFFER_URI)}`,
     credentialIds: ['cred-1'],
+    findings: [],
     steps: [
       {
         name: 'offer',
@@ -235,6 +251,7 @@ export function verification(overrides: Overrides<Exchange> = {}): Exchange {
     request:
       'openid4vp://?client_id=x509_hash%3Averifier-hash&request_uri=https%3A%2F%2Fverifier.example%2Frequest%2F1',
     credentialIds: ['cred-1'],
+    findings: [],
     verifierTrust: {
       status: 'unknown',
       reason: 'the trust policy is presented-chain',
@@ -344,7 +361,7 @@ export function verificationLog(overrides: Overrides<VerificationLog> = {}): Ver
         ],
         matches: { pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }] },
         unmatched: [],
-        warnings: [],
+        findings: [],
       },
       matching: [
         {

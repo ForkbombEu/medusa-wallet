@@ -2,6 +2,7 @@ import type { AgentContext, DcqlQueryResult } from '@credo-ts/core'
 import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
 import type { TrustPolicy } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
+import type { Finding } from '../findings.js'
 import { type CandidateRecord, matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { requestParameters } from './request-errors.js'
 import { requestSigner, verifierTrust } from './trust.js'
@@ -55,15 +56,29 @@ export function requestDelivery(uri: string): PresentationRequestDelivery {
   return { type: 'by_reference', requestUri, requestUriMethod: method === 'post' ? 'post' : 'get' }
 }
 
-/** What the request does against OpenID4VP 1.0 that medusa only warns about. */
-function warningsFor(delivery: PresentationRequestDelivery): string[] {
-  const warnings: string[] = []
-  if (delivery.type === 'by_reference' && delivery.requestUriMethod === 'post') {
-    warnings.push(
-      'request_uri_method=post: the Request Object was fetched with an empty POST, no wallet_metadata and no wallet_nonce sent (OpenID4VP 1.0 §5.10)',
-    )
+/** A finding of area `presentation` in the `request` step. */
+export function requestFinding(code: string, severity: Finding['severity'], message: string, spec?: string): Finding {
+  return {
+    code: `vp.${code}`,
+    severity,
+    message,
+    ...(spec !== undefined && { spec }),
+    step: 'request',
+    area: 'presentation',
   }
-  return warnings
+}
+
+/** What the way the request was delivered says. */
+function deliveryFindings(delivery: PresentationRequestDelivery): Finding[] {
+  if (delivery.type !== 'by_reference' || delivery.requestUriMethod !== 'post') return []
+  return [
+    requestFinding(
+      'request.request_uri_post',
+      'warning',
+      'request_uri_method=post: the Request Object was fetched with an empty POST, no wallet_metadata and no wallet_nonce sent',
+      'OpenID4VP 1.0 §5.10',
+    ),
+  ]
 }
 
 /**
@@ -153,7 +168,7 @@ export async function toResolvedRequest(
     matches: matching.matches,
     unmatched: matching.unmatched,
     ...(transactionData && { transactionData }),
-    warnings: warningsFor(delivery),
+    findings: deliveryFindings(delivery),
     raw: plainJson(payload),
   }
   resolvedRequests.set(resolved, { credo, candidates: matching.candidates, report: matching.report })

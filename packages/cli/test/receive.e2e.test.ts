@@ -94,10 +94,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       expect(credential?.statusList).toEqual({ uri: reference?.uri, idx: reference?.idx })
       // capture-wallet's Status List service signs with a certificate of its own: reported, never a warning on receipt.
       expect(credential?.statusOnReceipt).toMatchObject({
-        enforced: false,
+        strict: false,
         status: 'VALID',
         signerLinkedToIssuer: false,
-        warnings: [],
+        findings: [expect.objectContaining({ code: 'status.signer_not_linked', severity: 'info' })],
       })
 
       const check = async (...options: string[]) => {
@@ -121,7 +121,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
         signer: { method: expected.method, subject: expect.any(String) },
         signerLinkedToIssuer: false,
         list: { format: expected.format },
-        warnings: [],
+        findings: [expect.objectContaining({ code: 'status.signer_not_linked', severity: 'info' })],
       })
 
       await revokeSession(session.session_id)
@@ -141,7 +141,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       )
       expect(enforced).toMatchObject({ code: 1, stdout: '' })
       expect(enforced.stderr).toMatch(
-        /^error: StatusNotValidError: Status is enforced, and the credential's status is INVALID \(0x01\) in \S+ at index \d+ \(exchanges show [\w-]+\)\n$/,
+        /^error: StrictModeError: Strict mode \(status\) refuses it: The credential's status is INVALID \(0x01\) in \S+ at index \d+ \[status\.not_valid\] \(exchanges show [\w-]+\)\n$/,
       )
       expect((await runCli(['credentials', 'show', credential?.id ?? ''], env)).code).toBe(0)
 
@@ -166,7 +166,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
 
     expect(received.stderr).toMatch(ONLY_TRUST_NOTE)
     expect(received.code).toBe(0)
-    expect(JSON.parse(received.stdout)).toMatchObject([{ statusOnReceipt: { enforced: true, status: 'VALID' } }])
+    expect(JSON.parse(received.stdout)).toMatchObject([{ statusOnReceipt: { strict: true, status: 'VALID' } }])
     const [issuance] = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'issuance'], env)).stdout) as Exchange[]
     const shown = JSON.parse((await runCli(['exchanges', 'show', issuance?.id ?? ''], env)).stdout) as Exchange
     const names = shown.steps.map((step) => step.name)
@@ -210,11 +210,11 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     // A receive that fails prints its error alone; its exchange still holds the issuer trust.
     expect(received).toMatchObject({ code: 1, stdout: '' })
     expect(received.stderr).toMatch(
-      /^error: IssuanceError: Status is enforced, and nothing was stored: The credential's status list reference is malformed: [^\n]*\n$/,
+      /^error: StrictModeError: Strict mode \(status\) refuses it: The credential's status list reference is malformed: [^\n]* \[status\.reference_malformed\] \(exchanges show [\w-]+\)\n$/,
     )
     expect((await runCli(['credentials', 'list'], env)).stdout).toBe('[]\n')
     const [issuance] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
-    expect(issuance).toMatchObject({ kind: 'issuance', status: 'failed', error: { name: 'IssuanceError' } })
+    expect(issuance).toMatchObject({ kind: 'issuance', status: 'failed', error: { name: 'StrictModeError' } })
     await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_failure'])
   })
 

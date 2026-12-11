@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createAgent } from '../src/agent.js'
 import { createExchangeRecorder } from '../src/exchanges/recorder.js'
 import { createExchangeStore } from '../src/exchanges/store.js'
-import { DEFAULT_REDIRECT_URI, type Exchange, openWallet, type Wallet } from '../src/index.js'
+import { DEFAULT_REDIRECT_URI, type Exchange, openWallet, STRICT_OFF, type Wallet } from '../src/index.js'
 import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
@@ -163,6 +163,16 @@ describe('notification', () => {
       error: { name: 'IssuanceError', message: expect.stringMatching(/^Notification \(credential_accepted\) failed/) },
       messages: [{ response: { status: 400, body: '{"error":"invalid_notification_id"}' } }],
     })
+    expect(exchange?.findings).toEqual([
+      {
+        code: 'issuance.notification_failed',
+        severity: 'warning',
+        message: expect.stringMatching(/^the issuer was not notified \(credential_accepted\): Notification/),
+        spec: 'OpenID4VCI 1.0 §11',
+        step: 'notification',
+        area: 'issuance',
+      },
+    ])
   })
 
   it('keeps the credential when the notification endpoint cannot be reached', async () => {
@@ -215,6 +225,7 @@ describe('notification of a credential the wallet could not store', () => {
         encryption,
         authorizationDetails,
         checkStatusOnReceipt: async () => new Map(),
+        strict: STRICT_OFF,
       })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
 
@@ -337,6 +348,9 @@ describe('credential_deleted', () => {
     const logged = await wallet.exchanges.get(notification?.exchangeId ?? '')
     expect(logged).toMatchObject({ kind: 'notification', status: 'failed', error: notification?.error })
     expect(notificationStep(logged)?.messages[0]?.response).toMatchObject({ status: 401 })
+    expect(logged?.findings).toEqual([
+      expect.objectContaining({ code: 'issuance.notification_failed', severity: 'warning', area: 'issuance' }),
+    ])
   })
 
   it('deletes the credential when the issuer cannot be reached', async () => {

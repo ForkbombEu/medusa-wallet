@@ -1,25 +1,26 @@
+import type { Finding } from '../findings.js'
 import type { StatusName, StatusReference } from './status-list.js'
 
 /**
- * What the status check on receipt found, for a credential that points at a Token Status List. Without status
- * enforced, every problem is one of `warnings` and the credential is stored all the same; with it, the credential was
- * stored only because its status is VALID and its list breaks no MUST, so only SHOULD-level `warnings` are left.
+ * What the status check on receipt found, for a credential that points at a Token Status List. The credential was
+ * stored, so with strict mode on for `status` no `error` is among the findings; without it, every problem is one.
  */
 export interface StatusOnReceipt {
   checkedAt: Date
-  /** Whether status was enforced (`enforceStatus`) when the credential was received. */
-  enforced: boolean
+  /** Whether strict mode was on for `status` when the credential was received. */
+  strict: boolean
   /** The status read; absent when none could be established. */
   status?: StatusName
   /** The raw value at `idx`. */
   value?: number
-  /** Whether the list is signed by the key that signed the credential (see `CredentialStatus`). Never a warning. */
+  /** Whether the list is signed by the key that signed the credential (see `CredentialStatus`). */
   signerLinkedToIssuer?: boolean
   /**
-   * A status that is not VALID, each rule the Status List Token or its answer breaks (naming the rule and how hard),
-   * or why no status could be established. Empty when the status is VALID and the list follows every rule.
+   * What the check found (area `status`, as in the issuance's `Exchange.findings`): a status that is not VALID, each
+   * rule the Status List Token or its answer breaks, a list signed by another key (info), or why no status could be
+   * established. Nothing but `info` when the status is VALID and the list follows every rule.
    */
-  warnings: string[]
+  findings: Finding[]
 }
 
 export type CredentialFormat = 'dc+sd-jwt' | 'mso_mdoc'

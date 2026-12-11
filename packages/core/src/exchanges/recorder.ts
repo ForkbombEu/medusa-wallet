@@ -1,3 +1,4 @@
+import type { Finding } from '../findings.js'
 import { describeRequest, describeResponse } from './http.js'
 import type { Exchange, ExchangeError, ExchangeKind, ExchangeStep, ExchangeStepName } from './types.js'
 
@@ -22,12 +23,26 @@ export interface ExchangeRecorder {
    * with. Does nothing for a request that was not recorded.
    */
   reveal(init: RequestInit, plaintext: { request?: string; response?: string }): void
+  /**
+   * Inside `record`: adds findings to the running exchange, each in the step that runs unless it names its own.
+   * Returns them as added. Outside `record` it adds nothing and returns them without a step.
+   */
+  report(...findings: Finding[]): Finding[]
 }
 
 const now = () => new Date().toISOString()
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 export function newExchange(kind: ExchangeKind, fields: Partial<Exchange> = {}): Exchange {
-  return { id: crypto.randomUUID(), kind, status: 'pending', startedAt: now(), credentialIds: [], steps: [], ...fields }
+  return {
+    id: crypto.randomUUID(),
+    kind,
+    status: 'pending',
+    startedAt: now(),
+    credentialIds: [],
+    findings: [],
+    steps: [],
+    ...fields,
+  }
 }
 
 // Plain JSON, so it survives storage; whatever does not serialize is dropped.
@@ -145,6 +160,16 @@ export function createExchangeRecorder(platformFetch: typeof globalThis.fetch): 
         step.finishedAt = now()
         current = outer
       }
+    },
+
+    report(...findings) {
+      const exchange = active
+      if (!exchange) return findings
+      const added = findings.map((finding) =>
+        finding.step !== undefined || current === undefined ? finding : { ...finding, step: current.name },
+      )
+      exchange.findings.push(...added)
+      return added
     },
 
     reveal(init, plaintext) {

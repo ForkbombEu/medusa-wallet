@@ -14,7 +14,24 @@ const isExchange = (record: GenericRecord | null): record is GenericRecord =>
 
 const startedAt = (record: GenericRecord) => String(record.content.startedAt)
 
-const toExchange = (record: GenericRecord) => structuredClone(record.content) as unknown as Exchange
+/**
+ * An exchange as stored. One stored before findings existed has none, or the `warnings` strings a `verification`
+ * kept, read as warnings of code `presentation.unclassified`.
+ */
+const toExchange = (record: GenericRecord): Exchange => {
+  const { warnings, ...exchange } = structuredClone(record.content) as unknown as Exchange & { warnings?: unknown }
+  if (Array.isArray(exchange.findings)) return exchange
+  const legacy = Array.isArray(warnings) ? warnings.filter((warning) => typeof warning === 'string') : []
+  return {
+    ...exchange,
+    findings: legacy.map((message: string) => ({
+      code: 'presentation.unclassified',
+      severity: 'warning',
+      message,
+      area: 'presentation',
+    })),
+  }
+}
 
 export function createExchangeStore(agent: Agent): ExchangeStore {
   const records = agent.genericRecords

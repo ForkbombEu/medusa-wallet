@@ -138,6 +138,14 @@ export function createDeletionNotifier(
       settle(exchange)
     } catch (error) {
       settle(exchange, error)
+      exchange.findings.push({
+        code: 'issuance.notification_failed',
+        severity: 'warning',
+        message: `the issuer was not notified (${event}): ${errorMessage(error)}`,
+        spec: 'OpenID4VCI 1.0 §11',
+        step: 'notification',
+        area: 'issuance',
+      })
     }
     try {
       await store.save(exchange)

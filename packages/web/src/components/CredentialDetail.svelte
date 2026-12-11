@@ -5,7 +5,7 @@ import {
   type Exchange,
   type IssuerNotification,
   StatusCheckError,
-  StatusNotValidError,
+  StrictModeError,
 } from '@medusa-wallet/core'
 import { exchangesOf, issuerNotice } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
@@ -48,11 +48,28 @@ let askedAggregation = $state(false)
 const statusLog = $derived.by(() => {
   const exchangeId =
     checked?.exchangeId ??
-    (statusError instanceof StatusCheckError || statusError instanceof StatusNotValidError
+    (statusError instanceof StatusCheckError || statusError instanceof StrictModeError
       ? statusError.exchangeId
       : undefined)
   return exchangeId === undefined ? undefined : links.log('status', exchangeId)
 })
+
+/** What the last check found wrong with the list itself, beside a status that is not Valid. */
+const listProblems = $derived(
+  (checked?.findings ?? [])
+    .filter(
+      (finding) =>
+        finding.severity !== 'info' && finding.code.startsWith('status.') && finding.code !== 'status.not_valid',
+    )
+    .filter((finding) => finding.code !== 'status.aggregation_unavailable')
+    .map((finding) => finding.message),
+)
+/** What the check on receipt found, but facts. */
+const receiptProblems = $derived(
+  (credential?.statusOnReceipt?.findings ?? [])
+    .filter((finding) => finding.severity !== 'info')
+    .map((finding) => finding.message),
+)
 
 async function checkStatus() {
   checking = true
@@ -206,9 +223,9 @@ async function remove() {
           the wallet.
         </Alert>
       {/if}
-      {#if checked && checked.warnings.length > 0}
+      {#if checked && listProblems.length > 0}
         <Alert variant="warning" title="The status list does not follow the draft">
-          {#each checked.warnings as warning (warning)}
+          {#each listProblems as warning (warning)}
             <span class="error-message">{warning}</span>
           {/each}
           The status above was read from it all the same.
@@ -225,9 +242,9 @@ async function remove() {
         </Alert>
       {/if}
 
-      {#if credential.statusOnReceipt && credential.statusOnReceipt.warnings.length > 0}
+      {#if receiptProblems.length > 0}
         <Alert variant="warning" title="The status check on receipt warned">
-          {#each credential.statusOnReceipt.warnings as warning (warning)}
+          {#each receiptProblems as warning (warning)}
             <span class="error-message">{warning}</span>
           {/each}
           The credential was stored all the same.
@@ -242,8 +259,8 @@ async function remove() {
               <dd>
                 {credential.statusOnReceipt.status ? STATUS_NAME_LABELS[credential.statusOnReceipt.status] : 'Unknown'},
                 <span class="data">{formatDateTime(credential.statusOnReceipt.checkedAt)}</span>{credential
-                  .statusOnReceipt.enforced
-                  ? ', enforced'
+                  .statusOnReceipt.strict
+                  ? ', strict'
                   : ''}
               </dd>
             </div>

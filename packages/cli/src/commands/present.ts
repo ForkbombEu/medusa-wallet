@@ -148,7 +148,10 @@ export function buildChoice(
 /** The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, then each warning. */
 export function verifierNote(request: ResolvedPresentationRequest): string {
   const { clientId, clientIdPrefix, trust } = request.verifier
-  const warnings = request.warnings.map((warning) => `warning: ${warning}\n`).join('')
+  const warnings = request.findings
+    .filter((finding) => finding.severity !== 'info')
+    .map((finding) => `warning: ${finding.message}\n`)
+    .join('')
   return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${warnings}`
 }
 

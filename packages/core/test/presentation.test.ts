@@ -209,7 +209,7 @@ describe('presentation', () => {
           },
         ],
         unmatched: [],
-        warnings: [],
+        findings: [],
         raw: { client_id: `x509_san_dns:${FAKE_VERIFIER_HOST}`, nonce: payload.nonce },
       })
       expect(request.matches['pid-sd-jwt']).toEqual([
@@ -305,7 +305,16 @@ describe('presentation', () => {
         ['pid-mdoc', false],
       ])
       expect(request.requestDelivery).toMatchObject({ type: 'by_reference', requestUriMethod: 'post' })
-      expect(request.warnings).toEqual([expect.stringContaining('request_uri_method=post')])
+      expect(request.findings).toEqual([
+        expect.objectContaining({
+          code: 'vp.request.request_uri_post',
+          severity: 'warning',
+          spec: 'OpenID4VP 1.0 §5.10',
+          step: 'request',
+          area: 'presentation',
+          message: expect.stringContaining('request_uri_method=post'),
+        }),
+      ])
     })
 
     it('discloses no selectively disclosable claim of an SD-JWT VC for a query that names none (OpenID4VP 1.0 §6.4.1)', async () => {
@@ -546,6 +555,7 @@ describe('presentation', () => {
               },
             },
           },
+          findings: expect.any(Array),
         })
         const received = verifier.responses.at(-1)
         expect(received?.encrypted).toBe(responseMode === 'direct_post.jwt')
@@ -719,7 +729,7 @@ describe('presentation', () => {
       expect(exchanges.map(({ id }) => id).sort()).toEqual([first.exchangeId, second.exchangeId].sort())
       for (const exchange of exchanges) {
         expect(exchange.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
-        expect(exchange.warnings).toEqual([expect.stringContaining('request_uri_method=post')])
+        expect(exchange.findings).toEqual([expect.objectContaining({ code: 'vp.request.request_uri_post' })])
       }
     })
 

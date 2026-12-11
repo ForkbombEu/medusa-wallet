@@ -287,11 +287,12 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
       <VerifierTrust trust={verifier.trust} />
 
-      {#if request.warnings.length > 0}
-        <Alert variant="warning" title={plural(request.warnings.length, 'warning', 'warnings')}>
+      {#if request.findings.some((finding) => finding.severity !== 'info')}
+        {@const warnings = request.findings.filter((finding) => finding.severity !== 'info')}
+        <Alert variant="warning" title={plural(warnings.length, 'warning', 'warnings')}>
           <ul class="plain-list">
-            {#each request.warnings as warning, index (index)}
-              <li class="error-message">{warning}</li>
+            {#each warnings as warning, index (index)}
+              <li class="error-message">{warning.message}</li>
             {/each}
           </ul>
         </Alert>
