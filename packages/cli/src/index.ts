@@ -1,15 +1,16 @@
 import { createRequire } from 'node:module'
-import { IssuanceError, MedusaError, StatusCheckError, StatusNotValidError } from '@medusa-wallet/core'
+import { IssuanceError, MedusaError, StatusCheckError } from '@medusa-wallet/core'
 import { Command, CommanderError } from 'commander'
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
 import { registerExchanges } from './commands/exchanges.js'
 import { registerOffer } from './commands/offer.js'
+import { registerPresent } from './commands/present.js'
 import { registerReceive } from './commands/receive.js'
 import { registerTrustAnchor } from './commands/trust-anchor.js'
 import { DEFAULT_CONFIG } from './config.js'
 import { type Io, processIo } from './io.js'
-import { toJson } from './output.js'
+import { loggedExchange, presentationFailureDetail, toJson } from './output.js'
 import { UsageError } from './wallet.js'
 
 const require = createRequire(import.meta.url)
@@ -43,6 +44,7 @@ export function createProgram(io: Io = processIo): Command {
     .exitOverride()
   registerOffer(program, io)
   registerReceive(program, io)
+  registerPresent(program, io)
   registerCredentials(program, io)
   registerExchanges(program, io)
   registerTrustAnchor(program, io)
@@ -61,13 +63,11 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
       return 2
     }
     if (error instanceof MedusaError) {
-      const logged =
-        (error instanceof StatusCheckError || error instanceof StatusNotValidError) && error.exchangeId
-          ? ` (exchanges show ${error.exchangeId})`
-          : ''
-      io.stderr(`error: ${error.name}: ${error.message}${logged}\n`)
+      const logged = loggedExchange(error)
+      io.stderr(`error: ${error.name}: ${error.message}${logged ? ` (exchanges show ${logged})` : ''}\n`)
       if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
+      io.stderr(presentationFailureDetail(error))
       return 1
     }
     throw error
