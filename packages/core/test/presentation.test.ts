@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kms, MdocDeviceResponse } from '@credo-ts/core'
+import { browserPlatform } from '@medusa-wallet/browser'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type Credential,
@@ -912,5 +914,79 @@ describe('presentation', () => {
       )
       expect(verifier.responses).toEqual([])
     })
+  })
+})
+
+// The browser platform keeps its keys in WebCrypto: the ephemeral ECDH-ES key of a `direct_post.jwt` response too.
+describe('presentation on the browser platform', () => {
+  let issuer: FakeIssuer
+  let verifier: FakeVerifier
+  let wallet: Wallet
+  const held: Record<string, Credential> = {}
+
+  beforeEach(async () => {
+    issuer = new FakeIssuer()
+    issuing(issuer)
+    verifier = await FakeVerifier.create({ next: issuer.fetch })
+    const platform = browserPlatform({ indexedDB: new IDBFactory() })
+    wallet = await openWallet({
+      platform: { ...platform, dependencies: { ...platform.dependencies, fetch: verifier.fetch } },
+    })
+    for (const configuration of ['pid-sd-jwt', 'pid-mdoc']) {
+      const offer = issuer
+        .offer('pre-authorized_code')
+        .replace(encodeURIComponent('pid-sd-jwt'), encodeURIComponent(configuration))
+      const [credential] = await wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(offer))
+      if (credential) held[configuration] = credential
+    }
+  })
+  afterEach(async () => {
+    await wallet.close()
+    await verifier.close()
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['an SD-JWT VC', FAKE_SD_JWT_PID_QUERY, 'pid-sd-jwt'],
+    ['an mdoc', FAKE_MDOC_PID_QUERY, 'pid-mdoc'],
+  ])('presents %s by direct_post.jwt', async (_name, dcqlQuery, queryId) => {
+    const { uri, payload } = await verifier.request({
+      dcqlQuery,
+      clientIdPrefix: 'x509_hash',
+      responseMode: 'direct_post.jwt',
+    })
+    const request = await wallet.presentation.resolveRequest(uri)
+
+    const result = await wallet.presentation.present(request)
+
+    expect(result.presentedCredentialIds).toEqual([held[queryId]?.id])
+    const received = verifier.responses.at(-1)
+    expect(received?.encrypted).toBe(true)
+    expect(received?.payload.state).toBe(payload.state)
+    expect(presentationOf(received, queryId)).toEqual(expect.any(String))
+  })
+
+  it('declines by direct_post.jwt, and tells the verifier when nothing matches', async () => {
+    const { uri, payload } = await verifier.request({
+      dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+      clientIdPrefix: 'x509_hash',
+      responseMode: 'direct_post.jwt',
+    })
+    await wallet.presentation.decline(await wallet.presentation.resolveRequest(uri))
+    const unmatched = await verifier.request({
+      dcqlQuery: {
+        credentials: [{ id: 'diploma', format: 'dc+sd-jwt', meta: { vct_values: ['urn:example:diploma'] } }],
+      },
+      responseMode: 'direct_post.jwt',
+    })
+    await expect(
+      wallet.presentation.present(await wallet.presentation.resolveRequest(unmatched.uri), { notifyVerifier: true }),
+    ).rejects.toMatchObject({ sentErrorResponse: { error: 'access_denied', verifierResponse: { status: 200 } } })
+
+    expect(
+      verifier.responses.map(({ payload: sent, encrypted }) => ({ error: sent.error, state: sent.state, encrypted })),
+    ).toEqual([
+      { error: 'access_denied', state: payload.state, encrypted: true },
+      { error: 'access_denied', state: unmatched.payload.state, encrypted: true },
+    ])
   })
 })
