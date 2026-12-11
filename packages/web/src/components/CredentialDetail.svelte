@@ -3,6 +3,7 @@ import {
   type Credential,
   type CredentialStatus,
   type Exchange,
+  type FindingSeverity,
   type IssuerNotification,
   StatusCheckError,
   StrictModeError,
@@ -15,6 +16,7 @@ import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import Findings from './Findings.svelte'
 import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -24,9 +26,11 @@ interface Props {
   getWallet: GetWallet
   /** Called once the credential is deleted, with what core told its issuer. */
   ondeleted: (notifications: IssuerNotification[]) => void
+  /** The least severe finding shown (Settings). */
+  findingsLevel?: FindingSeverity
 }
 
-let { id, getWallet, ondeleted }: Props = $props()
+let { id, getWallet, ondeleted, findingsLevel = 'warning' }: Props = $props()
 
 let credential = $state.raw<Credential | undefined>()
 /** The issuances that stored it, newest first: none for a credential stored before the wallet kept logs. */
@@ -53,23 +57,6 @@ const statusLog = $derived.by(() => {
       : undefined)
   return exchangeId === undefined ? undefined : links.log('status', exchangeId)
 })
-
-/** What the last check found wrong with the list itself, beside a status that is not Valid. */
-const listProblems = $derived(
-  (checked?.findings ?? [])
-    .filter(
-      (finding) =>
-        finding.severity !== 'info' && finding.code.startsWith('status.') && finding.code !== 'status.not_valid',
-    )
-    .filter((finding) => finding.code !== 'status.aggregation_unavailable')
-    .map((finding) => finding.message),
-)
-/** What the check on receipt found, but facts. */
-const receiptProblems = $derived(
-  (credential?.statusOnReceipt?.findings ?? [])
-    .filter((finding) => finding.severity !== 'info')
-    .map((finding) => finding.message),
-)
 
 async function checkStatus() {
   checking = true
@@ -207,9 +194,10 @@ async function remove() {
         </div>
         <div class="section-intro-description">
           <p>
-            What the credential's Token Status List says right now, fetched afresh on each check. The wallet warns when
-            it is not Valid; with credential status enforced (Settings), such a status, or a status list that breaks a
-            MUST of the draft, fails the check. The credential stays here whatever its status.
+            What the credential's Token Status List says right now, fetched afresh on each check, and what the check
+            found: a status that is not Valid, a rule the list breaks, a list signed by another key. In strict mode for
+            credential status (Settings), an error among them fails the check. The credential stays here whatever its
+            status.
           </p>
         </div>
       </header>
@@ -217,38 +205,15 @@ async function remove() {
       {#if statusError}
         <ErrorAlert error={statusError} ondismiss={() => (statusError = undefined)} />
       {/if}
-      {#if checked && checked.status !== 'VALID'}
-        <Alert variant="warning" title="The credential is not Valid">
-          Its status list says {STATUS_NAME_LABELS[checked.status]} ({formatStatusValue(checked.value)}). It stays in
-          the wallet.
-        </Alert>
+      {#if checked}
+        <Findings findings={checked.findings} level={findingsLevel} title="What the check found" />
       {/if}
-      {#if checked && listProblems.length > 0}
-        <Alert variant="warning" title="The status list does not follow the draft">
-          {#each listProblems as warning (warning)}
-            <span class="error-message">{warning}</span>
-          {/each}
-          The status above was read from it all the same.
-        </Alert>
-      {/if}
-      {#if checked?.aggregation?.error}
-        <Alert variant="warning" title="The status list aggregation could not be fetched">
-          {checked.aggregation.error.message}. The status above it stands; the exchange log holds the answer.
-        </Alert>
-      {/if}
-      {#if checked && !checked.signerLinkedToIssuer}
-        <Alert variant="warning" title="The status list is not signed by the issuer's key">
-          {signerName(checked)} signed it, not the key that signed this credential.
-        </Alert>
-      {/if}
-
-      {#if receiptProblems.length > 0}
-        <Alert variant="warning" title="The status check on receipt warned">
-          {#each receiptProblems as warning (warning)}
-            <span class="error-message">{warning}</span>
-          {/each}
-          The credential was stored all the same.
-        </Alert>
+      {#if credential.statusOnReceipt}
+        <Findings
+          findings={credential.statusOnReceipt.findings}
+          level={findingsLevel}
+          title="What the check on receipt found"
+        />
       {/if}
 
       {#if credential.statusList}
