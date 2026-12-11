@@ -75,17 +75,23 @@ $effect(() => {
     <Receive
       getWallet={wallet.get}
       proxyUrl={settings.proxyUrl}
+      findingsLevel={settings.findingsLevel}
       {redirectUrl}
       onredirecthandled={() => (redirectUrl = undefined)}
     />
   {:else if route.name === 'verify'}
-    <Verify getWallet={wallet.get} proxyUrl={settings.proxyUrl} />
+    <Verify getWallet={wallet.get} proxyUrl={settings.proxyUrl} findingsLevel={settings.findingsLevel} />
   {:else if route.name === 'credential'}
-    <CredentialDetail id={route.id} getWallet={wallet.get} ondeleted={deleted} />
+    <CredentialDetail
+      id={route.id}
+      getWallet={wallet.get}
+      ondeleted={deleted}
+      findingsLevel={settings.findingsLevel}
+    />
   {:else if route.name === 'issuance'}
     <IssuanceDetail id={route.id} getWallet={wallet.get} ondeleted={deleted} />
   {:else if route.name === 'log'}
-    <ExchangeLog id={route.id} getWallet={wallet.get} />
+    <ExchangeLog id={route.id} getWallet={wallet.get} findingsLevel={settings.findingsLevel} />
   {:else}
     <SettingsScreen {settings} {onsave} {fetchAnchor} />
   {/if}

@@ -45,21 +45,25 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe('settings', () => {
-  it('defaults to the Credimi proxy, https only, the default federation, checked, and status only warned about', () => {
+  it('defaults to the Credimi proxy, https only, the default federation, checked, warnings shown, not strict', () => {
     expect(loadSettings(memoryStorage())).toEqual({
       proxyUrl: DEFAULT_PROXY_URL,
       allowInsecureHttp: false,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
-      enforceStatus: false,
+      findingsLevel: 'warning',
+      strict: false,
+      strictAreas: ['status'],
     })
-    expect(DEFAULT_SETTINGS.enforceStatus).toBe(defaults.strict.enabled)
+    expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
+    expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
+    expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
     expect(DEFAULT_PROXY_URL).toBe(defaults.web.proxyUrl)
     expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])
   })
 
-  it('round-trips through storage, the federation switched off, its anchors replaced and status enforced', () => {
+  it('round-trips through storage, the federation switched off, its anchors replaced, strict and every finding', () => {
     const storage = memoryStorage()
     const anchor = { entityId: 'http://localhost:9000', jwks: { keys: [{ kty: 'EC', kid: 'k1' }] } }
     const settings = {
@@ -67,18 +71,33 @@ describe('settings', () => {
       allowInsecureHttp: true,
       federation: false,
       trustAnchors: [anchor],
-      enforceStatus: true,
+      findingsLevel: 'info' as const,
+      strict: true,
+      strictAreas: ['trust' as const, 'presentation' as const],
     }
     expect(saveSettings(settings, storage)).toBe(true)
     expect(loadSettings(storage)).toEqual(settings)
   })
 
+  it('reads the Enforce credential status switch saved before strict mode as strict mode with status', () => {
+    const stored = (value: Record<string, unknown>) =>
+      loadSettings(memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: '', ...value }) }))
+    expect(stored({ enforceStatus: true })).toMatchObject({ strict: true, strictAreas: ['status'] })
+    expect(stored({ enforceStatus: false })).toMatchObject({ strict: false, strictAreas: ['status'] })
+    // Saved since: strict mode wins.
+    expect(stored({ enforceStatus: true, strict: false, strictAreas: ['trust'] })).toMatchObject({
+      strict: false,
+      strictAreas: ['trust'],
+    })
+    expect(stored({ strictAreas: ['presentation', 'status', 'nope'] })).toMatchObject({ strictAreas: ['status'] })
+    expect(stored({ strictAreas: ['presentation', 'status'] })).toMatchObject({
+      strictAreas: ['status', 'presentation'],
+    })
+  })
+
   it('keeps an empty proxy URL, which means direct requests, and an empty list of anchors', () => {
     const storage = memoryStorage()
-    saveSettings(
-      { proxyUrl: '', allowInsecureHttp: false, federation: true, trustAnchors: [], enforceStatus: false },
-      storage,
-    )
+    saveSettings({ ...DEFAULT_SETTINGS, proxyUrl: '', trustAnchors: [] }, storage)
     expect(loadSettings(storage)).toMatchObject({ proxyUrl: '', trustAnchors: [] })
   })
 
@@ -109,7 +128,9 @@ describe('settings', () => {
         allowInsecureHttp: 'yes',
         federation: 'no',
         trustAnchors: {},
-        enforceStatus: 'on',
+        findingsLevel: 'debug',
+        strict: 'on',
+        strictAreas: 'status',
       }),
     })
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS)

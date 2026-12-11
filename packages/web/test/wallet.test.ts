@@ -25,7 +25,9 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   allowInsecureHttp: false,
   federation: true,
   trustAnchors: [anchor],
-  enforceStatus: false,
+  findingsLevel: 'warning',
+  strict: false,
+  strictAreas: ['status'],
   ...more,
 })
 
@@ -54,10 +56,12 @@ describe('createWalletSource', () => {
     })
   })
 
-  it('opens the wallet with credential status enforced when the setting is on', async () => {
+  it('opens the wallet in strict mode for the chosen areas when the setting is on', async () => {
     openWallet.mockResolvedValue(fakeWallet())
-    await createWalletSource(() => settings('', { enforceStatus: true })).get()
-    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ strict: { enabled: true, areas: ['status'] } }))
+    await createWalletSource(() => settings('', { strict: true, strictAreas: ['trust', 'presentation'] })).get()
+    expect(openWallet).toHaveBeenCalledWith(
+      expect.objectContaining({ strict: { enabled: true, areas: ['trust', 'presentation'] } }),
+    )
   })
 
   it('gives the wallet no trust anchor when the federation check is off', async () => {

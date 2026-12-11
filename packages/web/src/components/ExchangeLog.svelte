@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Exchange } from '@medusa-wallet/core'
+import type { Exchange, Finding, FindingSeverity } from '@medusa-wallet/core'
 import { describeExchangeError } from '../lib/errors.js'
 import { STATUS_LABELS } from '../lib/exchanges.js'
 import { formatDateTime } from '../lib/format.js'
@@ -8,6 +8,7 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
+import Findings from './Findings.svelte'
 import IssuerTrust from './IssuerTrust.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
@@ -16,7 +17,11 @@ import VerificationRequestLog from './VerificationRequestLog.svelte'
 import VerificationResponseLog from './VerificationResponseLog.svelte'
 import VerifierTrust from './VerifierTrust.svelte'
 
-let { id, getWallet }: { id: string; getWallet: GetWallet } = $props()
+let {
+  id,
+  getWallet,
+  findingsLevel = 'warning',
+}: { id: string; getWallet: GetWallet; findingsLevel?: FindingSeverity } = $props()
 
 /** `null` once the wallet says there is no such exchange. */
 let exchange = $state.raw<Exchange | null | undefined>()
@@ -47,6 +52,21 @@ const description = $derived(
     ? `Everything the wallet sent to ${exchange.counterparty} and everything it answered, step by step.`
     : 'Everything the wallet sent and everything it got back, step by step.',
 )
+
+/**
+ * The findings shown with the step at `index`: those found in it, at the first step of that name; the first step also
+ * takes those of no step, or of a step the exchange does not have.
+ */
+function findingsOf(current: Exchange, index: number): Finding[] {
+  const step = current.steps[index]
+  if (!step) return []
+  const first = current.steps.findIndex((candidate) => candidate.name === step.name) === index
+  const stepless = (finding: Finding) =>
+    finding.step === undefined || !current.steps.some((candidate) => candidate.name === finding.step)
+  return current.findings.filter(
+    (finding) => (first && finding.step === step.name) || (index === 0 && stepless(finding)),
+  )
+}
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
@@ -151,16 +171,7 @@ function download() {
         {#if step.name === 'request' && exchange.verifierTrust}
           <VerifierTrust trust={exchange.verifierTrust} />
         {/if}
-        {#if index === 0 && exchange.findings.some((finding) => finding.severity !== 'info')}
-          {@const warnings = exchange.findings.filter((finding) => finding.severity !== 'info')}
-          <Alert variant="warning" title={plural(warnings.length, 'warning', 'warnings')}>
-            <ul class="plain-list">
-              {#each warnings as warning, position (position)}
-                <li class="error-message">{warning.message}</li>
-              {/each}
-            </ul>
-          </Alert>
-        {/if}
+        <Findings findings={findingsOf(exchange, index)} level={findingsLevel} />
 
         {#if exchange.verification && (step.name === 'request' || step.name === 'presentation')}
           <p class="log-label">Decoded</p>

@@ -1,6 +1,6 @@
 import { browserPlatform } from '@medusa-wallet/browser'
 import { type FetchedTrustAnchor, fetchTrustAnchor, openWallet, type Wallet } from '@medusa-wallet/core'
-import type { Settings } from './settings.js'
+import { type Settings, strictModeOf } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
 export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'presentation' | 'exchanges'>
@@ -28,7 +28,8 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
   let open: Promise<Wallet> | undefined
   return {
     get() {
-      const { proxyUrl, allowInsecureHttp, federation, trustAnchors, enforceStatus } = getSettings()
+      const settings = getSettings()
+      const { proxyUrl, allowInsecureHttp, federation, trustAnchors } = settings
       open ??= Promise.resolve()
         .then(() =>
           openWallet({
@@ -36,7 +37,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             allowInsecureHttp,
             // No anchors, no check: core knows no federation of its own.
             federationTrustAnchors: federation ? trustAnchors : [],
-            strict: { enabled: enforceStatus, areas: ['status'] },
+            strict: strictModeOf(settings),
           }),
         )
         .catch((error: unknown) => {
