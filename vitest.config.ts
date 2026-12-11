@@ -26,6 +26,10 @@ export default defineConfig({
           name: 'e2e',
           include: ['packages/*/test/**/*.e2e.test.ts'],
           testTimeout: 60_000,
+          // Every file creates sessions on the shared, hosted capture-wallet. Uncapped, the worker count follows
+          // the core count and all files hit it at once, which it answers with 502s, failed federation and
+          // status-list fetches. A fixed cap also makes local runs load it as CI does.
+          maxWorkers: 4,
         },
       },
     ],

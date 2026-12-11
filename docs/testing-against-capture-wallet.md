@@ -131,7 +131,7 @@ The cases cover offers without `credential_issuer`, `credential_configuration_id
 
 ### File layout
 
-The suite is split into files so Vitest runs them in parallel, one process each (the `forks` pool). Every file declares the same `capture-wallet issuers` describe, so test names read as they did in one file. The shared part lives in `packages/core/test/support/issuer-suite.ts`: the discovered combinations and representatives, the Credimi federation's members, `useNodeWallet` (a fresh wallet in its own temporary directory per test) and the flows each test runs. Each test creates its own capture-wallet session, so no state crosses files.
+The suite is split into files so Vitest runs them in parallel, one process each (the `forks` pool), at most four at a time (`maxWorkers` of the `e2e` project in `vitest.config.ts`). Every file declares the same `capture-wallet issuers` describe, so test names read as they did in one file. The shared part lives in `packages/core/test/support/issuer-suite.ts`: the discovered combinations and representatives, the Credimi federation's members, `useNodeWallet` (a fresh wallet in its own temporary directory per test) and the flows each test runs. Each test creates its own capture-wallet session, so no state crosses files.
 
 | File (`packages/core/test/`)                 | Block                                                                                          |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -146,7 +146,7 @@ The suite is split into files so Vitest runs them in parallel, one process each 
 | `issuers-credential-identifiers.e2e.test.ts` | credential identifiers                                                                         |
 | `issuers-misbehaving-issuer.e2e.test.ts`     | misbehaving issuer                                                                             |
 
-A run's wall time is the slowest file. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Put a new block in its own file when it would make an existing one the slowest.
+A run's wall time is set by the slowest files and the four-worker cap. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Uncapped, the worker count follows the machine's cores: on a many-core machine every e2e file hit capture-wallet at once, and it answered with 502 or `server_error` on credential requests, federation results of `invalid` instead of `trusted`, and failed status-list fetches, each test passing alone. Do not raise the cap without several clean full runs. Put a new block in its own file when it would make an existing one the slowest.
 
 ## Writing an e2e test
 
