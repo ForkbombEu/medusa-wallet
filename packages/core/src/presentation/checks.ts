@@ -297,12 +297,12 @@ export function responseEncryptionKeys(payload: Record<string, unknown>): Record
   return isObject(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isObject).filter((jwk) => jwk.use !== 'sig') : []
 }
 
-/** A verifier's response encryption key seen in an earlier request (§8.3: one ephemeral key per request). */
+/** A verifier's response encryption key another request carried (§8.3: one ephemeral key per request). */
 export const keyReused = (thumbprint: string, kid: unknown): Finding =>
   finding(
     'client_metadata.key_reused',
     'warning',
-    `the response encryption key${typeof kid === 'string' ? ` ${kid}` : ''} (thumbprint ${thumbprint}) was used in an earlier request: a verifier should use a fresh key for each request`,
+    `the response encryption key${typeof kid === 'string' ? ` ${kid}` : ''} (thumbprint ${thumbprint}) was used in another request: a verifier should use a fresh key for each request`,
     `${VP} §8.3`,
     'request',
   )
