@@ -147,7 +147,7 @@ export async function withWallet<T>(io: Io, flags: WalletFlags, use: (wallet: Wa
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
     allowInsecureHttp,
     federationTrustAnchors,
-    enforceStatus: flags.enforceStatus ?? config.status.enforce,
+    strict: { enabled: flags.enforceStatus ?? config.status.enforce, areas: ['status'] },
   })
   try {
     return await use(wallet)

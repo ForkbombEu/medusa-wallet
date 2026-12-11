@@ -191,6 +191,7 @@ describe('exchanges list summary', () => {
       status: 'failed',
       startedAt: '2026-12-11T10:00:00.000Z',
       credentialIds: [],
+      findings: [],
       error: { name: 'PresentationRequestError', message: 'bad', detail: 'gone', code: 'invalid_request_object' },
       verification: { request: { parameters: { client_id: 'x509_hash:abc' } } },
       steps: [{ name: 'request', startedAt: '2026-12-11T10:00:00.000Z', messages: [] }],
@@ -202,6 +203,7 @@ describe('exchanges list summary', () => {
       status: 'failed',
       startedAt: '2026-12-11T10:00:00.000Z',
       credentialIds: [],
+      findings: [],
       error: { name: 'PresentationRequestError', message: 'bad', code: 'invalid_request_object' },
       messages: 0,
     })
