@@ -49,6 +49,25 @@ export function loggedExchange(error: Error): string | undefined {
 }
 
 /**
+ * The OpenID4VP 1.0 §8.5 error code of a presentation failure, as the exchange log keeps it (`ExchangeError.code`):
+ * the `errorCode` the failure maps to, or, when the verifier refused the response, the `error` its answer carries.
+ */
+export function errorCode(error: Error): string | undefined {
+  if (error instanceof PresentationRequestError || error instanceof NoMatchingCredentialError) return error.errorCode
+  if (!(error instanceof PresentationError)) return undefined
+  if (error.errorCode) return error.errorCode
+  const body = error.response?.body
+  return typeof body === 'object' && body !== null && typeof body.error === 'string' ? body.error : undefined
+}
+
+/** The stderr line of a failure: its name, its error code when it has one, its message, and its exchange. */
+export function errorLine(error: Error): string {
+  const code = errorCode(error)
+  const logged = loggedExchange(error)
+  return `error: ${error.name}${code ? ` [${code}]` : ''}: ${error.message}${logged ? ` (exchanges show ${logged})` : ''}\n`
+}
+
+/**
  * What a presentation failure carries beyond its message, as JSON for stderr: the OpenID4VP 1.0 §8.5 `errorCode` it
  * maps to, the answer it got (`response`: the verifier's, or the `request_uri` fetch's), and the Error Response sent
  * to the verifier with `--notify-verifier` (`sentErrorResponse`). Empty for any other error, or when there is none.

@@ -89,7 +89,15 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     const shown = await runCli(['exchanges', 'show', result.exchangeId], env)
     expect(shown.code).toBe(0)
     const exchange = JSON.parse(shown.stdout) as Exchange
-    expect(exchange).toMatchObject({ kind: 'verification', status: 'succeeded', credentialIds: [credentialId] })
+    expect(exchange).toMatchObject({
+      kind: 'verification',
+      status: 'succeeded',
+      credentialIds: [credentialId],
+      verification: {
+        presentation: { vpToken: { 'pid-sd-jwt': [{ format: 'dc+sd-jwt' }] } },
+        verifierResponse: { status: 200 },
+      },
+    })
     expect(exchange.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
   })
 
@@ -137,6 +145,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(verified.raw?.presentation_response_decrypted).toMatchObject({ error: 'access_denied' })
 
     const shown = JSON.parse((await runCli(['exchanges', 'show', result.exchangeId], env)).stdout) as Exchange
-    expect(shown).toMatchObject({ kind: 'verification', credentialIds: [] })
+    expect(shown).toMatchObject({
+      kind: 'verification',
+      credentialIds: [],
+      verification: { errorResponse: { error: 'access_denied', payload: { error: 'access_denied' } } },
+    })
   })
 })
