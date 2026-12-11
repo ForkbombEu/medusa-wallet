@@ -101,6 +101,9 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 | Request by credential identifier     | `task run -- receive 'openid-credential-offer://…' --authorization-details`               |
 | Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
 | Send the attestation proof type      | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
+| Inspect a presentation request       | `task run -- present inspect 'openid4vp://?client_id=…&request_uri=…'`                    |
+| Present credentials (OpenID4VP)      | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`     |
+| Decline a presentation request       | `task run -- present 'openid4vp://…' --decline --error access_denied`                     |
 | Fetch a federation anchor's keys     | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                |
 | Use another federation               | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
 | Skip the issuer trust check          | `task run -- --no-federation receive '…'`                                                 |
