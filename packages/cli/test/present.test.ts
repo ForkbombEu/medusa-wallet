@@ -23,7 +23,7 @@ import {
   verifierNote,
 } from '../src/commands/present.js'
 import type { Io } from '../src/io.js'
-import { loggedExchange, presentationFailureDetail } from '../src/output.js'
+import { errorLine, loggedExchange, presentationFailureDetail } from '../src/output.js'
 import { UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
@@ -239,6 +239,25 @@ describe('present output', () => {
     expect(loggedExchange(new NoMatchingCredentialError(['pid'], { exchangeId: 'vp-3' }))).toBe('vp-3')
     expect(loggedExchange(new PresentationError('refused', undefined))).toBeUndefined()
     expect(loggedExchange(new IssuanceError('rejected', {}))).toBeUndefined()
+  })
+
+  it("puts the OpenID4VP error code of a failure on its error line, the verifier's when it refused", () => {
+    expect(errorLine(new PresentationRequestError('bad', 'invalid_request_object', { exchangeId: 'vp-1' }))).toBe(
+      'error: PresentationRequestError [invalid_request_object]: bad (exchanges show vp-1)\n',
+    )
+    expect(errorLine(new NoMatchingCredentialError(['pid']))).toBe(
+      'error: NoMatchingCredentialError [access_denied]: No credential in the wallet satisfies the query pid\n',
+    )
+    const refused = { status: 400, body: { error: 'invalid_presentation' } }
+    expect(errorLine(new PresentationError('refused', refused, { exchangeId: 'vp-2' }))).toBe(
+      'error: PresentationError [invalid_presentation]: refused (exchanges show vp-2)\n',
+    )
+    expect(errorLine(new PresentationError('not a candidate', undefined))).toBe(
+      'error: PresentationError: not a candidate\n',
+    )
+    expect(errorLine(new IssuanceError('rejected', { error: 'invalid_proof' }))).toBe(
+      'error: IssuanceError: rejected\n',
+    )
   })
 
   it("prints a failure's error code, the answer it got and the error response sent", () => {
