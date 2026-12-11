@@ -1,8 +1,9 @@
 import type { MedusaAgent, TrustPolicy } from '../agent.js'
-import { NoMatchingCredentialError, PresentationError, PresentationRequestError } from '../errors.js'
+import { NoMatchingCredentialError, PresentationError, PresentationRequestError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
+import { type Finding, type StrictMode, strictRefusals } from '../findings.js'
 import { defaultPresentationChoice } from './choice.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
@@ -91,6 +92,18 @@ export interface PresentationExchanges {
   store: ExchangeStore
   /** The policy received credentials are verified with; verifiers are reported against it (`VerifierTrust`). */
   trust: TrustPolicy
+  /** Strict mode: with it on for `presentation`, a request with an `error` finding is refused (StrictModeError). */
+  strict: StrictMode
+}
+
+/**
+ * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
+ * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_request` otherwise.
+ */
+export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
+  if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
+  if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
+  return 'invalid_request'
 }
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -101,7 +114,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  */
 export function createPresentation(
   agent: MedusaAgent,
-  { recorder, store, trust }: PresentationExchanges,
+  { recorder, store, trust, strict }: PresentationExchanges,
 ): Presentation {
   const holder = agent.openid4vc.holder
   // The exchange each resolved request started, holding its request step.
@@ -139,7 +152,7 @@ export function createPresentation(
     return newExchange('verification', {
       counterparty: request.verifier.clientId,
       verifierTrust: request.verifier.trust,
-      ...(request.warnings.length > 0 && { warnings: [...request.warnings] }),
+      findings: [...request.findings],
     })
   }
 
@@ -184,6 +197,26 @@ export function createPresentation(
     })
   }
 
+  /**
+   * A request strict mode refuses: StrictModeError naming its exchange, once the verifier was told, only when the
+   * caller asked for it (`notifyVerifier`), as for any other failure to resolve.
+   */
+  async function strictFailure(
+    refused: Finding[],
+    exchange: Exchange,
+    request: Record<string, unknown>,
+    notifyVerifier: boolean,
+  ): Promise<StrictModeError> {
+    const errorCode = strictErrorCode(refused)
+    const unsent = new StrictModeError(refused, { errorCode })
+    const sentErrorResponse = notifyVerifier ? await notify(exchange, request, errorCode, unsent.message) : undefined
+    return new StrictModeError(refused, {
+      exchangeId: exchange.id,
+      errorCode,
+      ...(sentErrorResponse && { sentErrorResponse }),
+    })
+  }
+
   /** A failure before anything was sent, naming its exchange, once the verifier was told when it is answerable. */
   async function presentFailure(
     error: unknown,
@@ -222,17 +255,26 @@ export function createPresentation(
         try {
           const resolved = await recorder.step('request', async () => {
             const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
-            return toResolvedRequest(agent.context, trust, uri, credo)
+            const request = await toResolvedRequest(agent.context, trust, uri, credo)
+            recorder.report(...request.findings)
+            return request
           })
           exchange.counterparty = resolved.verifier.clientId
           exchange.verifierTrust = resolved.verifier.trust
           exchange.verification = {
             request: requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
           }
-          if (resolved.warnings.length > 0) exchange.warnings = [...resolved.warnings]
+          const refused = strictRefusals(strict, resolved.findings)
+          if (refused.length > 0) {
+            const failure = await strictFailure(refused, exchange, resolved.raw, options.notifyVerifier === true)
+            settle(exchange, failure)
+            await persist(exchange)
+            throw failure
+          }
           requestExchanges.set(resolved, exchange)
           return resolved
         } catch (error) {
+          if (error instanceof StrictModeError) throw error
           const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true)
           settle(exchange, failure)
           await persist(exchange)
@@ -312,6 +354,7 @@ export function createPresentation(
             ...(typeof result.redirectUri === 'string' && { redirectUri: result.redirectUri }),
             presentedCredentialIds: plan.presentedCredentialIds,
             choice: plan.choice,
+            findings: [...exchange.findings],
           }
         }),
       )

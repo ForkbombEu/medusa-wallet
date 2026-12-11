@@ -1,4 +1,5 @@
 import type { IssuerTrust } from '../federation/types.js'
+import type { Finding } from '../findings.js'
 import type { VerificationLog, VerifierTrust } from '../presentation/types.js'
 
 /**
@@ -30,8 +31,9 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  *   does not fail the exchange: the credentials are stored already.
  * - `status`: fetching a credential's Status List Token (and its aggregation), the only step of a `status` exchange;
  *   in an `issuance` exchange, the check of the received credentials that point at a status list, before any is
- *   stored. Without `enforceStatus` what it finds wrong is its error, a warning that does not fail the exchange; with
- *   it, a refused credential fails the step and the exchange with IssuanceError.
+ *   stored. What it finds is in `Exchange.findings`; the warnings and errors among them are also its error, which does
+ *   not fail the exchange, unless strict mode is on for `status`: an `error` then fails the step and the exchange
+ *   with StrictModeError.
  * - `other`: requests made during an exchange outside any of the above.
  */
 export type ExchangeStepName =
@@ -147,10 +149,10 @@ export interface Exchange {
    */
   verification?: VerificationLog
   /**
-   * What the counterparty did against its standard that medusa only warns about, each naming its rule; for a
-   * `verification`, `ResolvedPresentationRequest.warnings`. Absent when there is none.
+   * Everything medusa found during the flow (Finding: code, severity, area, the spec it cites, the step it was found
+   * in), always kept whatever the frontends show and whether strict mode is on. Empty when there is none.
    */
-  warnings?: string[]
+  findings: Finding[]
   steps: ExchangeStep[]
 }
 

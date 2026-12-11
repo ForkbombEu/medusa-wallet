@@ -51,7 +51,7 @@ function request(
     unmatched: queries
       .filter(({ id }) => (held[id] ?? []).length === 0)
       .map(({ id }) => ({ queryId: id, reasons: [] })),
-    warnings: [],
+    findings: [],
     raw: {},
     ...overrides,
   }

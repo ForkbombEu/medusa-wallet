@@ -9,7 +9,7 @@ import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import Verify from '../src/components/Verify.svelte'
-import { credential, declineResult, presentationRequest, presentationResult, stubWallet } from './support.js'
+import { credential, declineResult, finding, presentationRequest, presentationResult, stubWallet } from './support.js'
 
 const REQUEST_URI =
   'openid4vp://?client_id=x509_hash%3Averifier-hash&request_uri=https%3A%2F%2Fverifier.example%2Frequest%2F1'
@@ -108,7 +108,7 @@ describe('Verify', () => {
   })
 
   it('shows what the request was warned about', async () => {
-    setup(presentationRequest({ warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'] }))
+    setup(presentationRequest({ findings: [finding()] }))
     await resolve()
     const alert = screen.getByText('1 warning').closest('.alert') as HTMLElement
     expect(alert.classList.contains('alert-warning')).toBe(true)

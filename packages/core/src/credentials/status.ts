@@ -10,9 +10,10 @@ import {
   X509Service,
 } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
-import { IssuanceError, StatusCheckError, StatusNotValidError } from '../errors.js'
+import { StatusCheckError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
+import { type Finding, type FindingSeverity, type StrictMode, strictRefusals, TSL_SPEC } from '../findings.js'
 import {
   decodeStatusList,
   inflateStatusList,
@@ -78,12 +79,13 @@ export interface CredentialStatus {
   /** With `aggregation`: the Status List Aggregation, when the token or the issuer metadata advertises one. */
   aggregation?: StatusListAggregation
   /**
-   * What is wrong with the Status List Token or its answer although the status could be read from it, each naming the
-   * rule it breaks and how hard (e.g. `(Token Status List §5.1: MUST)`). Without `enforceStatus` the status is
-   * reported all the same, with these warnings; with it, a MUST (or ISO "shall") broken fails the check instead, and
-   * only the SHOULD-level ones are left here. Empty when nothing is wrong. See `STANDARDS.md` for the rules.
+   * What the check found (area `status`): a status that is not VALID (`status.not_valid`, an error), each rule the
+   * Status List Token or its answer breaks (`error` for a MUST or an ISO "shall", `warning` for a SHOULD), a list
+   * signed by another key than the credential's (`status.signer_not_linked`, info), and with `aggregation` what
+   * became of it. The same findings are in the exchange log. With strict mode on for `status`, any `error` among them
+   * fails the check with StrictModeError instead. See `STANDARDS.md` for the rules.
    */
-  warnings: string[]
+  findings: Finding[]
   checkedAt: Date
   /** The `status` exchange holding the request for the token and its answer. */
   exchangeId: string
@@ -157,26 +159,39 @@ function decodeJwtPart(part: string | undefined, name: string): Record<string, u
   } catch {
     // Reported below.
   }
-  throw new Error(`the Status List Token ${name} is not a base64url JSON object`)
+  throw new StatusRuleError('status.not_a_token', `the Status List Token ${name} is not a base64url JSON object`)
 }
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string')
 
-/**
- * Something wrong with a Status List Token, its answer or the credential's reference. `must`: it breaks a MUST (or an
- * ISO "shall") of the specification its message names, so with status enforced no statement about the status can be
- * made; otherwise it breaks a SHOULD or a relying party policy, a warning whatever the mode.
- */
-interface Finding {
-  message: string
-  must: boolean
-}
+/** A finding of area `status`, its code under `status.`. */
+const statusFinding = (code: string, severity: FindingSeverity, message: string, spec?: string): Finding => ({
+  code: `status.${code}`,
+  severity,
+  message,
+  area: 'status',
+  ...(spec !== undefined && { spec }),
+})
+/** A finding of the `status` step, for one reported once the step is done. */
+const inStatusStep = (finding: Finding): Finding => ({ ...finding, step: 'status' })
+/** Breaks a MUST (or an ISO "shall"): with strict mode on for `status`, no statement about the status can be made. */
+const must = (code: string, message: string, spec: string) => statusFinding(code, 'error', message, spec)
+/** Breaks a SHOULD or a relying party policy: never refuses. */
+const should = (code: string, message: string, spec: string) => statusFinding(code, 'warning', message, spec)
+/** A section of the Token Status List draft medusa follows (draft 16, as Credo's `@owf/token-status-list` 0.4). */
+const tsl = (section: string) => `${TSL_SPEC} ${section}`
 
-/** The Token Status List draft medusa follows, as Credo's `@owf/token-status-list` 0.4 does: draft 16. */
-const TSL = 'Token Status List'
-const must = (message: string, rule: string): Finding => ({ message: `${message} (${rule}: MUST)`, must: true })
-const should = (message: string, rule: string): Finding => ({ message: `${message} (${rule}: SHOULD)`, must: false })
+/** Why no status could be read from a token, with the finding code it is reported under. */
+class StatusRuleError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+  }
+}
 
 /** What a verified Status List Token says, in either format; its claims are checked by `assess`. */
 interface VerifiedToken {
@@ -204,7 +219,10 @@ async function verifyJwtSignature(
   const jws = agent.dependencyManager.resolve(JwsService)
   if (header.x5c !== undefined) {
     if (!isStringArray(header.x5c))
-      throw new Error('the Status List Token `x5c` header is not an array of certificates')
+      throw new StatusRuleError(
+        'status.unverifiable',
+        'the Status List Token `x5c` header is not an array of certificates',
+      )
     const chain = header.x5c.map((certificate) => X509Certificate.fromEncodedCertificate(certificate))
     const leaf = chain[0] as X509Certificate
     const { isValid } = await jws.verifyJws(agent.context, {
@@ -213,7 +231,12 @@ async function verifyJwtSignature(
       // As the `presented-chain` trust policy: the anchor is the root of the chain the token carries.
       trustedCertificates: header.x5c.slice(-1),
     })
-    if (!isValid) throw new Error('the Status List Token signature does not verify with its x5c certificate')
+    if (!isValid) {
+      throw new StatusRuleError(
+        'status.unverifiable',
+        'the Status List Token signature does not verify with its x5c certificate',
+      )
+    }
     return {
       key: leaf.publicJwk,
       signer: { method: 'x5c', subject: leaf.subject, issuer: leaf.issuer, thumbprint: thumbprint(leaf.publicJwk) },
@@ -222,10 +245,16 @@ async function verifyJwtSignature(
   if (isRecord(header.jwk)) {
     const key = Kms.PublicJwk.fromUnknown(header.jwk)
     const { isValid } = await jws.verifyJws(agent.context, { jws: token, jwsSigner: { method: 'jwk', jwk: key } })
-    if (!isValid) throw new Error('the Status List Token signature does not verify with its jwk header')
+    if (!isValid) {
+      throw new StatusRuleError(
+        'status.unverifiable',
+        'the Status List Token signature does not verify with its jwk header',
+      )
+    }
     return { key, signer: { method: 'jwk', thumbprint: thumbprint(key) } }
   }
-  throw new Error(
+  throw new StatusRuleError(
+    'status.unverifiable',
     `the Status List Token carries no x5c or jwk header to verify it with${typeof header.kid === 'string' ? ` (kid ${header.kid} alone is not resolved)` : ''}`,
   )
 }
@@ -242,11 +271,11 @@ async function readJwt(agent: MedusaAgent, token: string): Promise<VerifiedToken
   const findings: Finding[] = []
   if (!isStatusListJwtType(header.typ)) {
     findings.push(
-      must(`the Status List Token \`typ\` is ${JSON.stringify(header.typ)}, not "statuslist+jwt"`, `${TSL} §5.1`),
+      must('typ', `the Status List Token \`typ\` is ${JSON.stringify(header.typ)}, not "statuslist+jwt"`, tsl('§5.1')),
     )
   }
   const { signer, key } = await verifyJwtSignature(agent, token, header)
-  const { aggregationUri, ...list } = await decodeStatusList(payload.status_list)
+  const { aggregationUri, ...list } = await malformedList(() => decodeStatusList(payload.status_list))
   return {
     format: 'jwt',
     signer,
@@ -275,40 +304,65 @@ async function readCwt(agent: MedusaAgent, token: Uint8Array): Promise<VerifiedT
   try {
     cwt = StatusListCwt.fromToken(token)
   } catch (cause) {
-    throw new Error(`the Status List Token is not a status list CWT: ${errorMessage(cause)}`, { cause })
+    throw new StatusRuleError(
+      'status.not_a_token',
+      `the Status List Token is not a status list CWT: ${errorMessage(cause)}`,
+      {
+        cause,
+      },
+    )
   }
   const findings: Finding[] = []
   if (cwt.typ !== STATUS_LIST_CWT) {
     findings.push(
-      must(`the Status List Token \`typ\` (16) is ${JSON.stringify(cwt.typ)}, not "${STATUS_LIST_CWT}"`, `${TSL} §5.2`),
+      must(
+        'typ',
+        `the Status List Token \`typ\` (16) is ${JSON.stringify(cwt.typ)}, not "${STATUS_LIST_CWT}"`,
+        tsl('§5.2'),
+      ),
     )
   }
   if (cwt.signature === undefined) {
-    throw new Error('the Status List Token is not a COSE_Sign1: a MAC (COSE_Mac0) cannot be verified by a holder')
+    throw new StatusRuleError(
+      'status.unverifiable',
+      'the Status List Token is not a COSE_Sign1: a MAC (COSE_Mac0) cannot be verified by a holder',
+    )
   }
   const sign1 = cwt.asSign1
   const x5chain = sign1.x5chain
   if (!x5chain) {
-    throw new Error(
+    throw new StatusRuleError(
+      'status.unverifiable',
       `the Status List Token carries no x5chain to verify it with${cwt.keyId === undefined ? '' : ' (kid alone is not resolved)'}`,
     )
   }
   const chain = x5chain.map((certificate) => X509Certificate.fromRawCertificate(certificate))
   const leaf = chain[0] as X509Certificate
   // As the `presented-chain` trust policy: the anchor is the root of the chain the token carries.
-  await X509Service.validateCertificateChain(agent.context, {
-    certificateChain: chain.map((certificate) => certificate.toString('base64')),
-    trustedCertificates: [(chain.at(-1) as X509Certificate).toString('base64')],
-  })
+  try {
+    await X509Service.validateCertificateChain(agent.context, {
+      certificateChain: chain.map((certificate) => certificate.toString('base64')),
+      trustedCertificates: [(chain.at(-1) as X509Certificate).toString('base64')],
+    })
+  } catch (cause) {
+    throw new StatusRuleError('status.unverifiable', errorMessage(cause), { cause })
+  }
   const algorithm = sign1.jwaAlgorithm
-  if (algorithm === undefined) throw new Error('the Status List Token has no `alg` (1) in its protected header')
+  if (algorithm === undefined) {
+    throw new StatusRuleError('status.unverifiable', 'the Status List Token has no `alg` (1) in its protected header')
+  }
   const { verified } = await agent.kms.verify({
     key: { publicJwk: leaf.publicJwk.toJson() },
     algorithm: algorithm as Kms.KnownJwaSignatureAlgorithm,
     data: sign1.toBeSigned(),
     signature: sign1.signature,
   })
-  if (!verified) throw new Error('the Status List Token signature does not verify with its x5chain certificate')
+  if (!verified) {
+    throw new StatusRuleError(
+      'status.unverifiable',
+      'the Status List Token signature does not verify with its x5chain certificate',
+    )
+  }
   const { payload } = cwt
   const statusList = payload.getClaim(65533)
   return {
@@ -320,17 +374,26 @@ async function readCwt(agent: MedusaAgent, token: Uint8Array): Promise<VerifiedT
     exp: toSeconds(payload.expirationTime),
     nbf: toSeconds(payload.notBefore),
     ttl: payload.timeToLive,
-    list: await inflateStatusList(statusList.bits, statusList.compressedStatusList),
+    list: await malformedList(() => inflateStatusList(statusList.bits, statusList.compressedStatusList)),
     aggregationUri: statusList.aggregationUri,
     findings,
   }
 }
 
+/** The list of a token, or StatusRuleError when its `bits` or `lst` cannot be read (draft §4.1). */
+async function malformedList<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (cause) {
+    throw new StatusRuleError('status.list_malformed', errorMessage(cause), { cause })
+  }
+}
+
 /** A claim that must be a number of seconds; anything else breaks the draft and reads as absent. */
-function seconds(value: unknown, name: string, rule: string, findings: Finding[]): number | undefined {
+function seconds(value: unknown, name: string, spec: string, findings: Finding[]): number | undefined {
   if (value === undefined) return undefined
   if (typeof value === 'number' && Number.isFinite(value)) return value
-  findings.push(must(`the Status List Token \`${name}\` is not a number`, rule))
+  findings.push(must('claim_not_number', `the Status List Token \`${name}\` is not a number`, spec))
   return undefined
 }
 
@@ -343,29 +406,40 @@ function seconds(value: unknown, name: string, rule: string, findings: Finding[]
 function assess(token: VerifiedToken, reference: StatusReference, now: Date) {
   const findings = [...token.findings]
   // The claims of each format: §5.1 for a JWT, §5.2 for a CWT.
-  const claims = `${TSL} ${token.format === 'jwt' ? '§5.1' : '§5.2'}`
-  if (token.subject === undefined) findings.push(must('the Status List Token has no `sub`', claims))
+  const claims = tsl(token.format === 'jwt' ? '§5.1' : '§5.2')
+  if (token.subject === undefined) findings.push(must('sub_missing', 'the Status List Token has no `sub`', claims))
   else if (token.subject !== reference.uri) {
     findings.push(
-      must(`the Status List Token \`sub\` ${JSON.stringify(token.subject)} is not the credential's uri`, `${TSL} §8.3`),
+      must(
+        'sub_mismatch',
+        `the Status List Token \`sub\` ${JSON.stringify(token.subject)} is not the credential's uri`,
+        tsl('§8.3'),
+      ),
     )
   }
   const nowSeconds = now.getTime() / 1000
   const iat = seconds(token.iat, 'iat', claims, findings)
-  if (token.iat === undefined) findings.push(must('the Status List Token has no `iat`', claims))
+  if (token.iat === undefined) findings.push(must('iat_missing', 'the Status List Token has no `iat`', claims))
   else if (iat !== undefined && iat - SKEW_SECONDS > nowSeconds) {
     findings.push(
-      should(`the Status List Token was issued in the future, at ${new Date(iat * 1000).toISOString()}`, `${TSL} §8.3`),
+      should(
+        'iat_future',
+        `the Status List Token was issued in the future, at ${new Date(iat * 1000).toISOString()}`,
+        tsl('§8.3'),
+      ),
     )
   }
   const exp = seconds(token.exp, 'exp', claims, findings)
   if (exp !== undefined && exp + SKEW_SECONDS < nowSeconds) {
-    findings.push(must(`the Status List Token expired at ${new Date(exp * 1000).toISOString()}`, `${TSL} §8.3`))
+    findings.push(
+      must('list_expired', `the Status List Token expired at ${new Date(exp * 1000).toISOString()}`, tsl('§8.3')),
+    )
   }
   const nbf = seconds(token.nbf, 'nbf', claims, findings)
   if (nbf !== undefined && nbf - SKEW_SECONDS > nowSeconds) {
     findings.push(
       must(
+        'not_yet_valid',
         `the Status List Token is not valid before ${new Date(nbf * 1000).toISOString()}`,
         `${claims}, ${token.format === 'jwt' ? 'RFC 7519' : 'RFC 8392'}`,
       ),
@@ -373,14 +447,16 @@ function assess(token: VerifiedToken, reference: StatusReference, now: Date) {
   }
   let ttl = seconds(token.ttl, 'ttl', claims, findings)
   if (ttl !== undefined && ttl <= 0) {
-    findings.push(must('the Status List Token `ttl` is not positive', claims))
+    findings.push(must('ttl_invalid', 'the Status List Token `ttl` is not positive', claims))
     ttl = undefined
   }
   let value: number
   try {
     value = statusAt(token.list, reference.idx)
   } catch (cause) {
-    throw new Error(`${errorMessage(cause)}: the credential must be rejected (${TSL} §8.3)`, { cause })
+    throw new StatusRuleError('status.index_out_of_range', `${errorMessage(cause)}: the credential must be rejected`, {
+      cause,
+    })
   }
   return {
     signer: token.signer,
@@ -424,25 +500,30 @@ async function readAnswer(agent: MedusaAgent, response: Response, mdoc: boolean)
     if (COSE_TAGS.includes(bytes[0] ?? -1)) format = 'cwt'
     else if (/^[\w-]+\.[\w-]+\.[\w-]*$/.test(text)) format = 'jwt'
     else {
-      throw new Error(
+      throw new StatusRuleError(
+        'status.not_a_token',
         `the answer's content type is ${JSON.stringify(contentType)}, and its body is neither a CWT nor a JWT`,
       )
     }
     findings.push(
       must(
+        'content_type',
         `the answer's content type is ${JSON.stringify(contentType)}, not ${format === 'cwt' ? STATUS_LIST_CWT : STATUS_LIST_JWT}`,
-        `${TSL} §8.2`,
+        tsl('§8.2'),
       ),
     )
   }
   if (format === 'jwt' && mdoc) {
-    findings.push({
-      message: "an mdoc's status list must be a CWT, and this one is a JWT (ISO/IEC 18013-5: shall)",
-      must: true,
-    })
+    findings.push(must('jwt_for_mdoc', "an mdoc's status list must be a CWT, and this one is a JWT", 'ISO/IEC 18013-5'))
   }
   if (format === 'cwt' && !mdoc) {
-    findings.push(must("an SD-JWT VC's status list must be a JWT, and this one is a CWT", 'SD-JWT VC §3.2.2.2'))
+    findings.push(
+      must(
+        'cwt_for_sd_jwt',
+        "an SD-JWT VC's status list must be a JWT, and this one is a CWT",
+        'draft-ietf-oauth-sd-jwt-vc-13 §3.2.2.2',
+      ),
+    )
   }
   const token =
     format === 'cwt' ? await readCwt(agent, bytes) : await readJwt(agent, new TextDecoder().decode(bytes).trim())
@@ -471,9 +552,14 @@ export function statusReferenceOf(record: SdJwtVcRecord | MdocRecord): ReturnTyp
 /** The credential's reference, or StatusCheckError when it has none medusa can check. */
 function referenceOf(record: SdJwtVcRecord | MdocRecord): StatusReference {
   const read = statusReferenceOf(record)
-  if (read === undefined) throw new StatusCheckError('The credential carries no status list reference')
-  if ('problem' in read)
-    throw new StatusCheckError(`The credential's status list reference is malformed: ${read.problem}`)
+  if (read === undefined) {
+    throw new StatusCheckError('The credential carries no status list reference', { code: 'status.no_reference' })
+  }
+  if ('problem' in read) {
+    throw new StatusCheckError(`The credential's status list reference is malformed: ${read.problem}`, {
+      code: 'status.reference_malformed',
+    })
+  }
   return read.reference
 }
 
@@ -546,8 +632,8 @@ function credentialKey(record: SdJwtVcRecord | MdocRecord): Kms.PublicJwk | unde
 }
 
 /**
- * What the check on receipt found wrong without status enforced: recorded as the error of the issuance's `status` step,
- * so frontends warn about it. It never fails the issuance.
+ * What the check on receipt found wrong (its warnings and errors): recorded as the error of the issuance's `status`
+ * step, beside `Exchange.findings`. It never fails the issuance.
  */
 class StatusListWarning extends Error {
   override name = 'StatusListWarning'
@@ -557,14 +643,15 @@ class StatusListWarning extends Error {
 export interface StatusChecker {
   check: CheckStatus
   /**
-   * On receipt, inside the running issuance exchange as its `status` step, before anything is stored: checks the
-   * status of each credential that carries a status list reference, as `check` does, and returns what it found for
-   * each. Without status enforced it never fails: a status that is not VALID, a rule the token breaks, or a status
-   * that cannot be established at all is a warning, left as the error of the `status` step. With status enforced, any
-   * of those but a SHOULD-level warning fails with IssuanceError, and nothing is stored.
+   * On receipt, inside the running issuance exchange (`exchangeId`) as its `status` step, before anything is stored:
+   * checks the status of each credential that carries a status list reference, as `check` does, reports what it found
+   * to the exchange and returns it for each. A status that is not VALID, a rule the token breaks, or a status that
+   * cannot be established at all is a finding; with strict mode on for `status`, an `error` among them fails the step
+   * with StrictModeError, and nothing is stored.
    */
   checkOnReceipt(
     records: ReadonlyArray<SdJwtVcRecord | MdocRecord>,
+    exchangeId?: string,
   ): Promise<Map<SdJwtVcRecord | MdocRecord, StatusOnReceipt>>
 }
 
@@ -572,11 +659,36 @@ export interface StatusChecker {
 function assertFetchable(agent: MedusaAgent, uri: string): void {
   const { protocol } = new URL(uri)
   if (protocol !== 'https:' && !(protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
-    throw new StatusCheckError(`The status list uri is not https: ${uri}`)
+    throw new StatusCheckError(`The status list uri is not https: ${uri}`, { code: 'status.uri_insecure' })
   }
 }
 
 const hex = (value: number) => `0x${value.toString(16).padStart(2, '0')}`
+
+/** The finding for a status that is not VALID. */
+const notValid = (value: number, reference: StatusReference) =>
+  must(
+    'not_valid',
+    `The credential's status is ${statusName(value)} (${hex(value)}) in ${reference.uri} at index ${reference.idx}`,
+    tsl('§8.3'),
+  )
+
+/** The finding for a list signed by another key than the credential's: reported, never refused (§11.3). */
+const signerNotLinked = (signer: StatusListSigner) =>
+  statusFinding(
+    'signer_not_linked',
+    'info',
+    `the status list is not signed by the credential's issuer key: ${signer.subject ?? signer.thumbprint}`,
+    tsl('§11.3'),
+  )
+
+/** The finding for a status that could not be established: the reference, the fetch or the token failed. */
+const unknownStatus = (error: unknown) =>
+  must(
+    error instanceof StatusCheckError ? error.code.replace(/^status\./, '') : 'unverifiable',
+    errorMessage(error),
+    tsl('§8.3'),
+  )
 
 /**
  * The credential record metadata key under which the wallet keeps what the status check on receipt found, as
@@ -584,23 +696,38 @@ const hex = (value: number) => `0x${value.toString(16).padStart(2, '0')}`
  */
 export const STATUS_ON_RECEIPT_METADATA_KEY = 'medusa:status-on-receipt'
 
-/** What the check on receipt found for `record`, when it was checked. */
+/**
+ * What the check on receipt found for `record`, when it was checked. One kept before findings existed has its
+ * `warnings` as findings of code `status.unclassified`, and `enforced` as `strict`.
+ */
 export function statusOnReceiptOf(record: SdJwtVcRecord | MdocRecord): StatusOnReceipt | undefined {
   const kept: unknown = record.metadata.get(STATUS_ON_RECEIPT_METADATA_KEY)
-  if (!isRecord(kept) || typeof kept.checkedAt !== 'string' || !Array.isArray(kept.warnings)) return undefined
-  return { ...(kept as unknown as StatusOnReceipt), checkedAt: new Date(kept.checkedAt) }
+  if (!isRecord(kept) || typeof kept.checkedAt !== 'string') return undefined
+  const { warnings, enforced, ...rest } = kept
+  const findings = Array.isArray(kept.findings)
+    ? (kept.findings as Finding[])
+    : Array.isArray(warnings)
+      ? warnings.map((message) => statusFinding('unclassified', 'warning', String(message)))
+      : undefined
+  if (!findings) return undefined
+  return {
+    ...(rest as unknown as StatusOnReceipt),
+    strict: typeof kept.strict === 'boolean' ? kept.strict : enforced === true,
+    findings,
+    checkedAt: new Date(kept.checkedAt),
+  }
 }
 
 /**
  * Each check is its own `status` exchange, naming the credential, with a single `status` step: the request for the
  * Status List Token, sent past every HTTP cache, and its answer (and the aggregation's, when asked for). Nothing else
- * changes: the credential stays stored whatever its status. With `enforce` (the wallet's `enforceStatus`), a check
- * fails as a relying party must refuse the credential: StatusCheckError when the token breaks a MUST, so no statement
- * about the status can be made, and StatusNotValidError when the status is not VALID.
+ * changes: the credential stays stored whatever its status. With strict mode on for `status` (`strict`), a check
+ * fails as a relying party must refuse the credential: StrictModeError when the token breaks a MUST, so no statement
+ * about the status can be made, or when the status is not VALID.
  */
 export function createStatusChecker(
   agent: MedusaAgent,
-  { recorder, store, enforce = false }: { recorder: ExchangeRecorder; store: ExchangeStore; enforce?: boolean },
+  { recorder, store, strict }: { recorder: ExchangeRecorder; store: ExchangeStore; strict: StrictMode },
 ): StatusChecker {
   /** Fetches and verifies the token `reference` names, in the step that runs; StatusCheckError when it cannot. */
   async function establish(record: SdJwtVcRecord | MdocRecord, reference: StatusReference, now: Date) {
@@ -614,17 +741,24 @@ export function createStatusChecker(
         cache: 'no-store',
       })
     } catch (cause) {
-      throw new StatusCheckError(`The status list could not be fetched: ${errorMessage(cause)}`, { cause })
+      throw new StatusCheckError(`The status list could not be fetched: ${errorMessage(cause)}`, {
+        cause,
+        code: 'status.unreachable',
+      })
     }
     if (!response.ok) {
       throw new StatusCheckError(`The status list answered HTTP ${response.status}`, {
         response: await response.text(),
+        code: 'status.http_error',
       })
     }
     try {
       return assess(await readAnswer(agent, response, mdoc), reference, now)
     } catch (cause) {
-      throw new StatusCheckError(`The status list could not be verified: ${errorMessage(cause)}`, { cause })
+      throw new StatusCheckError(`The status list could not be verified: ${errorMessage(cause)}`, {
+        cause,
+        code: cause instanceof StatusRuleError ? cause.code : 'status.unverifiable',
+      })
     }
   }
 
@@ -644,25 +778,55 @@ export function createStatusChecker(
     try {
       checked = await recorder.record(exchange, async () => {
         const established = await recorder.step('status', () => establish(record, reference, checkedAt))
+        const signerLinkedToIssuer = linked(record, established.key)
+        const findings = recorder.report(
+          ...[
+            ...(established.value === 0 ? [] : [notValid(established.value, reference)]),
+            ...established.findings,
+            ...(signerLinkedToIssuer ? [] : [signerNotLinked(established.signer)]),
+          ].map(inStatusStep),
+        )
         let aggregation: StatusListAggregation | undefined
         const advertised = withAggregation ? aggregationFor(record, established.list.aggregationUri) : undefined
+        if (withAggregation && !advertised) {
+          findings.push(
+            ...recorder.report(
+              inStatusStep(
+                statusFinding(
+                  'aggregation_not_advertised',
+                  'info',
+                  'no status list aggregation is advertised (no aggregation_uri in the status list, no status_list_aggregation_endpoint in the issuer metadata)',
+                  tsl('§9'),
+                ),
+              ),
+            ),
+          )
+        }
         if (advertised) {
           // Its failure stays on the step, not on the check: the status is established already.
           aggregation = await recorder
             .step('status', () => fetchAggregation(agent, advertised.uri))
             .then(
               (statusLists) => ({ ...advertised, statusLists }),
-              (error: unknown) => ({
-                ...advertised,
-                error: { name: error instanceof Error ? error.name : 'Error', message: errorMessage(error) },
-              }),
+              (error: unknown) => {
+                findings.push(
+                  ...recorder.report(
+                    inStatusStep(
+                      statusFinding(
+                        'aggregation_unavailable',
+                        'warning',
+                        `the status list aggregation could not be fetched: ${errorMessage(error)}`,
+                        tsl('§9'),
+                      ),
+                    ),
+                  ),
+                )
+                return {
+                  ...advertised,
+                  error: { name: error instanceof Error ? error.name : 'Error', message: errorMessage(error) },
+                }
+              },
             )
-        }
-        const broken = established.findings.filter((finding) => finding.must).map((finding) => finding.message)
-        if (enforce && broken.length > 0) {
-          throw new StatusCheckError(
-            `Status is enforced, and no statement about the status can be made: ${broken.join('; ')}`,
-          )
         }
         const result: CredentialStatus = {
           credentialId: record.id,
@@ -671,19 +835,21 @@ export function createStatusChecker(
           idx: reference.idx,
           uri: reference.uri,
           signer: established.signer,
-          signerLinkedToIssuer: linked(record, established.key),
+          signerLinkedToIssuer,
           list: established.list,
           ...(aggregation && { aggregation }),
-          warnings: established.findings.map((finding) => finding.message),
+          findings,
           checkedAt,
           exchangeId: exchange.id,
         }
-        if (enforce && established.value !== 0) throw new StatusNotValidError(result)
+        const refused = strictRefusals(strict, findings)
+        if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id, status: result })
         return result
       })
       settle(exchange)
     } catch (error) {
       failure = error
+      if (error instanceof StatusCheckError) exchange.findings.push(inStatusStep(unknownStatus(error)))
       settle(exchange, error)
     }
     try {
@@ -692,64 +858,63 @@ export function createStatusChecker(
       // The check's own result or error matters more than its log.
     }
     if (checked) return checked
-    if (failure instanceof StatusNotValidError) throw failure
+    if (failure instanceof StrictModeError) throw failure
     throw new StatusCheckError(errorMessage(failure), {
       exchangeId: exchange.id,
       response: failure instanceof StatusCheckError ? failure.response : undefined,
+      code: failure instanceof StatusCheckError ? failure.code : 'status.unverifiable',
       cause: failure,
     })
   }
 
-  /** One credential on receipt: what was found, and what makes a relying party refuse it. */
+  /** One credential on receipt: what was found. */
   async function receipt(record: SdJwtVcRecord | MdocRecord) {
     const checkedAt = new Date()
+    const strictStatus = strict.enabled && strict.areas.includes('status')
     try {
       const reference = referenceOf(record)
       assertFetchable(agent, reference.uri)
-      const { value, key, findings } = await establish(record, reference, checkedAt)
-      const notValid =
-        value === 0
-          ? []
-          : [
-              `The credential's status is ${statusName(value)} (${hex(value)}) in ${reference.uri} at index ${reference.idx}`,
-            ]
+      const { value, key, signer, findings } = await establish(record, reference, checkedAt)
+      const signerLinkedToIssuer = linked(record, key)
       const found: StatusOnReceipt = {
         checkedAt,
-        enforced: enforce,
+        strict: strictStatus,
         status: statusName(value),
         value,
-        signerLinkedToIssuer: linked(record, key),
-        warnings: [...notValid, ...findings.map((finding) => finding.message)],
+        signerLinkedToIssuer,
+        findings: [
+          ...(value === 0 ? [] : [notValid(value, reference)]),
+          ...findings,
+          ...(signerLinkedToIssuer ? [] : [signerNotLinked(signer)]),
+        ],
       }
-      return { found, refused: [...notValid, ...findings.filter((finding) => finding.must).map((f) => f.message)] }
+      return found
     } catch (error) {
       // No status could be established: the reference is malformed, or the list unreachable or unverifiable.
-      return {
-        found: { checkedAt, enforced: enforce, warnings: [errorMessage(error)] },
-        refused: [errorMessage(error)],
-      }
+      return { checkedAt, strict: strictStatus, findings: [unknownStatus(error)] }
     }
   }
 
-  async function checkOnReceipt(records: ReadonlyArray<SdJwtVcRecord | MdocRecord>) {
+  async function checkOnReceipt(records: ReadonlyArray<SdJwtVcRecord | MdocRecord>, exchangeId?: string) {
     const found = new Map<SdJwtVcRecord | MdocRecord, StatusOnReceipt>()
     const checked = records.filter((record) => statusReferenceOf(record) !== undefined)
     if (checked.length === 0) return found
     await recorder
       .step('status', async () => {
-        const warnings: string[] = []
-        const refusals: string[] = []
+        const reported: Finding[] = []
         for (const [index, record] of checked.entries()) {
-          const { found: what, refused } = await receipt(record)
-          found.set(record, what)
+          const what = await receipt(record)
           const which = checked.length > 1 ? `credential ${index + 1} of ${checked.length}: ` : ''
-          if (what.warnings.length > 0) warnings.push(`${which}${what.warnings.join('; ')}`)
-          if (refused.length > 0) refusals.push(`${which}${refused.join('; ')}`)
+          what.findings = recorder.report(
+            ...what.findings.map((finding) => ({ ...finding, message: `${which}${finding.message}` })),
+          )
+          found.set(record, what)
+          reported.push(...what.findings)
         }
-        if (enforce && refusals.length > 0) {
-          throw new IssuanceError(`Status is enforced, and nothing was stored: ${refusals.join(' | ')}`, undefined)
-        }
-        if (warnings.length > 0) throw new StatusListWarning(warnings.join(' | '))
+        const refused = strictRefusals(strict, reported)
+        if (refused.length > 0) throw new StrictModeError(refused, { exchangeId })
+        const warned = reported.filter((finding) => finding.severity !== 'info')
+        if (warned.length > 0) throw new StatusListWarning(warned.map((finding) => finding.message).join(' | '))
       })
       .catch((error: unknown) => {
         // A warning stays on the step for frontends: the credentials are stored all the same.
