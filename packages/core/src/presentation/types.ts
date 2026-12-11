@@ -201,8 +201,8 @@ export interface PresentationCandidate {
   credentialId: string
   /**
    * What presenting it discloses by default, the minimum: the claims of the first claim set of the query it satisfies
-   * (every requested claim without `claim_sets`; the whole credential when the query names no claim). For an SD-JWT VC
-   * they include the claims that are not selectively disclosable, which it always discloses.
+   * (every requested claim without `claim_sets`; none when the query names no claim, as OpenID4VP 1.0 §6.4.1 has it).
+   * For an SD-JWT VC they include the claims that are not selectively disclosable, which it always discloses.
    */
   disclosedPaths: ClaimPath[]
 }

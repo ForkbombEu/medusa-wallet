@@ -1,21 +1,15 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { nodePlatform } from '@medusa-wallet/node'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { toExchangeError } from '../src/exchanges/recorder.js'
 import {
   defaultPresentationChoice,
   describeVerifierTrust,
   MedusaError,
   NoMatchingCredentialError,
-  openWallet,
   PRESENTATION_ERROR_CODES,
   PresentationError,
   type PresentationQuery,
   PresentationRequestError,
   type ResolvedPresentationRequest,
-  type Wallet,
 } from '../src/index.js'
 
 /** A query for `format`, required unless said otherwise. */
@@ -249,33 +243,6 @@ describe('presentation contract', () => {
       )
 
       expect(defaultPresentationChoice(resolved)).toEqual({ credentials: {} })
-    })
-  })
-
-  describe('wallet', () => {
-    let dir: string
-    let wallet: Wallet
-
-    beforeEach(async () => {
-      dir = await mkdtemp(join(tmpdir(), 'medusa-presentation-contract-'))
-      wallet = await openWallet({ platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' }) })
-    })
-    afterEach(async () => {
-      await wallet.close()
-      await rm(dir, { recursive: true, force: true })
-    })
-
-    it('has a presentation whose every call fails as not implemented yet', async () => {
-      const resolved = request([query('pid')], { pid: ['cred-1'] })
-      const notImplemented = expect.objectContaining({
-        name: 'MedusaError',
-        message: 'OpenID4VP presentation is not implemented yet',
-      })
-
-      await expect(wallet.presentation.resolveRequest('openid4vp://?request_uri=x')).rejects.toEqual(notImplemented)
-      await expect(wallet.presentation.present(resolved)).rejects.toEqual(notImplemented)
-      await expect(wallet.presentation.decline(resolved, { error: 'access_denied' })).rejects.toEqual(notImplemented)
-      await expect(wallet.presentation.present(resolved)).rejects.toBeInstanceOf(MedusaError)
     })
   })
 })

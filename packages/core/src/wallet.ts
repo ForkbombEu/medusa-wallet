@@ -85,7 +85,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
         }),
       }),
     }),
-    presentation: createPresentation(),
+    presentation: createPresentation(agent, { recorder, store, trust: options.trust ?? 'presented-chain' }),
     exchanges: {
       list: (filter) => store.list(filter),
       get: (id) => store.get(id),
