@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInsecureHttp: false,
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
-  enforceStatus: defaults.status.enforce,
+  enforceStatus: defaults.strict.enabled && defaults.strict.areas.includes('status'),
 }
 
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */

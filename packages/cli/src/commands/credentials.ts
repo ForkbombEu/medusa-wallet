@@ -1,57 +1,40 @@
 import { readFile } from 'node:fs/promises'
-import type { Credential, CredentialStatus, ExchangeLog, IssuerNotification } from '@medusa-wallet/core'
+import type {
+  Credential,
+  CredentialStatus,
+  ExchangeLog,
+  FindingSeverity,
+  IssuerNotification,
+} from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
-import { toJson, unnotified } from '../output.js'
+import { findingLines, toJson } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 
-/** A `credential_deleted` notification the issuer did not get never fails the delete: it is a warning on stderr. */
-export function warnUndeleted(io: Io, notifications: Array<IssuerNotification | undefined>): void {
+/**
+ * A `credential_deleted` notification the issuer did not get never fails the delete: its exchange holds the finding
+ * (`issuance.notification_failed`, a warning), printed on stderr from `level` up.
+ */
+export async function reportUndeleted(
+  io: Io,
+  log: Pick<ExchangeLog, 'get'>,
+  notifications: Array<IssuerNotification | undefined>,
+  level: FindingSeverity,
+): Promise<void> {
   for (const notification of notifications) {
-    if (notification?.error) io.stderr(unnotified(notification.error.message, notification.exchangeId))
-  }
-}
-
-/** The signer of a status list that is not the credential's own key is a warning, never a failure. */
-export function warnUnlinkedSigner(io: Io, checked: CredentialStatus): void {
-  if (checked.signerLinkedToIssuer) return
-  const { signer } = checked
-  io.stderr(
-    `warning: the status list is not signed by the credential's issuer key: ${signer.subject ?? signer.thumbprint}\n`,
-  )
-}
-
-/**
- * With `--aggregation`: the Status List Aggregation missing, or not fetched, is a warning; the status stands. Its
- * request and answer are in the check's exchange.
- */
-export function warnAggregation(io: Io, checked: CredentialStatus): void {
-  const { aggregation } = checked
-  if (!aggregation) {
-    io.stderr(
-      'warning: no status list aggregation is advertised (no aggregation_uri in the status list, no status_list_aggregation_endpoint in the issuer metadata)\n',
-    )
-  } else if (aggregation.error) {
-    io.stderr(
-      `warning: the status list aggregation could not be fetched: ${aggregation.error.message} (exchanges show ${checked.exchangeId})\n`,
-    )
+    if (!notification?.error) continue
+    const exchange = await log.get(notification.exchangeId).catch(() => undefined)
+    io.stderr(findingLines(exchange?.findings ?? [], level))
   }
 }
 
 /**
- * Without status enforced, a status that is not VALID, and what is wrong with a list the status could still be read
- * from, are reported and warned about, never a failure: the credential stays in the wallet. With it, core fails the
- * check instead, and only SHOULD-level warnings get here.
+ * What a check found, from `level` up: a status that is not VALID (`status.not_valid`, an error), each rule the list
+ * breaks, an unlinked signer (info), an aggregation not advertised (info) or not fetched (warning). None fails the
+ * check without strict mode; with it, core fails it instead.
  */
-export function warnNotValid(io: Io, checked: CredentialStatus): void {
-  if (checked.status !== 'VALID') {
-    io.stderr(
-      `warning: the credential's status is ${checked.status} (0x${checked.value.toString(16).padStart(2, '0')})\n`,
-    )
-  }
-  for (const finding of checked.findings) {
-    if (finding.severity !== 'info' && finding.code !== 'status.not_valid') io.stderr(`warning: ${finding.message}\n`)
-  }
+export function reportStatus(io: Io, checked: CredentialStatus, level: FindingSeverity): void {
+  io.stderr(findingLines(checked.findings, level))
 }
 
 const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
@@ -102,10 +85,11 @@ export function registerCredentials(program: Command, io: Io): void {
     .option('--aggregation', "also fetch the issuer's Status List Aggregation and list its Status List URIs")
     .action(async (id: string, options: { aggregation?: boolean }) => {
       const aggregation = Boolean(options.aggregation)
-      const checked = await withWallet(io, flags(), (wallet) => wallet.credentials.checkStatus(id, { aggregation }))
-      warnNotValid(io, checked)
-      warnUnlinkedSigner(io, checked)
-      if (aggregation) warnAggregation(io, checked)
+      const checked = await withWallet(io, flags(), async (wallet, { level }) => {
+        const result = await wallet.credentials.checkStatus(id, { aggregation })
+        reportStatus(io, result, level)
+        return result
+      })
       io.stdout(toJson(checked))
     })
 
@@ -132,13 +116,13 @@ export function registerCredentials(program: Command, io: Io): void {
       if (Boolean(options.all) === (id !== undefined))
         throw new UsageError('credentials delete: give a credential id or --all')
       const notifyIssuer = { notifyIssuer: Boolean(options.notifyIssuer) }
-      const deleted = await withWallet(io, flags(), async (wallet) => {
+      const deleted = await withWallet(io, flags(), async (wallet, { level }) => {
         if (id !== undefined) {
-          warnUndeleted(io, [await wallet.credentials.delete(id, notifyIssuer)])
+          await reportUndeleted(io, wallet.exchanges, [await wallet.credentials.delete(id, notifyIssuer)], level)
           return id
         }
         const ids = (await wallet.credentials.list()).map((credential) => credential.id)
-        warnUndeleted(io, await wallet.credentials.deleteAll(notifyIssuer))
+        await reportUndeleted(io, wallet.exchanges, await wallet.credentials.deleteAll(notifyIssuer), level)
         return ids
       })
       io.stdout(toJson({ deleted }))

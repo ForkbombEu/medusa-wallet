@@ -7,6 +7,8 @@ import {
   DEFAULT_REDIRECT_URI,
   type Exchange,
   type FederationTrustAnchor,
+  type Finding,
+  type FindingSeverity,
   type IssuerTrust,
   type ResolvedOffer,
   type Wallet,
@@ -97,38 +99,46 @@ describe('receive modes', () => {
   })
 })
 
-describe('notification warning', () => {
-  const issuance = (id: string, credentialIds: string[], error?: { name: string; message: string }): Exchange => ({
+describe('issuance findings', () => {
+  const notNotified: Finding = {
+    code: 'issuance.notification_failed',
+    severity: 'warning',
+    message: 'the issuer was not notified (credential_accepted): Notification (credential_accepted) failed',
+    spec: 'OpenID4VCI 1.0 §11',
+    step: 'notification',
+    area: 'issuance',
+  }
+  const issuance = (id: string, credentialIds: string[], findings: Finding[] = []): Exchange => ({
     id,
     kind: 'issuance',
     status: 'succeeded',
     startedAt: '2026-05-20T12:00:00.000Z',
     credentialIds,
-    findings: [],
-    steps: [{ name: 'notification', startedAt: '2026-05-20T12:00:01.000Z', messages: [], ...(error && { error }) }],
+    findings,
+    steps: [],
   })
-  const failed = { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' }
   const received = [{ id: 'cred-1' }] as Credential[]
 
-  async function warning(list: () => Promise<Exchange[]>, credentials = received): Promise<string> {
+  async function report(list: () => Promise<Exchange[]>, credentials = received, level: FindingSeverity = 'warning') {
     let stderr = ''
     const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
-    await reportIssuance(io, { exchanges: { list } } as unknown as Wallet, credentials)
+    await reportIssuance(io, { exchanges: { list } } as unknown as Wallet, credentials, level)
     return stderr
   }
 
-  it('warns on stderr when the issuer was not notified, naming the exchange of the stored credential', async () => {
-    const exchanges = [issuance('other', ['cred-2'], failed), issuance('stored', ['cred-1'], failed)]
-    expect(await warning(async () => exchanges)).toBe(
-      'warning: the issuer was not notified: Notification (credential_accepted) failed (exchanges show stored)\n',
+  it('prints the findings of the exchange that stored the credential', async () => {
+    const exchanges = [issuance('other', ['cred-2'], [notNotified]), issuance('stored', ['cred-1'], [notNotified])]
+    expect(await report(async () => exchanges)).toBe(
+      'warning: issuance: the issuer was not notified (credential_accepted): Notification (credential_accepted) failed [issuance.notification_failed] (OpenID4VCI 1.0 §11)\n',
     )
+    expect(await report(async () => exchanges, received, 'error')).toBe('')
   })
 
-  it('stays quiet when the notification went through, or there is nothing to look up', async () => {
-    expect(await warning(async () => [issuance('stored', ['cred-1'])])).toBe('')
-    expect(await warning(async () => [issuance('stored', ['cred-1'], failed)], [])).toBe('')
+  it('stays quiet when nothing was found, or there is nothing to look up', async () => {
+    expect(await report(async () => [issuance('stored', ['cred-1'])])).toBe('')
+    expect(await report(async () => [issuance('stored', ['cred-1'], [notNotified])], [])).toBe('')
     expect(
-      await warning(async () => {
+      await report(async () => {
         throw new Error('store closed')
       }),
     ).toBe('')
@@ -146,12 +156,13 @@ describe('issuer trust note', () => {
 
   it.each([
     [trusted, 'trust: trusted via https://federation.credimi.io (exchanges show e-1)\n'],
+    // A metadata difference is a finding of its own (trust.metadata_mismatch), not part of the note.
     [
       {
         ...trusted,
         metadata: { matches: false, differences: ['credential_endpoint', 'display'], policyIgnored: false },
       },
-      "trust: trusted via https://federation.credimi.io; the issuer metadata differs from the federation's in credential_endpoint, display (exchanges show e-1)\n",
+      'trust: trusted via https://federation.credimi.io (exchanges show e-1)\n',
     ],
     [
       { status: 'unknown', reason: 'no hints', checkedAt: '' },
@@ -165,40 +176,40 @@ describe('issuer trust note', () => {
     expect(trustNote(trust as IssuerTrust, 'e-1')).toBe(line)
   })
 
-  it('comes before the status and notification warnings, from the exchange that stored the credential', async () => {
+  it('comes before the findings, from the exchange that stored the credential', async () => {
     let stderr = ''
     const io = { stderr: (text: string) => (stderr += text) } as unknown as Io
+    const finding = (code: string, severity: Finding['severity'], area: Finding['area'], message: string) => ({
+      code,
+      severity,
+      message,
+      area,
+    })
     const exchange: Exchange = {
       id: 'stored',
       kind: 'issuance',
       status: 'succeeded',
-      findings: [],
+      findings: [
+        finding('trust.trusted', 'info', 'trust', 'trusted via https://federation.credimi.io'),
+        finding('status.not_valid', 'error', 'status', "The credential's status is INVALID (0x01)"),
+        finding('issuance.notification_failed', 'warning', 'issuance', 'refused'),
+      ],
       startedAt: '2026-05-20T12:00:00.000Z',
       credentialIds: ['cred-1'],
       issuerTrust: trusted,
-      steps: [
-        {
-          name: 'status',
-          startedAt: '2026-05-20T12:00:00.500Z',
-          messages: [],
-          error: { name: 'StatusListWarning', message: "The credential's status is INVALID (0x01)" },
-        },
-        {
-          name: 'notification',
-          startedAt: '2026-05-20T12:00:01.000Z',
-          messages: [],
-          error: { name: 'IssuanceError', message: 'refused' },
-        },
-      ],
+      steps: [],
     }
-    await reportIssuance(io, { exchanges: { list: async () => [exchange] } } as unknown as Wallet, [
-      { id: 'cred-1' } as Credential,
-    ])
+    await reportIssuance(
+      io,
+      { exchanges: { list: async () => [exchange] } } as unknown as Wallet,
+      [{ id: 'cred-1' } as Credential],
+      'warning',
+    )
     expect(stderr).toBe(
       [
         'trust: trusted via https://federation.credimi.io (exchanges show stored)',
-        "warning: status: The credential's status is INVALID (0x01) (exchanges show stored)",
-        'warning: the issuer was not notified: refused (exchanges show stored)',
+        "error: status: The credential's status is INVALID (0x01) [status.not_valid]",
+        'warning: issuance: refused [issuance.notification_failed]',
         '',
       ].join('\n'),
     )

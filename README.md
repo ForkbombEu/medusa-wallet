@@ -9,7 +9,7 @@ Main functionalities:
 - a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation, with `jwt` proofs or, on request, the `attestation` proof type, with the credential request and response encrypted on demand (JWE, ECDH-ES), and with `authorization_details` on demand, requesting each `credential_identifier` the token response grants (used also when granted unasked); the issuer's notification endpoint hears whether each credential was stored and, on request, that it was deleted (while the issuance's access token is valid);
 - issuer trust over OpenID Federation 1.0, report only: on every issuance medusa resolves the issuer's trust chain to a trust anchor whose keys it pins (by default `https://federation.credimi.io`; the trust anchors are a setting), and records `trusted via <anchor>`, `not in a known federation` or `chain invalid: <reason>`, without ever refusing the issuer;
-- credential status (IETF Token Status List, draft 16): on every receipt and on demand, for an SD-JWT VC or an mdoc that points at a status list, fetch the list afresh (a JWT for an SD-JWT VC, a CWT for an mdoc), verify it, and report VALID, INVALID (revoked), SUSPENDED or the raw value, every rule the list breaks, who signed the list and whether that is the credential's issuer key, and on request the issuer's Status List Aggregation (the URIs of all its status lists). By default every problem is a warning and the credential is stored; with status enforced (`--enforce-status`, config `status.enforce`, the web's Settings switch) medusa refuses as the draft has a relying party refuse: a credential that is not VALID, or whose list breaks a MUST, is not stored and a check of one fails;
+- credential status (IETF Token Status List, draft 16): on every receipt and on demand, for an SD-JWT VC or an mdoc that points at a status list, fetch the list afresh (a JWT for an SD-JWT VC, a CWT for an mdoc), verify it, and report VALID, INVALID (revoked), SUSPENDED or the raw value, every rule the list breaks, who signed the list and whether that is the credential's issuer key, and on request the issuer's Status List Aggregation (the URIs of all its status lists). By default every problem is a warning and the credential is stored; in strict mode for status (`--strict`, config `strict`, the web's Settings switch) medusa refuses as the draft has a relying party refuse: a credential that is not VALID, or whose list breaks a MUST, is not stored and a check of one fails;
 - findings instead of failures: everything medusa notices about an issuer, a verifier or a status list (a broken MUST, a SHOULD, a notable fact) is a finding with a stable code (`status.list_expired`, `trust.chain_invalid`, `vp.request.request_uri_post`), a severity (error, warning, info), its area and the spec it cites, always kept in the exchange log; strict mode, off by default and on per area (`status`, `trust`, `issuance`, `presentation`), refuses a flow for an error finding instead;
 - an exchange log: every request medusa sends to an issuer or a verifier and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, federation, authorization, issuance, storage, notification, status; request and presentation for a verifier), also when the flow fails (`wallet.exchanges` in core, `exchanges` in the CLI). A verification also keeps the whole interaction decoded: the Request Object, verifier and trust, `client_metadata` and DCQL query, why each credential matched or not, the presentation sent with its disclosures and key binding, `transaction_data` hashes, the response encryption, any Error Response and its OpenID4VP error code, and the verifier's answer. It is stored in clear inside the wallet, tokens and credentials included;
 - a web wallet, a client-only Svelte app: paste an offer and receive it, with the pre-authorized code flow or the authorization code flow (the issuer's login in the same tab, back to `/callback`), browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
@@ -96,32 +96,32 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` unless `MEDUSA_WALLET_DIR` or `--wallet-dir` says otherwise. Full reference: [docs/cli.md](docs/cli.md).
 
-| Function                             | Example                                                                                   |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| Show help                            | `task run -- --help`                                                                      |
-| Inspect an offer                     | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
-| Receive credentials (pre-authorized) | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
-| Receive after logging in             | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
-| Receive encrypted (JWE)              | `task run -- receive 'openid-credential-offer://…' --encrypt`                             |
-| Request by credential identifier     | `task run -- receive 'openid-credential-offer://…' --authorization-details`               |
-| Log in between two commands          | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
-| Send the attestation proof type      | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
-| Inspect a presentation request       | `task run -- present inspect 'openid4vp://?client_id=…&request_uri=…'`                    |
-| Present credentials (OpenID4VP)      | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`     |
-| Decline a presentation request       | `task run -- present 'openid4vp://…' --decline --error access_denied`                     |
-| Fetch a federation anchor's keys     | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                |
-| Use another federation               | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
-| Skip the issuer trust check          | `task run -- --no-federation receive '…'`                                                 |
-| Use a config file                    | `~/.medusa-wallet/config.json`, or `MEDUSA_WALLET_CONFIG` / `--config-file` to name one   |
-| See the issuer's federation trust    | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)   |
-| List credentials                     | `task run -- credentials list`                                                            |
-| Show claims and the issuance logs    | `task run -- credentials show <id>`                                                       |
-| Check a credential's status          | `task run -- credentials status <id>`                                                     |
-| List the issuer's status lists       | `task run -- credentials status <id> --aggregation`                                       |
-| Enforce credential status            | `task run -- --enforce-status receive "$OFFER"`                                           |
-| Import a credential (unverified)     | `task run -- credentials import < pid.sdjwt`                                              |
-| Delete a credential and its logs     | `task run -- credentials delete <id>`, or every one with `credentials delete --all`       |
-| Read the exchange log                | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |
+| Function                               | Example                                                                                   |
+| -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Show help                              | `task run -- --help`                                                                      |
+| Inspect an offer                       | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
+| Receive credentials (pre-authorized)   | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
+| Receive after logging in               | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
+| Receive encrypted (JWE)                | `task run -- receive 'openid-credential-offer://…' --encrypt`                             |
+| Request by credential identifier       | `task run -- receive 'openid-credential-offer://…' --authorization-details`               |
+| Log in between two commands            | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'` |
+| Send the attestation proof type        | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`              |
+| Inspect a presentation request         | `task run -- present inspect 'openid4vp://?client_id=…&request_uri=…'`                    |
+| Present credentials (OpenID4VP)        | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`     |
+| Decline a presentation request         | `task run -- present 'openid4vp://…' --decline --error access_denied`                     |
+| Fetch a federation anchor's keys       | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                |
+| Use another federation                 | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
+| Skip the issuer trust check            | `task run -- --no-federation receive '…'`                                                 |
+| Use a config file                      | `~/.medusa-wallet/config.json`, or `MEDUSA_WALLET_CONFIG` / `--config-file` to name one   |
+| See the issuer's federation trust      | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)   |
+| List credentials                       | `task run -- credentials list`                                                            |
+| Show claims and the issuance logs      | `task run -- credentials show <id>`                                                       |
+| Check a credential's status            | `task run -- credentials status <id>`                                                     |
+| List the issuer's status lists         | `task run -- credentials status <id> --aggregation`                                       |
+| Strict mode (refuse on error findings) | `task run -- --strict receive "$OFFER"`                                                   |
+| Import a credential (unverified)       | `task run -- credentials import < pid.sdjwt`                                              |
+| Delete a credential and its logs       | `task run -- credentials delete <id>`, or every one with `credentials delete --all`       |
+| Read the exchange log                  | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |
 
 Try it against capture-wallet:
 
