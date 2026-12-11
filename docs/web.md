@@ -67,9 +67,9 @@ On every issuance, while **Check issuer trust** is on (Settings, Federation), co
 
 - **Receive**, under the success alert, with **See the exchange log ↗**;
 - the **Federation trust** step of the exchange log, above the entity statements it fetched;
-- the issuance page, as an **Issuer trust** row of its details: `trusted via <anchor>`, `not in a known federation: <reason>`, `chain invalid: <reason>`, or "Not checked" for an issuance made with the check off, with no anchors, or logged before the check existed.
+- the issuance page, as an **Issuer trust** row of its details: `trusted via <anchor>`, `not in a known federation: <reason>`, `unknown, federation unreachable: <reason>`, `chain invalid: <reason>`, or "Not checked" for an issuance made with the check off, with no anchors, or logged before the check existed.
 
-The alert is **Success** only for a trusted issuer whose federation metadata matches what the wallet used, and lists the chain, leaf first; **Warning** when that metadata differs (naming the parameters) or the chain is invalid (with the reason); **Info** for an issuer in no known federation. Neither of the last two is an error: they never use the destructive variant.
+The alert is **Success** only for a trusted issuer whose federation metadata matches what the wallet used, and lists the chain, leaf first; **Warning** when that metadata differs (naming the parameters) or the chain is invalid (with the reason); **Info** for an issuer in no known federation, or when the federation could not be reached (title **Issuer trust unknown: federation unreachable**, the failed URL and error in the text). Neither of the last two is an error: they never use the destructive variant.
 
 ## Credential view
 
