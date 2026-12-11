@@ -1,4 +1,18 @@
-import { MedusaError } from '../errors.js'
+import type { MedusaAgent, TrustPolicy } from '../agent.js'
+import { MedusaError, NoMatchingCredentialError, PresentationError, PresentationRequestError } from '../errors.js'
+import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
+import type { ExchangeStore } from '../exchanges/store.js'
+import type { Exchange } from '../exchanges/types.js'
+import { defaultPresentationChoice } from './choice.js'
+import { stateFor, toResolvedRequest } from './request.js'
+import {
+  decodeRequestUnverified,
+  describeRequestFailure,
+  requestErrorCode,
+  requestUriErrorBody,
+} from './request-errors.js'
+import { revealResponsePlaintext } from './response.js'
+import { planPresentation } from './selection.js'
 import type {
   DeclineResult,
   PresentationChoice,
@@ -68,10 +82,173 @@ export interface Presentation {
   decline(request: ResolvedPresentationRequest, options?: DeclineOptions): Promise<DeclineResult>
 }
 
-/** Until OpenID4VP lands in core: every call fails with MedusaError. */
-export function createPresentation(): Presentation {
-  const notImplemented = async (): Promise<never> => {
-    throw new MedusaError('OpenID4VP presentation is not implemented yet')
+export interface PresentationExchanges {
+  recorder: ExchangeRecorder
+  store: ExchangeStore
+  /** The policy received credentials are verified with; verifiers are reported against it (`VerifierTrust`). */
+  trust: TrustPolicy
+}
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * Credo 0.7.5's OpenID4VP holder resolves, matches and presents; core adds what it lacks: the domain mapping, the
+ * checks of a choice, verifier trust as a report, Authorization Error Responses, and the exchange log.
+ */
+export function createPresentation(
+  agent: MedusaAgent,
+  { recorder, store, trust }: PresentationExchanges,
+): Presentation {
+  const holder = agent.openid4vc.holder
+  // The exchange each resolved request started, holding its request step.
+  const requestExchanges = new WeakMap<ResolvedPresentationRequest, Exchange>()
+
+  // Storing the log must never mask the outcome of the flow it records.
+  async function persist(exchange: Exchange): Promise<void> {
+    try {
+      await store.save(exchange)
+    } catch {
+      // The flow's own result or error wins.
+    }
   }
-  return { resolveRequest: notImplemented, present: notImplemented, decline: notImplemented }
+
+  /** Runs one answer to a request as `exchange` and stores it, whatever the outcome. */
+  function run<T>(exchange: Exchange, task: () => Promise<T>): Promise<T> {
+    return recorder.record(exchange, async () => {
+      try {
+        const result = await task()
+        settle(exchange)
+        return result
+      } catch (error) {
+        settle(exchange, error)
+        throw error
+      } finally {
+        await persist(exchange)
+      }
+    })
+  }
+
+  // A fresh exchange for each answer, starting with the request step of `request`; answering twice copies it.
+  function exchangeFor(request: ResolvedPresentationRequest): Exchange {
+    const resolved = requestExchanges.get(request)
+    if (resolved) return { ...structuredClone(resolved), id: crypto.randomUUID() }
+    return newExchange('verification', {
+      counterparty: request.verifier.clientId,
+      verifierTrust: request.verifier.trust,
+      ...(request.warnings.length > 0 && { warnings: [...request.warnings] }),
+    })
+  }
+
+  /** The failure of a resolution, as PresentationRequestError naming its exchange, once the verifier was told. */
+  async function requestFailure(error: unknown, uri: string, exchange: Exchange): Promise<PresentationRequestError> {
+    const request = decodeRequestUnverified(uri, exchange)
+    const failure =
+      error instanceof PresentationRequestError
+        ? error
+        : new PresentationRequestError(
+            `Could not resolve the authorization request: ${describeRequestFailure(error)}`,
+            requestErrorCode(error, request),
+            { response: requestUriErrorBody(uri, exchange), cause: error },
+          )
+    return new PresentationRequestError(failure.message, failure.errorCode, {
+      exchangeId: exchange.id,
+      response: failure.response,
+      cause: failure.cause ?? failure,
+    })
+  }
+
+  /** A failure before anything was sent, naming its exchange. */
+  function presentFailure(error: unknown, exchange: Exchange): unknown {
+    if (error instanceof NoMatchingCredentialError) {
+      return new NoMatchingCredentialError(error.queryIds, { exchangeId: exchange.id, errorCode: error.errorCode })
+    }
+    if (error instanceof PresentationError) {
+      return new PresentationError(error.message, undefined, { exchangeId: exchange.id, errorCode: error.errorCode })
+    }
+    return error
+  }
+
+  return {
+    async resolveRequest(requestUri, options = {}) {
+      const uri = requestUri.trim()
+      const exchange = newExchange('verification', { request: requestUri })
+      return recorder.record(exchange, async () => {
+        try {
+          const resolved = await recorder.step('request', async () => {
+            const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
+            return toResolvedRequest(agent.context, trust, uri, credo)
+          })
+          exchange.counterparty = resolved.verifier.clientId
+          exchange.verifierTrust = resolved.verifier.trust
+          if (resolved.warnings.length > 0) exchange.warnings = [...resolved.warnings]
+          requestExchanges.set(resolved, exchange)
+          return resolved
+        } catch (error) {
+          const failure = await requestFailure(error, uri, exchange)
+          settle(exchange, failure)
+          await persist(exchange)
+          throw failure
+        }
+      })
+    },
+
+    async present(request, options = {}) {
+      const state = stateFor(request)
+      const exchange = exchangeFor(request)
+      return run(exchange, () =>
+        recorder.step('presentation', async (): Promise<PresentationResult> => {
+          let plan: ReturnType<typeof planPresentation>
+          try {
+            // A request no credential can satisfy fails as such, whatever the choice.
+            const fallback: PresentationChoice = defaultPresentationChoice(request)
+            plan = planPresentation(request, state, options.choice ?? fallback)
+          } catch (error) {
+            throw presentFailure(error, exchange)
+          }
+
+          exchange.credentialIds = [...plan.presentedCredentialIds]
+          let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
+          try {
+            result = await holder.acceptOpenId4VpAuthorizationRequest({
+              authorizationRequestPayload: state.credo.authorizationRequestPayload,
+              dcql: { credentials: plan.credentials },
+              ...(plan.transactionData && { transactionData: plan.transactionData }),
+            })
+          } catch (cause) {
+            throw new PresentationError(`Could not present: ${errorMessage(cause)}`, undefined, {
+              exchangeId: exchange.id,
+              cause,
+            })
+          }
+          if (request.responseMode === 'direct_post.jwt') {
+            revealResponsePlaintext(exchange, request.responseUri, JSON.stringify(result.authorizationResponsePayload))
+          }
+          const verifierResponse = {
+            status: result.serverResponse?.status ?? 0,
+            body: (result.serverResponse?.body ?? null) as PresentationResult['verifierResponse']['body'],
+          }
+          if (!result.ok) {
+            throw new PresentationError(
+              `The verifier refused the presentation: HTTP ${verifierResponse.status}`,
+              verifierResponse,
+              { exchangeId: exchange.id },
+            )
+          }
+          return {
+            exchangeId: exchange.id,
+            ok: true,
+            verifierResponse,
+            ...(typeof result.redirectUri === 'string' && { redirectUri: result.redirectUri }),
+            presentedCredentialIds: plan.presentedCredentialIds,
+            choice: plan.choice,
+          }
+        }),
+      )
+    },
+
+    async decline(request) {
+      stateFor(request)
+      throw new MedusaError('Declining an OpenID4VP request is not implemented yet')
+    },
+  }
 }
