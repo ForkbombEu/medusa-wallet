@@ -203,8 +203,9 @@ export function createPresentation(
       } catch {
         continue
       }
-      if (await verifierKeys.seenBefore(thumbprint, request.verifier.clientId))
-        found.push(keyReused(thumbprint, jwk.kid))
+      // A key another request carried; the same request resolved again (inspect, then present) is no reuse.
+      const session = { clientId: request.verifier.clientId, nonce: request.nonce }
+      if (await verifierKeys.usedByAnotherRequest(thumbprint, session)) found.push(keyReused(thumbprint, jwk.kid))
     }
     return found
   }
