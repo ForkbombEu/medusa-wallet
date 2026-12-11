@@ -1,5 +1,6 @@
 import { Kms, TypedArrayEncoder } from '@credo-ts/core'
-import { OpenId4VpHolderService } from '@credo-ts/openid4vc'
+import { getOid4vcCallbacks } from '@credo-ts/openid4vc'
+import { Openid4vpClient } from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import type { Exchange } from '../exchanges/types.js'
 import { revealResponsePlaintext, verifierResponse } from './response.js'
@@ -7,8 +8,9 @@ import type { PresentationErrorCode, SentErrorResponse } from './types.js'
 
 /*
  * Authorization Error Responses (OpenID4VP 1.0 §8.5): Credo 0.7.5 only accepts a request, so core builds and sends
- * them with the same `Openid4vpClient` Credo answers with (`@openid4vc/openid4vp`), POSTed to `response_uri` as a
- * form, in clear for `direct_post` and encrypted to the verifier's key inside `response` for `direct_post.jwt`.
+ * them with `Openid4vpClient` from `@openid4vc/openid4vp`, the library and version Credo answers with, its callbacks
+ * (KMS, the wallet's fetch) from Credo's public `getOid4vcCallbacks`. POSTed to `response_uri` as a form, in clear
+ * for `direct_post` and encrypted to the verifier's key inside `response` for `direct_post.jwt`.
  */
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -23,27 +25,8 @@ const JARM_SERVER_METADATA = {
   authorization_encryption_enc_values_supported: ['A128GCM', 'A256GCM', 'A128CBC-HS256'],
 }
 
-/** The two calls of `Openid4vpClient` (`@openid4vc/openid4vp` 0.6.0) core uses, loosely typed: the library's own
- * types refuse an `error` in `authorizationResponsePayload`, which its code sends as given. */
-interface Openid4vpClient {
-  createOpenid4vpAuthorizationResponse(options: Record<string, unknown>): Promise<{
-    authorizationResponsePayload: Record<string, unknown>
-    jarm?: { responseJwt: string }
-  }>
-  submitOpenid4vpAuthorizationResponse(options: Record<string, unknown>): Promise<{ response: Response }>
-}
-
-/**
- * The `Openid4vpClient` Credo's OpenID4VP holder answers with, its callbacks wired to the agent (KMS, the wallet's
- * fetch). Credo keeps its factory private and `@openid4vc/openid4vp` is not a dependency of core, so it is reached
- * through the service.
- */
-function openid4vpClient(agent: MedusaAgent): Openid4vpClient {
-  const service = agent.dependencyManager.resolve(OpenId4VpHolderService) as unknown as {
-    getOpenid4vpClient(agentContext: MedusaAgent['context']): Openid4vpClient
-  }
-  return service.getOpenid4vpClient(agent.context)
-}
+type CreateResponseOptions = Parameters<Openid4vpClient['createOpenid4vpAuthorizationResponse']>[0]
+type ResponseEncryptionJwk = NonNullable<NonNullable<NonNullable<CreateResponseOptions['jarm']>['encryption']>['jwk']>
 
 /**
  * The verifier's key to encrypt a `direct_post.jwt` response to: an ECDH-ES key of `client_metadata.jwks` the
@@ -110,18 +93,22 @@ export async function sendErrorResponse(
   }
 
   try {
-    const client = openid4vpClient(agent)
+    const client = new Openid4vpClient({ callbacks: getOid4vcCallbacks(agent.context) })
     const nonce = TypedArrayEncoder.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
     const response = await client.createOpenid4vpAuthorizationResponse({
-      authorizationRequestPayload: request,
+      // The request as received, verified or not: the library reads `response_mode`, `state` and `client_metadata`.
+      authorizationRequestPayload: request as CreateResponseOptions['authorizationRequestPayload'],
+      // The library types an Authorization Response only, `error` excluded; its code sends an Error Response as given.
       authorizationResponsePayload: {
         error,
         ...(errorDescription !== undefined && { error_description: errorDescription }),
-      },
-      ...(jwk && { jarm: { encryption: { nonce, jwk }, serverMetadata: JARM_SERVER_METADATA } }),
+      } as unknown as CreateResponseOptions['authorizationResponsePayload'],
+      ...(jwk && {
+        jarm: { encryption: { nonce, jwk: jwk as ResponseEncryptionJwk }, serverMetadata: JARM_SERVER_METADATA },
+      }),
     })
     const { response: answer } = await client.submitOpenid4vpAuthorizationResponse({
-      authorizationRequestPayload: request,
+      authorizationRequestPayload: { response_uri: responseUri },
       authorizationResponsePayload: response.authorizationResponsePayload,
       ...(response.jarm && { jarm: { responseJwt: response.jarm.responseJwt } }),
     })

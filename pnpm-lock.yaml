@@ -68,6 +68,9 @@ importers:
       '@credo-ts/openid4vc':
         specifier: 0.7.5
         version: 0.7.5(typescript@7.0.2)
+      '@openid4vc/openid4vp':
+        specifier: 0.6.0
+        version: 0.6.0
     devDependencies:
       '@credo-ts/askar':
         specifier: 0.7.5
