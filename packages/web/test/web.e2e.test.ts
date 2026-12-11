@@ -543,7 +543,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       .getByRole('link', { name: /^Log of / })
       .first()
       .click()
-    await page.getByRole('heading', { level: 2, name: 'Presentation' }).waitFor()
+    await page.getByRole('heading', { level: 2, name: 'Presentation', exact: true }).waitFor()
     const steps = await page.getByRole('heading', { level: 2 }).allTextContents()
     expect(steps.map((step) => step.trim())).toEqual(['Presentation request', 'Presentation'])
     expect(await page.locator('summary', { hasText: /POST / }).last().textContent()).toMatch(/200/)
