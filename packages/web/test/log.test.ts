@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ExchangeLog from '../src/components/ExchangeLog.svelte'
 import IssuanceDetail from '../src/components/IssuanceDetail.svelte'
-import { exchange, message, stubWallet, verification, verificationLog } from './support.js'
+import { exchange, finding, message, stubWallet, verification, verificationLog } from './support.js'
 
 const at = (ms: number) => new Date(Date.UTC(2026, 4, 20, 12, 32, 0, ms)).toISOString()
 
@@ -403,7 +403,7 @@ describe('ExchangeLog', () => {
   })
 
   it('shows a verification: the request with the verifier trust and warnings, then the presentation', async () => {
-    setup(verification({ warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'] }))
+    setup(verification({ findings: [finding()] }))
 
     await screen.findByRole('heading', { level: 2, name: 'Presentation' })
     const steps = screen.getAllByRole('heading', { level: 2 })

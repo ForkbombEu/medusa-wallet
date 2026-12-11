@@ -151,7 +151,7 @@ describe('credentials status', { timeout: 20_000 }, () => {
     const token = await statusListToken(uri, [0, 1])
     answer = () => ({ status: 200, body: token })
     const refused =
-      /^error: StatusNotValidError: Status is enforced, and the credential's status is INVALID \(0x01\) in http:[^ ]+ at index 1 \(exchanges show [\w-]+\)\n$/
+      /^error: StrictModeError: Strict mode \(status\) refuses it: The credential's status is INVALID \(0x01\) in http:[^ ]+ at index 1 \[status\.not_valid\] \(exchanges show [\w-]+\)\n$/
 
     const flagged = await runCli(['--insecure-http', '--enforce-status', 'credentials', 'status', id], env)
     expect(flagged).toMatchObject({ code: 1, stdout: '' })
@@ -233,12 +233,18 @@ describe('warnNotValid', () => {
   it('warns about every status but VALID, with its raw value', () => {
     const lines: string[] = []
     const io = { stderr: (text: string) => lines.push(text) } as unknown as Io
-    warnNotValid(io, { status: 'VALID', value: 0, warnings: [] } as unknown as CredentialStatus)
-    warnNotValid(io, { status: 'SUSPENDED', value: 2, warnings: [] } as unknown as CredentialStatus)
+    warnNotValid(io, { status: 'VALID', value: 0, findings: [] } as unknown as CredentialStatus)
+    warnNotValid(io, { status: 'SUSPENDED', value: 2, findings: [] } as unknown as CredentialStatus)
     warnNotValid(io, {
       status: 'APPLICATION_SPECIFIC',
       value: 12,
-      warnings: ['the Status List Token expired at 2026-01-01T00:00:00.000Z'],
+      findings: [
+        {
+          code: 'status.list_expired',
+          severity: 'error',
+          message: 'the Status List Token expired at 2026-01-01T00:00:00.000Z',
+        },
+      ],
     } as unknown as CredentialStatus)
     expect(lines).toEqual([
       "warning: the credential's status is SUSPENDED (0x02)\n",

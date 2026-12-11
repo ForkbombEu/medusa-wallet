@@ -16,6 +16,7 @@ import {
   type IssuerTrust,
   jwkThumbprint,
   openWallet,
+  StrictModeError,
   TrustAnchorError,
   trustAnchorProblem,
   type Wallet,
@@ -563,6 +564,59 @@ describe('issuer trust on an issuance', () => {
     const [exchange] = await wallet.exchanges.list()
     expect(exchange?.status).toBe('succeeded')
     expect(exchange?.issuerTrust).toMatchObject({ status: 'invalid', reason: expect.stringMatching(/expired at/) })
+    expect(exchange?.findings).toEqual([
+      {
+        code: 'trust.chain_invalid',
+        severity: 'error',
+        message: expect.stringMatching(/^chain invalid: .*expired at/),
+        spec: 'OpenID Federation 1.0 §10.2',
+        step: 'federation',
+        area: 'trust',
+      },
+    ])
+  })
+
+  it('reports a trusted issuer as an info finding', async () => {
+    await receive()
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.findings).toEqual([
+      expect.objectContaining({ code: 'trust.trusted', severity: 'info', message: `trusted via ${anchor.id}` }),
+    ])
+  })
+
+  it('refuses an issuer whose chain is invalid in strict mode for trust, before any request to the issuer', async () => {
+    await wallet.close()
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'wallet.db')),
+      federationTrustAnchors: [{ entityId: anchor.id, jwks: { keys: [anchor.jwk] } }],
+      strict: { enabled: true, areas: ['trust'] },
+    })
+    const seconds = Math.floor(Date.now() / 1000)
+    federation.subordinate(anchor, issuerEntity, { claims: { iat: seconds - 120, exp: seconds - 1 } })
+
+    const error = await receive().catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect((error as StrictModeError).findings).toEqual([expect.objectContaining({ code: 'trust.chain_invalid' })])
+    expect(await wallet.credentials.list()).toEqual([])
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange).toMatchObject({ id: (error as StrictModeError).exchangeId, status: 'failed' })
+    expect(exchange?.error?.name).toBe('StrictModeError')
+    expect(exchange?.steps.map((step) => step.name)).toEqual(['offer', 'federation'])
+  })
+
+  it('still receives from an issuer whose chain is invalid when strict mode is on for other areas', async () => {
+    await wallet.close()
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'wallet.db')),
+      federationTrustAnchors: [{ entityId: anchor.id, jwks: { keys: [anchor.jwk] } }],
+      strict: { enabled: true, areas: ['status', 'issuance', 'presentation'] },
+    })
+    const seconds = Math.floor(Date.now() / 1000)
+    federation.subordinate(anchor, issuerEntity, { claims: { iat: seconds - 120, exp: seconds - 1 } })
+
+    expect(await receive()).toHaveLength(1)
   })
 
   it.each([

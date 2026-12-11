@@ -73,7 +73,7 @@ function request(overrides: Partial<ResolvedPresentationRequest> = {}): Resolved
       mdoc: [{ credentialId: 'mdoc-1', disclosedPaths: [[MDOC_NAMESPACE, 'family_name']] }],
     },
     unmatched: [],
-    warnings: [],
+    findings: [],
     raw: {},
     ...overrides,
   }
@@ -225,11 +225,20 @@ describe('present output', () => {
         clientId: 'x509_san_dns:verifier.medusa.test',
         trust: { status: 'trusted', anchor: 'CN=Root', checkedAt: '2026-12-11T12:00:00Z' },
       },
-      warnings: ['request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)'],
+      findings: [
+        {
+          code: 'vp.request.request_uri_post',
+          severity: 'warning',
+          message: 'request_uri_method=post: no wallet_metadata sent',
+          spec: 'OpenID4VP 1.0 §5.10',
+          step: 'request',
+          area: 'presentation',
+        },
+      ],
     })
     expect(verifierNote(trusted)).toBe(
       'verifier: x509_san_dns:verifier.medusa.test (x509_san_dns): trusted via CN=Root\n' +
-        'warning: request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)\n',
+        'warning: request_uri_method=post: no wallet_metadata sent\n',
     )
   })
 
@@ -290,6 +299,7 @@ function fakePresentation(resolved = request()) {
     ok: true,
     verifierResponse: { status: 200, body: {} },
     presentedCredentialIds: ['sd-new'],
+    findings: [],
     choice: { credentials: { pid: { credentialId: 'sd-new' } } },
   }
   const declined: DeclineResult = {

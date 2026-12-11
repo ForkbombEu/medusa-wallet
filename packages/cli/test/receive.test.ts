@@ -104,6 +104,7 @@ describe('notification warning', () => {
     status: 'succeeded',
     startedAt: '2026-05-20T12:00:00.000Z',
     credentialIds,
+    findings: [],
     steps: [{ name: 'notification', startedAt: '2026-05-20T12:00:01.000Z', messages: [], ...(error && { error }) }],
   })
   const failed = { name: 'IssuanceError', message: 'Notification (credential_accepted) failed' }
@@ -171,6 +172,7 @@ describe('issuer trust note', () => {
       id: 'stored',
       kind: 'issuance',
       status: 'succeeded',
+      findings: [],
       startedAt: '2026-05-20T12:00:00.000Z',
       credentialIds: ['cred-1'],
       issuerTrust: trusted,

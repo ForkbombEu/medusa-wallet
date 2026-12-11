@@ -24,7 +24,7 @@ export {
   PresentationError,
   PresentationRequestError,
   StatusCheckError,
-  StatusNotValidError,
+  StrictModeError,
   TrustAnchorError,
   TxCodeRequiredError,
   type TxCodeSpec,
@@ -58,6 +58,21 @@ export {
   type IssuerTrust,
   type TrustChainStatement,
 } from './federation/types.js'
+export {
+  FINDING_SEVERITIES,
+  type Finding,
+  type FindingSeverity,
+  formatFinding,
+  isFindingSeverity,
+  isFindingShown,
+  isStrict,
+  isStrictArea,
+  STRICT_AREAS,
+  STRICT_OFF,
+  type StrictArea,
+  type StrictMode,
+  strictRefusals,
+} from './findings.js'
 export {
   type AuthorizationOptions,
   type AuthorizationSession,

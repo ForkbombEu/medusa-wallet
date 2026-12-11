@@ -1,4 +1,5 @@
 import type { CredentialStatus } from './credentials/status.js'
+import type { Finding } from './findings.js'
 import type { PresentationErrorCode, SentErrorResponse, VerifierResponse } from './presentation/types.js'
 
 /** Base class for every error core throws, so frontends can tell expected failures from bugs. */
@@ -58,36 +59,60 @@ export class TrustAnchorError extends MedusaError {
 
 /**
  * A credential's status could not be checked: it carries no status list reference medusa can follow, or the Status
- * List Token could not be fetched or verified. The status is unknown, not invalid. `exchangeId` names the `status`
+ * List Token could not be fetched or verified. The status is unknown, not invalid, whether strict mode is on or not. `exchangeId` names the `status`
  * exchange that logged the attempt, when a request was sent; `response` holds the body of an error answer.
  */
 export class StatusCheckError extends MedusaError {
   override name = 'StatusCheckError'
   readonly exchangeId: string | undefined
   readonly response: unknown
+  /** The code of the finding it is reported as on receipt, e.g. `status.unreachable` (see `STANDARDS.md`). */
+  readonly code: string
 
-  constructor(message: string, options: ErrorOptions & { exchangeId?: string | undefined; response?: unknown } = {}) {
-    const { exchangeId, response, ...errorOptions } = options
+  constructor(
+    message: string,
+    options: ErrorOptions & { exchangeId?: string | undefined; response?: unknown; code?: string } = {},
+  ) {
+    const { exchangeId, response, code = 'status.unverifiable', ...errorOptions } = options
     super(message, errorOptions)
     this.exchangeId = exchangeId
     this.response = response
+    this.code = code
   }
 }
 
 /**
- * Status is enforced (`enforceStatus`) and the credential's status, established from its Status List Token, is not
- * VALID: INVALID (revoked), SUSPENDED or application-specific. `status` is the whole result of the check, and
- * `exchangeId` the `status` exchange that logged it.
+ * Strict mode (`WalletOptions.strict`) is on for the area of at least one `error` finding, so the flow is refused, on
+ * the protocol's failure path: an issuance stores nothing and tells the issuer `credential_failure`; a status check
+ * fails; a presentation request is not answered, and the verifier hears an Error Response only with
+ * `notifyVerifier`. `findings` are those it was refused for (every finding stays in the exchange log); `exchangeId`
+ * names the exchange that logged it; `status` is the status a refused on-demand check established; `errorCode` is the
+ * OpenID4VP 1.0 §8.5 code a refused presentation request maps to.
  */
-export class StatusNotValidError extends MedusaError {
-  override name = 'StatusNotValidError'
-  readonly exchangeId: string
+export class StrictModeError extends MedusaError {
+  override name = 'StrictModeError'
+  readonly exchangeId: string | undefined
+  readonly status: CredentialStatus | undefined
+  readonly errorCode: PresentationErrorCode | undefined
+  readonly sentErrorResponse: SentErrorResponse | undefined
 
-  constructor(readonly status: CredentialStatus) {
+  constructor(
+    readonly findings: Finding[],
+    options: PresentationFailureOptions & {
+      status?: CredentialStatus | undefined
+      errorCode?: PresentationErrorCode | undefined
+    } = {},
+  ) {
+    const { exchangeId, status, errorCode, sentErrorResponse, ...errorOptions } = options
+    const areas = [...new Set(findings.map((finding) => finding.area))].join(', ')
     super(
-      `Status is enforced, and the credential's status is ${status.status} (0x${status.value.toString(16).padStart(2, '0')}) in ${status.uri} at index ${status.idx}`,
+      `Strict mode (${areas}) refuses it: ${findings.map((finding) => `${finding.message} [${finding.code}]`).join('; ')}`,
+      errorOptions,
     )
-    this.exchangeId = status.exchangeId
+    this.exchangeId = exchangeId
+    this.status = status
+    this.errorCode = errorCode
+    this.sentErrorResponse = sentErrorResponse
   }
 }
 

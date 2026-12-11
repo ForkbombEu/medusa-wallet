@@ -5,7 +5,7 @@ import {
   PresentationError,
   PresentationRequestError,
   StatusCheckError,
-  StatusNotValidError,
+  StrictModeError,
 } from '@medusa-wallet/core'
 
 // mdoc claims can hold CBOR bytes, maps and big integers; render them as plain JSON.
@@ -38,7 +38,7 @@ export function trustNote(trust: IssuerTrust, exchangeId: string): string {
 export function loggedExchange(error: Error): string | undefined {
   if (
     error instanceof StatusCheckError ||
-    error instanceof StatusNotValidError ||
+    error instanceof StrictModeError ||
     error instanceof PresentationRequestError ||
     error instanceof PresentationError ||
     error instanceof NoMatchingCredentialError

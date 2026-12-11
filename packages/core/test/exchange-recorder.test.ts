@@ -157,6 +157,27 @@ describe('exchange recorder', () => {
     expect(exchange.steps.every((step) => step.finishedAt !== undefined)).toBe(true)
   })
 
+  it('reports findings into the running exchange, in the step that runs unless they name one', async () => {
+    const recorder = createExchangeRecorder(fakeFetch({}).fetch)
+    const exchange = newExchange('issuance')
+    const finding = { code: 'issuance.x', severity: 'info', message: 'x', area: 'issuance' } as const
+
+    expect(exchange.findings).toEqual([])
+    await recorder.record(exchange, async () => {
+      recorder.report(finding)
+      await recorder.step('storage', async () => {
+        expect(recorder.report(finding, { ...finding, step: 'notification' })).toEqual([
+          { ...finding, step: 'storage' },
+          { ...finding, step: 'notification' },
+        ])
+      })
+    })
+    // Outside an exchange nothing is kept.
+    expect(recorder.report(finding)).toEqual([finding])
+
+    expect(exchange.findings).toEqual([finding, { ...finding, step: 'storage' }, { ...finding, step: 'notification' }])
+  })
+
   it('runs exchanges one at a time so their messages never mix', async () => {
     const order: string[] = []
     const { fetch } = fakeFetch({

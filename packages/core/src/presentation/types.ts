@@ -1,4 +1,5 @@
 import type { CredentialFormat } from '../credentials/types.js'
+import type { Finding } from '../findings.js'
 
 /*
  * The domain of OpenID4VP 1.0 presentation with DCQL: what a resolved authorization request says, what the wallet
@@ -262,10 +263,11 @@ export interface ResolvedPresentationRequest {
   /** `transaction_data`, when given. */
   transactionData?: PresentationTransactionData[]
   /**
-   * What the request does against OpenID4VP 1.0 that medusa only warns about, each naming its rule, e.g.
-   * `request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)`. Also kept in `Exchange.warnings`.
+   * What medusa found resolving the request (area `presentation`, step `request`), e.g. `request_uri_method=post` with
+   * no `wallet_metadata` sent (`vp.request.request_uri_post`, OpenID4VP 1.0 §5.10). Also kept in `Exchange.findings`.
+   * With strict mode on for `presentation`, an `error` among them refuses the request instead (StrictModeError).
    */
-  warnings: string[]
+  findings: Finding[]
   /**
    * The authorization request as resolved: the Request Object's claims for a signed request, the URI's parameters for
    * a plain one (`dcql_query`, `client_metadata`, every parameter as sent).
@@ -308,6 +310,8 @@ export interface PresentationResult {
   presentedCredentialIds: string[]
   /** What was presented, defaults applied. */
   choice: PresentationChoice
+  /** Every finding of the exchange, those of the request first (as `Exchange.findings`). */
+  findings: Finding[]
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   IssuanceError,
   OfferResolutionError,
   openWallet,
+  STRICT_OFF,
   TxCodeRequiredError,
   type Wallet,
 } from '../src/index.js'
@@ -294,6 +295,7 @@ describe('deleting credentials', () => {
     status: 'succeeded',
     startedAt: '2026-05-20T12:00:00.000Z',
     credentialIds,
+    findings: [],
     steps: [],
   })
   const ids = async () => (await store.list()).map((exchange) => exchange.id).sort()
@@ -310,6 +312,19 @@ describe('deleting credentials', () => {
   afterEach(async () => {
     await agent.shutdown()
     await rm(dir, { recursive: true, force: true })
+  })
+
+  it('reads an exchange stored before findings as one with none, or with its warnings as findings', async () => {
+    const { findings: _, ...old } = logged('old', 'issuance', [])
+    await store.save(old as Exchange)
+    await store.save({ ...(old as Exchange), id: 'warned', kind: 'verification', warnings: ['post'] } as Exchange)
+
+    expect((await store.get('old'))?.findings).toEqual([])
+    const warned = await store.get('warned')
+    expect(warned?.findings).toEqual([
+      { code: 'presentation.unclassified', severity: 'warning', message: 'post', area: 'presentation' },
+    ])
+    expect(warned).not.toHaveProperty('warnings')
   })
 
   it('deletes every issuance log that lists the credential, and only those', async () => {
@@ -379,6 +394,7 @@ describe('exchange log storage failure', () => {
         encryption,
         authorizationDetails,
         checkStatusOnReceipt: async () => new Map(),
+        strict: STRICT_OFF,
       })
       const offer = await issuance.resolveOffer(issuer.offer('pre-authorized_code'))
       await expect(issuance.receivePreAuthorized(offer)).rejects.toThrow(/^Token request failed/)
