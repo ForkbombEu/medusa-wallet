@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Exchange } from '@medusa-wallet/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { summary } from '../src/commands/exchanges.js'
 import { runCli } from './support/run-cli.js'
 
 // Every runCli opens the encrypted wallet anew (about 0.6 s on CI), and these tests run up to seven of them.
@@ -179,5 +180,30 @@ describe('exchanges', { timeout: 20_000 }, () => {
     expect(ids).toHaveLength(2)
     expect(await credentialIds()).toEqual([])
     expect(await list()).toEqual([])
+  })
+})
+
+describe('exchanges list summary', () => {
+  it('keeps the error code of a verification and leaves its messages and decoded log to show', () => {
+    const exchange: Exchange = {
+      id: 'vp-1',
+      kind: 'verification',
+      status: 'failed',
+      startedAt: '2026-12-11T10:00:00.000Z',
+      credentialIds: [],
+      error: { name: 'PresentationRequestError', message: 'bad', detail: 'gone', code: 'invalid_request_object' },
+      verification: { request: { parameters: { client_id: 'x509_hash:abc' } } },
+      steps: [{ name: 'request', startedAt: '2026-12-11T10:00:00.000Z', messages: [] }],
+    }
+
+    expect(summary(exchange)).toEqual({
+      id: 'vp-1',
+      kind: 'verification',
+      status: 'failed',
+      startedAt: '2026-12-11T10:00:00.000Z',
+      credentialIds: [],
+      error: { name: 'PresentationRequestError', message: 'bad', code: 'invalid_request_object' },
+      messages: 0,
+    })
   })
 })

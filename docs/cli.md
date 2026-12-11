@@ -5,8 +5,8 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 ## Output contract
 
 - Results go to **stdout** as JSON (`credentials show --raw` prints the raw credential). mdoc byte values are rendered as base64url.
-- Errors go to **stderr** as `error: <ErrorName>: <message>`. Issuer error bodies follow as JSON under `response`.
-- Exit codes: `0` success, `1` the operation failed (issuer rejected, credential not found, ...), `2` usage error (bad arguments, missing `MEDUSA_WALLET_KEY`).
+- Errors go to **stderr** as `error: <ErrorName>: <message>`, followed by `(exchanges show <id>)` when an exchange logged the failure; a presentation failure puts its OpenID4VP 1.0 §8.5 error code after the name, `error: <ErrorName> [<code>]: <message>`. Issuer error bodies follow as JSON under `response`; presentation failures add a JSON object with `errorCode`, `response` and `sentErrorResponse` (see Presenting).
+- Exit codes: `0` success, `1` the operation failed (issuer or verifier rejected, credential not found, ...), `2` usage error (bad arguments, missing `MEDUSA_WALLET_KEY`).
 
 ## Configuration
 
@@ -68,6 +68,8 @@ The flags decide over any config. `--trust-anchor` gives the anchors: given once
 | `offer inspect <offer>`          | Resolve an offer and its issuer metadata without requesting anything                                                                              |
 | `receive <offer> [options]`      | Run the offer's issuance flow and store every credential returned (see below)                                                                     |
 | `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                                                                          |
+| `present inspect <request>`      | Resolve an OpenID4VP request and match it against the wallet without answering it                                                                 |
+| `present <request> [options]`    | Present credentials to an OpenID4VP verifier (DCQL), or decline its request (see Presenting)                                                      |
 | `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                                                                         |
 | `credentials show <id> [--raw]`  | Show a credential with decoded claims and the exchanges that stored it, or print it as issued                                                     |
 | `credentials status <id>`        | Fetch the credential's Token Status List afresh and report its status and the list's signer; `--aggregation` also lists the issuer's status lists |
@@ -166,9 +168,62 @@ task run -- receive "$OFFER" --encrypt
 task run -- receive "$OFFER" --authorization-details
 ```
 
+## Presenting
+
+`present` answers an OpenID4VP 1.0 authorization request with DCQL (see `docs/architecture.md`, Presentation): a URI of any scheme (`openid4vp://`, `haip-vp://`, `https://`...), plain, with a signed Request Object by value, or by reference. It never asks anything: without options it presents, for each query the request needs, the first credential that satisfies it (the most recently stored) with the fewest claims a claim set allows. `present inspect <request>` stops before answering and prints what `present` would work from, the resolved request: the verifier, the response mode and delivery, the queries, `matches` (each query's candidate credentials with `disclosedPaths`, the claims each would disclose by default), `unmatched` (with why), `transactionData`, `warnings` and the request as resolved (`raw`).
+
+Both print to stderr first who the verifier is, as the request identifies it, and whether the trust policy trusts whoever signed it, report only (it never stops a presentation); then one line per warning, what the request does against OpenID4VP 1.0 that medusa only warns about:
+
+```text
+verifier: x509_hash:Uvo3… (x509_hash): not trusted: …
+warning: request_uri_method=post: no wallet_metadata sent (OpenID4VP 1.0 §5.10)
+```
+
+stdout gets the result: `{ "exchangeId", "ok": true, "verifierResponse": { "status", "body" }, "redirectUri"?, "presentedCredentialIds", "choice" }` for a presentation the verifier accepted (a 2xx answer); medusa never follows `redirectUri`. `exchangeId` names the `verification` exchange that logged it, for `exchanges show <id>`.
+
+| Option                       | Effect                                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--credential <query>=<id>`  | answer the query with this credential, of those `present inspect` lists in `matches` (repeatable, once per query)                                                         |
+| `--disclose <query>=<path>`  | disclose this claim for the query (repeatable): the paths given replace the query's default claims, not add to them, and must still cover a claim set of the query        |
+| `--notify-verifier`          | when resolving or presenting fails for a reason the request is answerable for, send the verifier an Authorization Error Response with the failure's code (§8.5)           |
+| `--decline`                  | send the verifier an Authorization Error Response instead of a presentation; stdout: `{ "exchangeId", "error", "errorDescription"?, "verifierResponse", "redirectUri"? }` |
+| `--error <code>`             | with `--decline`: the §8.5 code to send, default `access_denied` (see below for the codes)                                                                                |
+| `--error-description <text>` | with `--decline`: the `error_description` to send, as given                                                                                                               |
+
+A query `--credential` or `--disclose` names takes its credential from `--credential`, else the default, else its first candidate, and its claims from `--disclose`, else the credential's default disclosure; the other queries keep the default. That also answers a query the default leaves out, such as another option of a `credential_sets` entry. `--disclose` replaces the default claims of its query outright: the paths given for a query are all it discloses (with, for an SD-JWT VC, the claims that cannot be hidden), so list every claim to disclose, the default ones included. A query the request does not have is a usage error (exit `2`); whether the choice is one the request accepts is checked before anything is sent, and a choice it does not accept fails with `PresentationError` (exit `1`), telling the verifier nothing.
+
+A claim path is the keys and array positions from the top of the SD-JWT VC payload, separated by `/`, a segment of digits being an array position: `given_name`, `address/street_address`, `nationalities/0`. An mdoc's is `<namespace>/<element>`, e.g. `eu.europa.ec.eudi.pid.1/family_name` (dots never separate). A key holding a `/` or made of digits goes as a JSON array of strings and non-negative integers: `--disclose 'pid=["a/b","0"]'`. A path discloses the claim and everything below it.
+
+```sh
+task run -- present inspect "$REQUEST"
+task run -- present "$REQUEST"
+task run -- present "$REQUEST" --credential pid=<id> --disclose pid=given_name --disclose pid=address/locality
+task run -- present "$REQUEST" --decline --error access_denied --error-description 'not today'
+```
+
+`--decline` always sends the error response: `access_denied` by default, or any of `invalid_request`, `invalid_request_object`, `invalid_client`, `access_denied`, `vp_formats_not_supported`, `invalid_request_uri_method`, `invalid_transaction_data`, `invalid_scope`, `unsupported_response_type` (another is a usage error). It is encrypted to the verifier's key for `direct_post.jwt`, and fails with `PresentationError` when it cannot be sent or the verifier answers non-2xx. `--credential` and `--disclose` do not go with it, nor `--error` and `--error-description` without it.
+
+Without `--notify-verifier` a failure tells the verifier nothing: OpenID4VP 1.0 §15.1 has the wallet ask the user before answering with an error, and the flag is that consent. With it, a request that cannot be resolved but names a `response_uri`, a request nothing in the wallet satisfies (`access_denied`), or `transaction_data` medusa cannot sign (`invalid_transaction_data`) gets the error response, in the same exchange; it applies to `present inspect` too, for a failed resolution.
+
+A failure exits with `1` and prints the error with its §8.5 code (the code of the failure, or, for a refusal, the `error` of the verifier's answer), the exchange that logged it, and a JSON object with what it carries: `errorCode`, the §8.5 code it maps to (the table in `docs/architecture.md`, Presentation); `response`, the verifier's `{ status, body }` for a refusal, or the body of an error answer to the `request_uri` fetch; `sentErrorResponse`, with `--notify-verifier`, the error sent, the verifier's answer, and `failure` when it did not get it or refused it.
+
+```text
+error: NoMatchingCredentialError [access_denied]: No credential in the wallet satisfies the query pid (exchanges show <id>)
+{
+  "errorCode": "access_denied",
+  "sentErrorResponse": { "error": "access_denied", "verifierResponse": { "status": 200, "body": {} } }
+}
+```
+
+| Error                       | When                                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `PresentationRequestError`  | the request cannot be resolved: not a request, a Request Object that cannot be fetched or does not verify, ... |
+| `NoMatchingCredentialError` | no credential in the wallet satisfies a query the request needs                                                |
+| `PresentationError`         | the choice is not one the request accepts, the response cannot be built or sent, or the verifier refuses it    |
+
 ## Exchange log
 
-Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, `notification` for a `credential_deleted` sent when a credential was deleted, or `status` for a status check), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`), `issuerTrust` (an issuance's federation trust: `status` `trusted` with `anchor`, `chain` and `metadata`, or `unknown` or `invalid` with `reason`) and `messages`, how many requests it holds. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `federation`, `authorization`, `issuance`, `storage`, `notification`, `status`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`.
+Every `receive`, `receive --start` and `receive --complete` adds to the wallet's exchange log what medusa sent to the issuer and what it answered, also when the flow fails; `--start` and `--complete` write to the same exchange. `present` and `present --decline` add a `verification` exchange each, also when they fail, as does a `present inspect` whose request cannot be resolved; its `steps` are `request` and `presentation`, its `counterparty` the verifier's client id, its `credentialIds` the credentials presented. `exchanges list` prints each exchange without its messages: `id`, `kind` (`issuance`, `notification` for a `credential_deleted` sent when a credential was deleted, `status` for a status check, or `verification` for an answer to a verifier), `status` (`pending` between `--start` and `--complete`, then `succeeded` or `failed`), `startedAt`, `finishedAt`, `counterparty` (the credential issuer), `offer`, `credentialIds`, `error` (`name`, `message`, and `code`, a verification's §8.5 error code), `issuerTrust` (an issuance's federation trust: `status` `trusted` with `anchor`, `chain` and `metadata`, or `unknown` or `invalid` with `reason`) and `messages`, how many requests it holds; it leaves out a verification's decoded `verification` too. `exchanges show <id>` prints the whole exchange as core stores it (see `docs/architecture.md`, Exchange log): its `steps` (`offer`, `federation`, `authorization`, `issuance`, `storage`, `notification`, `status`, `other`), each with its requests and answers, headers and bodies included, and the error's `detail`, e.g. the issuer's answer. An encrypted credential request or response is kept as the JWE that went over the wire, with its JSON beside it in `plaintext`. A verification adds `verification`, the whole interaction decoded: the Request Object (JWT, header, claims), the verifier, its signer and trust, `client_metadata`, the DCQL query and why each credential matched it or not; the presentation sent (the choice, `vp_token` decoded: SD-JWT VC disclosures and key binding JWT, mdoc DeviceResponse), the `transaction_data` hashes, the response encryption (`alg`, `enc`, `kid`, the verifier key and its thumbprint), the Error Response sent, and the verifier's answer and `redirect_uri` (see `docs/architecture.md`, Presentation).
 
 The log keeps access tokens, authorization codes, PKCE verifiers, DPoP proofs and the credentials in clear inside the encrypted wallet: anyone with the wallet key can read them. `exchanges delete --all` clears it; deleting an exchange leaves its credentials in place. An unknown id exits with `1` and `ExchangeNotFoundError`.
 
