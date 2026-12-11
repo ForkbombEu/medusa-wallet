@@ -19,7 +19,10 @@ export {
   CredentialNotFoundError,
   IssuanceError,
   MedusaError,
+  NoMatchingCredentialError,
   OfferResolutionError,
+  PresentationError,
+  PresentationRequestError,
   StatusCheckError,
   StatusNotValidError,
   TrustAnchorError,
@@ -68,4 +71,38 @@ export type { IssuerNotification, NotificationEvent } from './issuance/notificat
 export type { OfferedCredentialConfiguration, ResolvedOffer } from './issuance/offer.js'
 export { PROOF_TYPES, type ProofType } from './keys/holder-binding.js'
 export type { WalletPlatform } from './platform.js'
+export { defaultPresentationChoice } from './presentation/choice.js'
+export type {
+  DeclineOptions,
+  Presentation,
+  PresentOptions,
+  ResolveRequestOptions,
+} from './presentation/presentation.js'
+export {
+  type ClaimPath,
+  type ClaimsPathPointer,
+  type DeclineResult,
+  describeVerifierTrust,
+  PRESENTATION_ERROR_CODES,
+  type PresentationCandidate,
+  type PresentationChoice,
+  type PresentationCredentialSet,
+  type PresentationErrorCode,
+  type PresentationQuery,
+  type PresentationRequestDelivery,
+  type PresentationRequestSigner,
+  type PresentationResponseMode,
+  type PresentationResult,
+  type PresentationSelection,
+  type PresentationTransactionData,
+  type PresentationVerifier,
+  type RequestedClaim,
+  type ResolvedPresentationRequest,
+  type SentErrorResponse,
+  type SignerCertificate,
+  type UnmatchedQuery,
+  type VerifierClientIdPrefix,
+  type VerifierResponse,
+  type VerifierTrust,
+} from './presentation/types.js'
 export { openWallet, type Wallet, type WalletOptions } from './wallet.js'

@@ -1,4 +1,5 @@
 import type { CredentialStatus } from './credentials/status.js'
+import type { PresentationErrorCode, SentErrorResponse, VerifierResponse } from './presentation/types.js'
 
 /** Base class for every error core throws, so frontends can tell expected failures from bugs. */
 export class MedusaError extends Error {
@@ -87,6 +88,93 @@ export class StatusNotValidError extends MedusaError {
       `Status is enforced, and the credential's status is ${status.status} (0x${status.value.toString(16).padStart(2, '0')}) in ${status.uri} at index ${status.idx}`,
     )
     this.exchangeId = status.exchangeId
+  }
+}
+
+/**
+ * Where a presentation failure was logged, and the Error Response medusa sent the verifier about it, when the caller
+ * asked it to (`notifyVerifier`).
+ */
+export interface PresentationFailureOptions extends ErrorOptions {
+  /** The `verification` exchange that logged the failure. */
+  exchangeId?: string | undefined
+  sentErrorResponse?: SentErrorResponse | undefined
+}
+
+/**
+ * An OpenID4VP authorization request could not be resolved: not a request medusa can parse, a Request Object that
+ * cannot be fetched or does not verify, a client id prefix, response mode or response type medusa does not support, a
+ * malformed DCQL query or `transaction_data`. `errorCode` is the OpenID4VP 1.0 §8.5 code the failure maps to;
+ * `exchangeId` names the failed `verification` exchange; `response` holds the body of an error answer to the
+ * `request_uri` fetch; `sentErrorResponse` says how telling the verifier went, with `notifyVerifier`.
+ */
+export class PresentationRequestError extends MedusaError {
+  override name = 'PresentationRequestError'
+  readonly exchangeId: string | undefined
+  readonly response: unknown
+  readonly sentErrorResponse: SentErrorResponse | undefined
+
+  constructor(
+    message: string,
+    readonly errorCode: PresentationErrorCode,
+    options: PresentationFailureOptions & { response?: unknown } = {},
+  ) {
+    const { exchangeId, response, sentErrorResponse, ...errorOptions } = options
+    super(message, errorOptions)
+    this.exchangeId = exchangeId
+    this.response = response
+    this.sentErrorResponse = sentErrorResponse
+  }
+}
+
+/**
+ * Presenting or declining failed: the verifier refused the Authorization Response or Error Response (`response` holds
+ * its HTTP status and body), it could not be built or sent, or the choice is not one the request accepts (`response`
+ * undefined). `errorCode` is the OpenID4VP 1.0 §8.5 code a failure before anything was sent maps to (e.g.
+ * `invalid_transaction_data`); undefined for a refusal by the verifier, a failure to send, or a choice the caller got
+ * wrong.
+ */
+export class PresentationError extends MedusaError {
+  override name = 'PresentationError'
+  readonly exchangeId: string | undefined
+  readonly errorCode: PresentationErrorCode | undefined
+  readonly sentErrorResponse: SentErrorResponse | undefined
+
+  constructor(
+    message: string,
+    readonly response: VerifierResponse | undefined,
+    options: PresentationFailureOptions & { errorCode?: PresentationErrorCode | undefined } = {},
+  ) {
+    const { exchangeId, errorCode, sentErrorResponse, ...errorOptions } = options
+    super(message, errorOptions)
+    this.exchangeId = exchangeId
+    this.errorCode = errorCode
+    this.sentErrorResponse = sentErrorResponse
+  }
+}
+
+/**
+ * No credential in the wallet satisfies a query the request needs: `queryIds` lists them. `errorCode` is
+ * `access_denied`, or `vp_formats_not_supported` when the request asks for no format medusa presents.
+ */
+export class NoMatchingCredentialError extends MedusaError {
+  override name = 'NoMatchingCredentialError'
+  readonly exchangeId: string | undefined
+  readonly errorCode: PresentationErrorCode
+  readonly sentErrorResponse: SentErrorResponse | undefined
+
+  constructor(
+    readonly queryIds: string[],
+    options: PresentationFailureOptions & { errorCode?: PresentationErrorCode | undefined } = {},
+  ) {
+    const { exchangeId, errorCode = 'access_denied', sentErrorResponse, ...errorOptions } = options
+    super(
+      `No credential in the wallet satisfies the ${queryIds.length === 1 ? 'query' : 'queries'} ${queryIds.join(', ')}`,
+      errorOptions,
+    )
+    this.exchangeId = exchangeId
+    this.errorCode = errorCode
+    this.sentErrorResponse = sentErrorResponse
   }
 }
 
