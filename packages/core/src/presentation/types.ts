@@ -42,7 +42,13 @@ export const PRESENTED_FORMATS: readonly CredentialFormat[] = ['dc+sd-jwt', 'mso
  * (`verifier_attestation`, `openid_federation`, a pre-registered client id without a prefix) fails with
  * PresentationRequestError.
  */
-export type VerifierClientIdPrefix = 'x509_san_dns' | 'x509_hash' | 'decentralized_identifier' | 'redirect_uri'
+export type VerifierClientIdPrefix =
+  | 'x509_san_dns'
+  | 'x509_hash'
+  | 'decentralized_identifier'
+  | 'redirect_uri'
+  | 'verifier_attestation'
+  | 'openid_federation'
 
 /**
  * A claims path pointer as a DCQL query carries it (OpenID4VP 1.0 §7): an object key (string), an array position
@@ -73,50 +79,78 @@ export interface SignerCertificate {
   der: string
 }
 
+/** The Verifier Attestation JWT (OpenID4VP 1.0 §12) a `verifier_attestation` request carries in its `jwt` header. */
+export interface VerifierAttestationSummary {
+  /** Who issued the attestation. */
+  iss?: string
+  /** The client id it attests, without prefix. */
+  sub?: string
+  /** ISO 8601, from `exp`. */
+  expiresAt?: string
+  /** The `redirect_uris` it allows, when it lists any. */
+  redirectUris?: string[]
+  /** The `x5c` chain the attestation is signed with, leaf first, when its header carries one. */
+  chain?: SignerCertificate[]
+  /** The attestation as received. */
+  jwt: string
+}
+
 /** Who signed the Request Object (RFC 9101), from the key material its JOSE header carries. */
 export interface PresentationRequestSigner {
   /**
    * `x5c`: an X.509 chain in the header (`x509_san_dns`, `x509_hash`); `did`: a DID URL in `kid`, resolved to its key
-   * (`decentralized_identifier`); `jwk`: a bare key in the header.
+   * (`decentralized_identifier`); `jwk`: a bare key in the header; `verifier_attestation`: the `cnf` key of the
+   * Verifier Attestation JWT in the `jwt` header; `federation`: the key `kid` names in the verifier's
+   * `openid_credential_verifier` metadata, from its OpenID Federation Entity Configuration (`openid_federation`).
    */
-  method: 'x5c' | 'did' | 'jwk'
+  method: 'x5c' | 'did' | 'jwk' | 'verifier_attestation' | 'federation'
   /** The JWS `alg`. */
   alg: string
   /** For `x5c`: the chain as the header gives it, leaf first. */
   chain?: SignerCertificate[]
   /** For `did`: the DID URL that names the key. */
   didUrl?: string
+  /** For `verifier_attestation`: the attestation. */
+  attestation?: VerifierAttestationSummary
+  /** For `federation`: the verifier's Entity Identifier and the `kid` of the key. */
+  entityId?: string
+  kid?: string
   /** RFC 7638 JWK thumbprint (SHA-256, base64url) of the key that signed the request. */
   thumbprint: string
 }
 
 /**
- * Whether the wallet's trust policy (`WalletOptions.trust`, the one received credentials are verified with) trusts
- * whoever signed the request. Report only: whatever it says, the request can be presented to. A signature, a chain or
- * a client id binding that does not verify is not a verdict but a failed resolution (PresentationRequestError), as
- * OpenID4VP 1.0 has the wallet check them.
- * - `trusted`: the request is signed with an X.509 chain that verifies up to a certificate the policy pins
- *   (`trust: { certificates }`).
- * - `unknown`: nothing the policy can vouch for: the default `presented-chain` policy (the chain was checked against
- *   its own root, which proves nothing about the verifier), a chain up to a root the policy does not pin, an unsigned
- *   request (`redirect_uri`), or a request signed by a DID or a bare key.
- * - `invalid`: the check itself could not run.
+ * Whether medusa trusts whoever signed the request, checked apart from issuers (`WalletOptions.verifierTrustAnchors`
+ * for X.509 chains and Verifier Attestations, `federationTrustAnchors` for `openid_federation`). Report only: whatever
+ * it says, the request can be presented to; what it rests on is in the request's findings of area `trust`. A Request
+ * Object signature or a client id binding that does not verify is not a verdict but a failed resolution
+ * (PresentationRequestError).
+ * - `trusted`: an X.509 chain (the request's, or its Verifier Attestation's) that verifies up to a verifier trust
+ *   anchor, or an OpenID Federation trust chain up to a federation trust anchor.
+ * - `unknown`: nothing vouches for the verifier: no anchors configured, a chain up to a root no anchor is, an unsigned
+ *   request (`redirect_uri`), a request signed by a DID or a bare key, or a verifier in no known federation; with
+ *   `unreachable`, its federation could not be fetched.
+ * - `invalid`: the chain is broken: a certificate not signed by the next, one expired or not yet valid, an invalid
+ *   federation statement, a Verifier Attestation whose signature does not verify.
  */
 export type VerifierTrust =
   | {
       status: 'trusted'
-      /** The subject of the pinned certificate the chain verifies up to. */
+      /** The subject of the anchor certificate, or the federation trust anchor's Entity Identifier. */
       anchor: string
       /** ISO 8601. */
       checkedAt: string
     }
-  | { status: 'unknown' | 'invalid'; reason: string; checkedAt: string }
+  | { status: 'unknown'; reason: string; unreachable?: true; checkedAt: string }
+  | { status: 'invalid'; reason: string; checkedAt: string }
 
 /** The one-line summary the CLI and the web app show: `trusted via <anchor>`, or why not. */
 export function describeVerifierTrust(trust: VerifierTrust): string {
   if (trust.status === 'trusted') return `trusted via ${trust.anchor}`
-  if (trust.status === 'unknown') return `not trusted: ${trust.reason}`
-  return `trust not checked: ${trust.reason}`
+  if (trust.status === 'unknown') {
+    return trust.unreachable ? `unknown, unreachable: ${trust.reason}` : `not trusted: ${trust.reason}`
+  }
+  return `invalid: ${trust.reason}`
 }
 
 /** The verifier, as the request identifies it. */

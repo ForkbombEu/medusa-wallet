@@ -60,6 +60,9 @@ export class FakeFederation {
   readonly routes = new Map<string, Route>()
   readonly requested: string[] = []
 
+  /** `now`: seconds since the epoch statements are issued around; default FEDERATION_NOW. */
+  constructor(private readonly now = FEDERATION_NOW) {}
+
   readonly fetch = (async (input: string | URL | Request) => {
     const url = input instanceof Request ? input.url : String(input)
     this.requested.push(url)
@@ -79,7 +82,7 @@ export class FakeFederation {
   }
 
   private claims(iss: string, sub: string, keys: FederationJwk[], extra: Record<string, unknown> = {}) {
-    return { iss, sub, iat: FEDERATION_NOW - 60, exp: FEDERATION_NOW + 3600, jwks: { keys }, ...extra }
+    return { iss, sub, iat: this.now - 60, exp: this.now + 3600, jwks: { keys }, ...extra }
   }
 
   /**

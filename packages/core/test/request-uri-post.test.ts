@@ -22,6 +22,9 @@ import {
  * wallet_nonce, decrypts an encrypted Request Object, checks the nonce and the client ids, and logs it all.
  */
 
+/** What every X.509-signed request reports when the wallet has no verifier trust anchors configured. */
+const UNCHECKED = 'trust.verifier.anchors_not_configured'
+
 describe('request_uri_method=post', () => {
   let dir: string
   let verifier: FakeVerifier
@@ -69,7 +72,14 @@ describe('request_uri_method=post', () => {
         'dc+sd-jwt': { 'kb-jwt_alg_values': ['ES256'] },
         mso_mdoc: { deviceauth_alg_values: [-7] },
       },
-      client_id_prefixes_supported: ['x509_san_dns', 'x509_hash', 'decentralized_identifier', 'redirect_uri'],
+      client_id_prefixes_supported: [
+        'x509_san_dns',
+        'x509_hash',
+        'decentralized_identifier',
+        'redirect_uri',
+        'verifier_attestation',
+        'openid_federation',
+      ],
       request_object_signing_alg_values_supported: expect.arrayContaining(['ES256']),
       authorization_encryption_alg_values_supported: ['ECDH-ES'],
       authorization_encryption_enc_values_supported: ['A256GCM', 'A128GCM'],
@@ -95,7 +105,7 @@ describe('request_uri_method=post', () => {
         },
       },
     })
-    expect(codes(request.findings)).toEqual(['vp.request_object.not_encrypted', 'vp.response.unencrypted'])
+    expect(codes(request.findings)).toEqual(['vp.request_object.not_encrypted', UNCHECKED, 'vp.response.unencrypted'])
   })
 
   it('sends a new wallet_nonce for every request', async () => {
@@ -114,7 +124,7 @@ describe('request_uri_method=post', () => {
         walletNonce: { check: 'match' },
       },
     })
-    expect(codes(request.findings)).toEqual(['vp.response.unencrypted'])
+    expect(codes(request.findings)).toEqual([UNCHECKED, 'vp.response.unencrypted'])
     expect(request.verifier.clientId).toBe(`x509_san_dns:${FAKE_VERIFIER_HOST}`)
 
     const [exchange] = await wallet.exchanges.list({ kind: 'verification' })

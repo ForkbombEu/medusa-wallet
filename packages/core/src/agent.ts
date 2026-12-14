@@ -29,10 +29,10 @@ export interface AgentOptions {
 }
 
 /**
- * The verification type of an OpenID4VP Request Object (RFC 9101), as Credo's openid4vc module names it. Its chain
- * is verified against its own root whatever the policy: the policy's verdict on a verifier is a report
- * (`presentation/trust.ts`), and OpenID4VP 1.0 has the wallet refuse only a signature, chain or client id binding
- * that does not verify.
+ * The verification type of an OpenID4VP Request Object (RFC 9101), as Credo's openid4vc module names it. Only a DC API
+ * request comes here, resolved by Credo (`presentation/dc-api.ts`): its chain is verified against its own root
+ * whatever the policy, and checked against the verifier trust anchors apart (`presentation/verifier-x509.ts`). A
+ * request to a `response_uri` never does: medusa verifies its signer itself (`presentation/resolve.ts`).
  */
 const AUTHORIZATION_REQUEST_VERIFICATION = 'oauth2SecuredAuthorizationRequest'
 
@@ -41,10 +41,9 @@ function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<Ve
   return async (_agentContext, { signer, verification }) => {
     // DID-signed credentials fall through to Credo's DID resolution.
     if (signer.method !== 'x509') return undefined
-    const presentedRoot = signer.certificateChain.slice(-1).map((certificate) => certificate.toString('base64'))
     const issuance =
       trust === 'presented-chain' || verification.type === AUTHORIZATION_REQUEST_VERIFICATION
-        ? presentedRoot
+        ? signer.certificateChain.slice(-1).map((certificate) => certificate.toString('base64'))
         : trust.certificates
     return { trustedIssuers: [{ method: 'x509', issuance }] }
   }

@@ -1,12 +1,12 @@
-import type { AgentContext, DcqlQueryResult } from '@credo-ts/core'
+import type { DcqlQueryResult } from '@credo-ts/core'
 import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
-import type { TrustPolicy } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
 import { type CandidateRecord, matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { requestParameters } from './request-errors.js'
 import type { RequestUriPostLog } from './request-uri-post.js'
-import { requestSigner, verifierTrust } from './trust.js'
+import type { VerifierCheck } from './resolve.js'
+import { requestSigner } from './trust.js'
 import type {
   PresentationRequestDelivery,
   PresentationResponseMode,
@@ -42,6 +42,8 @@ const PREFIXES: readonly VerifierClientIdPrefix[] = [
   'x509_hash',
   'decentralized_identifier',
   'redirect_uri',
+  'verifier_attestation',
+  'openid_federation',
 ]
 const RESPONSE_MODES: readonly PresentationResponseMode[] = ['direct_post', 'direct_post.jwt']
 
@@ -72,17 +74,17 @@ export function requestFinding(code: string, severity: Finding['severity'], mess
 
 /** What the way the request was delivered says. */
 /**
- * Maps the request Credo resolved and verified to the domain, refusing what medusa does not answer: a client id
- * prefix, response mode or response type it does not support, or a request without a DCQL query.
+ * Maps the request resolved and verified (`resolve.ts`) to the domain, with what medusa found about the verifier,
+ * refusing what medusa does not answer: a client id prefix, response mode or response type it does not support, or a
+ * request without a DCQL query.
  */
-export async function toResolvedRequest(
-  agentContext: AgentContext,
-  trust: TrustPolicy,
+export function toResolvedRequest(
+  check: VerifierCheck,
   uri: string,
   credo: OpenId4VpResolvedAuthorizationRequest,
   post?: RequestUriPostLog,
   dcql?: { dcqlQuery: RawDcqlQuery; queryResult: DcqlQueryResult; scope?: string },
-): Promise<ResolvedPresentationRequest> {
+): ResolvedPresentationRequest {
   const payload = credo.authorizationRequestPayload as Record<string, unknown>
   const prefix = credo.verifier.clientIdPrefix
   if (!(PREFIXES as readonly string[]).includes(prefix)) {
@@ -120,8 +122,8 @@ export async function toResolvedRequest(
   }
 
   const signed = credo.signedAuthorizationRequest
-  const signer = signed ? requestSigner(signed.signer, String(signed.signer.alg ?? signed.header.alg)) : undefined
-  const x5c = signed?.signer.method === 'x5c' ? signed.signer.x5c : undefined
+  const signer =
+    check.signer ?? (signed ? requestSigner(signed.signer, String(signed.signer.alg ?? signed.header.alg)) : undefined)
   const matching = matchDcqlQuery(dcqlQuery, queryResult)
   const delivery = requestDelivery(uri)
   if (post && delivery.type === 'by_reference') delivery.post = post
@@ -146,7 +148,7 @@ export async function toResolvedRequest(
       clientIdPrefix: prefix as VerifierClientIdPrefix,
       clientId: credo.verifier.effectiveClientId,
       ...(signer && { signer }),
-      trust: await verifierTrust(agentContext, trust, signer, x5c),
+      trust: check.trust,
     },
     responseMode: responseMode as PresentationResponseMode,
     responseUri,
@@ -159,7 +161,7 @@ export async function toResolvedRequest(
     matches: matching.matches,
     unmatched: matching.unmatched,
     ...(transactionData && { transactionData }),
-    findings: [],
+    findings: [...check.findings],
     raw: plainJson(payload),
   }
   resolvedRequests.set(resolved, { credo, candidates: matching.candidates, report: matching.report })

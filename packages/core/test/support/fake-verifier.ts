@@ -11,6 +11,8 @@ export const FAKE_VERIFIER = 'https://verifier.medusa.test'
 /** The DNS name in the verifier certificate's subjectAltName, for `x509_san_dns`. */
 export const FAKE_VERIFIER_HOST = 'verifier.medusa.test'
 export const FAKE_RESPONSE_URI = `${FAKE_VERIFIER}/response`
+/** Who issues the verifier's Verifier Attestations. */
+export const FAKE_ATTESTER = 'https://attester.medusa.test'
 
 /** A DCQL query for an SD-JWT VC PID's names, as `TestIssuer.sdJwtVc` issues it (`PID_VCT`). */
 export const FAKE_SD_JWT_PID_QUERY = {
@@ -39,7 +41,33 @@ export const FAKE_MDOC_PID_QUERY = {
   ],
 }
 
-export type FakeClientIdPrefix = 'x509_san_dns' | 'x509_hash' | 'decentralized_identifier' | 'redirect_uri'
+export type FakeClientIdPrefix =
+  | 'x509_san_dns'
+  | 'x509_hash'
+  | 'decentralized_identifier'
+  | 'redirect_uri'
+  | 'verifier_attestation'
+  | 'openid_federation'
+
+/**
+ * The `x5c` a request signed for an X.509 prefix carries, always signed with the verifier's key:
+ * - `haip` (default): the leaf alone, issued by the verifier's root CA, which is left out as HAIP wants.
+ * - `includes_root`: the leaf and the root.
+ * - `self_signed`: a self-signed leaf.
+ * - `expired`: a leaf issued by the root that expired a day ago.
+ * - `broken`: the leaf, then a CA that did not issue it.
+ */
+export type FakeChain = 'haip' | 'includes_root' | 'self_signed' | 'expired' | 'broken'
+
+/** How a `verifier_attestation` request's Verifier Attestation JWT is made. */
+export interface FakeAttestationOptions {
+  /** Claims added to, or replacing, the defaults (`iss`, `sub`, `iat`, `exp`, `cnf`, `redirect_uris`); `undefined` removes one. */
+  claims?: Record<string, unknown>
+  /** Header parameters added to, or replacing, the defaults (`alg`, `typ`, `x5c` of the attester); `undefined` removes one. */
+  header?: Record<string, unknown>
+  /** Signs the attestation with another key than the attester's certificate names. */
+  forgedSignature?: boolean
+}
 
 export interface FakeRequestOptions {
   dcqlQuery: Record<string, unknown>
@@ -64,6 +92,10 @@ export interface FakeRequestOptions {
   parameters?: Record<string, unknown>
   /** JOSE header parameters added to, or replacing, those of a signed request; `undefined` removes one. */
   header?: Record<string, unknown>
+  /** The `x5c` of an X.509 prefix; default `haip`. */
+  chain?: FakeChain
+  /** For `verifier_attestation`. */
+  attestation?: FakeAttestationOptions
 }
 
 export interface FakeRequest {
@@ -105,7 +137,8 @@ function parseFormValue(value: string): unknown {
 /**
  * An OpenID4VP 1.0 verifier for tests, answering through a fake fetch: it makes DCQL authorization requests plain, by
  * value or by reference (its Request Objects signed by an X.509 certificate with `verifier.medusa.test` in its
- * subjectAltName, or by a `did:jwk`), serves them at its request endpoint, and records what its response endpoint
+ * subjectAltName, issued by a test root CA left out of `x5c`, by a `did:jwk`, under a Verifier Attestation its root CA's
+ * attester issues, or by the key its OpenID Federation metadata lists), serves them at its request endpoint, and records what its response endpoint
  * receives, decrypting `direct_post.jwt`. It verifies no presentation: tests read `responses`. Requests it has no
  * route for go to `next`, e.g. a FakeIssuer's fetch, or answer 404.
  */
@@ -123,15 +156,20 @@ export class FakeVerifier {
     { header: Record<string, unknown>; payload: Record<string, unknown>; post: NonNullable<FakeRequestOptions['post']> }
   >()
 
+  /** Requests whose URL starts with a mounted prefix go to its fetch, e.g. a FakeFederation's. */
+  private readonly mounts: Array<[string, typeof globalThis.fetch]> = []
+
   private constructor(
     private readonly agent: Agent,
     private readonly certificate: X509Certificate,
+    private readonly chains: Record<FakeChain, string[]>,
+    private readonly root: X509Certificate,
+    private readonly attester: X509Certificate,
     private readonly encryptionJwk: Record<string, unknown>,
+    private readonly signingJwk: Record<string, unknown>,
     private readonly did: string,
     private readonly x509Hash: string,
     private readonly next: typeof globalThis.fetch | undefined,
-    /** The root that issued `certificate`, when the verifier was created with a certificate authority. */
-    private readonly root: X509Certificate | undefined,
   ) {
     this.routes = {
       [FAKE_RESPONSE_URI]: (request) => this.receive(request),
@@ -139,12 +177,12 @@ export class FakeVerifier {
   }
 
   /**
-   * With `certificateAuthority`, the verifier certificate is issued by a root of its own (`rootCertificateBase64`),
-   * which `x5c` leaves out, as HAIP 1.0 has it; without, it is self-signed.
+   * The verifier certificate is issued by a root of its own (`rootCertificateBase64`), which `x5c` leaves out, as HAIP
+   * 1.0 has it; with `certificateAuthority: false` it is self-signed, and so is every chain built on it.
    */
   static async create({
     next,
-    certificateAuthority = false,
+    certificateAuthority = true,
   }: {
     next?: typeof globalThis.fetch
     certificateAuthority?: boolean
@@ -165,32 +203,65 @@ export class FakeVerifier {
     })
     await agent.initialize()
 
-    const { publicJwk } = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
-    const signingKey = Kms.PublicJwk.fromPublicJwk(publicJwk)
-    const subject = { commonName: 'Medusa Test Verifier', countryName: 'NL' }
-    let root: X509Certificate | undefined
-    let rootKey: Kms.PublicJwk | undefined
-    if (certificateAuthority) {
-      const { publicJwk: rootJwk } = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
-      rootKey = Kms.PublicJwk.fromPublicJwk(rootJwk)
-      root = await agent.x509.createCertificate({
-        authorityKey: rootKey,
-        issuer: { commonName: 'Medusa Test Verifier CA', countryName: 'NL' },
-        extensions: {
-          basicConstraints: { ca: true },
-          keyUsage: { usages: [X509KeyUsage.KeyCertSign] },
-        },
-      })
+    const createKey = async () => {
+      const { publicJwk } = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+      return { publicJwk, key: Kms.PublicJwk.fromPublicJwk(publicJwk) }
     }
-    const certificate = await agent.x509.createCertificate({
-      ...(root && rootKey
-        ? { authorityKey: rootKey, subjectPublicKey: signingKey, issuer: root.subject, subject }
-        : { authorityKey: signingKey, issuer: subject }),
-      extensions: {
-        subjectAlternativeName: { name: [{ type: 'dns', value: FAKE_VERIFIER_HOST }] },
-        keyUsage: { usages: [X509KeyUsage.DigitalSignature] },
-      },
+    const { publicJwk, key: signingKey } = await createKey()
+    const ca = { basicConstraints: { ca: true }, keyUsage: { usages: [X509KeyUsage.KeyCertSign] } }
+    const rootKey = (await createKey()).key
+    const root = await agent.x509.createCertificate({
+      authorityKey: rootKey,
+      issuer: { commonName: 'Medusa Test Verifier CA', countryName: 'NL' },
+      extensions: ca,
     })
+    const leafExtensions = {
+      subjectAlternativeName: { name: [{ type: 'dns' as const, value: FAKE_VERIFIER_HOST }] },
+      keyUsage: { usages: [X509KeyUsage.DigitalSignature] },
+    }
+    const subject = { commonName: 'Medusa Test Verifier', countryName: 'NL' }
+    const issuedByRoot = (validity?: { notBefore: Date; notAfter: Date }) =>
+      agent.x509.createCertificate({
+        authorityKey: rootKey,
+        subjectPublicKey: signingKey,
+        issuer: root.subject,
+        subject,
+        ...(validity && { validity }),
+        extensions: leafExtensions,
+      })
+    const issued = await issuedByRoot()
+    const day = 24 * 60 * 60 * 1000
+    const expired = await issuedByRoot({
+      notBefore: new Date(Date.now() - 30 * day),
+      notAfter: new Date(Date.now() - day),
+    })
+    const selfSigned = await agent.x509.createCertificate({
+      authorityKey: signingKey,
+      issuer: subject,
+      extensions: leafExtensions,
+    })
+    const certificate = certificateAuthority ? issued : selfSigned
+    const otherCa = await agent.x509.createCertificate({
+      authorityKey: (await createKey()).key,
+      issuer: { commonName: 'Medusa Test Other CA', countryName: 'NL' },
+      extensions: ca,
+    })
+    const attesterKey = (await createKey()).key
+    const attester = await agent.x509.createCertificate({
+      authorityKey: rootKey,
+      subjectPublicKey: attesterKey,
+      issuer: root.subject,
+      subject: { commonName: 'Medusa Test Attester', countryName: 'NL' },
+      extensions: { keyUsage: { usages: [X509KeyUsage.DigitalSignature] } },
+    })
+    const base64 = (value: X509Certificate) => value.toString('base64')
+    const chains: Record<FakeChain, string[]> = {
+      haip: [base64(certificate)],
+      includes_root: [base64(certificate), base64(root)],
+      self_signed: [base64(selfSigned)],
+      expired: [base64(expired)],
+      broken: [base64(certificate), base64(otherCa)],
+    }
     const { kty, crv, x, y } = publicJwk as Record<string, unknown>
     const did = `did:jwk:${base64Url(JSON.stringify({ kty, crv, x, y }))}`
 
@@ -200,11 +271,14 @@ export class FakeVerifier {
     const kid = `verifier-enc-${crypto.randomUUID()}`
     const { publicJwk: encryptionJwk } = await agent.kms.createKey({ keyId: kid, type: { kty: 'EC', crv: 'P-256' } })
     const encryption = { ...encryptionJwk, kid, alg: 'ECDH-ES', use: 'enc' }
-    return new FakeVerifier(agent, certificate, encryption, did, x509Hash, next, root)
+    const signing = { kty, crv, x, y, kid: 'verifier-sig', alg: 'ES256', use: 'sig' }
+    return new FakeVerifier(agent, certificate, chains, root, attester, encryption, signing, did, x509Hash, next)
   }
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init)
+    const mounted = this.mounts.find(([prefix]) => request.url.startsWith(prefix))
+    if (mounted) return mounted[1](request.url, init)
     const path = request.url.split('?')[0] ?? ''
     const route = this.routes[path]
     const requestObject = this.requestObjects.get(path)
@@ -236,7 +310,16 @@ export class FakeVerifier {
         return `decentralized_identifier:${this.did}`
       case 'redirect_uri':
         return `redirect_uri:${FAKE_RESPONSE_URI}`
+      case 'verifier_attestation':
+        return `verifier_attestation:${FAKE_VERIFIER_HOST}`
+      case 'openid_federation':
+        return `openid_federation:${FAKE_VERIFIER}`
     }
+  }
+
+  /** Sends requests whose URL starts with `prefix` to `fetch`, e.g. a FakeFederation serving the verifier's entity. */
+  mount(prefix: string, fetch: typeof globalThis.fetch): void {
+    this.mounts.push([prefix, fetch])
   }
 
   /** The verifier certificate, base64 DER, as in `x5c`. */
@@ -244,9 +327,53 @@ export class FakeVerifier {
     return this.certificate.toString('base64')
   }
 
-  /** The root that issued the verifier certificate, base64 DER, when it was created with a certificate authority. */
-  get rootCertificateBase64(): string | undefined {
-    return this.root?.toString('base64')
+  /** The root CA that issues the verifier's and the attester's certificates, base64 DER: a verifier trust anchor. */
+  get rootCertificateBase64(): string {
+    return this.root.toString('base64')
+  }
+
+  /** The public key the verifier signs its requests with (`kid` `verifier-sig`), as its federation metadata lists it. */
+  get signingPublicJwk(): Record<string, unknown> {
+    return { ...this.signingJwk }
+  }
+
+  /** The public key the verifier decrypts `direct_post.jwt` responses with. */
+  get encryptionPublicJwk(): Record<string, unknown> {
+    return { ...this.encryptionJwk }
+  }
+
+  /** The `openid_credential_verifier` metadata the verifier's federation gives it. */
+  federationMetadata(): Record<string, unknown> {
+    return {
+      jwks: { keys: [this.signingPublicJwk, this.encryptionPublicJwk] },
+      encrypted_response_enc_values_supported: ['A128GCM', 'A256GCM'],
+      vp_formats_supported: {
+        'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] },
+        mso_mdoc: { issuerauth_alg_values: [-7], deviceauth_alg_values: [-7] },
+      },
+    }
+  }
+
+  /** A Verifier Attestation JWT (OpenID4VP 1.0 §12) for the verifier's key, signed by the attester. */
+  async attestation(options: FakeAttestationOptions = {}): Promise<string> {
+    const now = Math.floor(Date.now() / 1000)
+    const header = defined({
+      alg: 'ES256',
+      typ: 'verifier-attestation+jwt',
+      x5c: [this.attester.toString('base64')],
+      ...options.header,
+    })
+    const claims = defined({
+      iss: FAKE_ATTESTER,
+      sub: FAKE_VERIFIER_HOST,
+      iat: now,
+      exp: now + 3600,
+      cnf: { jwk: this.signingPublicJwk },
+      redirect_uris: [FAKE_RESPONSE_URI],
+      ...options.claims,
+    })
+    const keyId = options.forgedSignature ? (this.certificate.keyId as string) : (this.attester.keyId as string)
+    return this.sign(header, claims, keyId)
   }
 
   /** Makes an authorization request; a signed one is served at the request endpoint for `by_reference`. */
@@ -289,12 +416,15 @@ export class FakeVerifier {
       return { uri: `openid4vp://?${query}`, payload }
     }
 
-    const header = defined({
-      alg: 'ES256',
-      typ: 'oauth-authz-req+jwt',
-      ...(prefix === 'decentralized_identifier' ? { kid: `${this.did}#0` } : { x5c: [this.certificateBase64] }),
-      ...options.header,
-    })
+    const keyMaterial: Record<string, unknown> =
+      prefix === 'decentralized_identifier'
+        ? { kid: `${this.did}#0` }
+        : prefix === 'verifier_attestation'
+          ? { jwt: await this.attestation(options.attestation) }
+          : prefix === 'openid_federation'
+            ? { kid: this.signingJwk.kid }
+            : { x5c: this.chains[options.chain ?? 'haip'] }
+    const header = defined({ alg: 'ES256', typ: 'oauth-authz-req+jwt', ...keyMaterial, ...options.header })
     const requestObject = await this.sign(header, payload)
     if (delivery === 'by_value') {
       const query = new URLSearchParams({ client_id: clientId, request: requestObject })
@@ -373,11 +503,15 @@ export class FakeVerifier {
     await this.agent.shutdown()
   }
 
-  // A compact ES256 JWS signed by the verifier's key, through Askar.
-  private async sign(header: Record<string, unknown>, payload: Record<string, unknown>): Promise<string> {
+  // A compact ES256 JWS signed by the verifier's key (or `keyId`'s), through Askar.
+  private async sign(
+    header: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    keyId = this.certificate.keyId as string,
+  ): Promise<string> {
     const input = `${base64Url(JSON.stringify(header))}.${base64Url(JSON.stringify(payload))}`
     const { signature } = await this.agent.kms.sign({
-      keyId: this.certificate.keyId as string,
+      keyId,
       algorithm: 'ES256',
       data: new TextEncoder().encode(input),
     })

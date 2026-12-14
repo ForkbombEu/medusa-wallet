@@ -5,7 +5,7 @@ import { WalletOpenError } from './errors.js'
 import { createExchangeRecorder } from './exchanges/recorder.js'
 import { createExchangeStore } from './exchanges/store.js'
 import type { ExchangeLog } from './exchanges/types.js'
-import { trustAnchorProblem } from './federation/anchors.js'
+import { trustAnchorProblem, trustAnchors } from './federation/anchors.js'
 import { createIssuerTrustCheck } from './federation/issuer-trust.js'
 import type { FederationTrustAnchor } from './federation/types.js'
 import { STRICT_OFF, type StrictMode } from './findings.js'
@@ -16,6 +16,7 @@ import { createDeletionNotifier } from './issuance/notification.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
 import { createVerifierTransport } from './presentation/transport.js'
+import { readVerifierTrustAnchors } from './presentation/verifier-x509.js'
 
 export interface WalletOptions extends AgentOptions {
   /**
@@ -25,12 +26,21 @@ export interface WalletOptions extends AgentOptions {
    */
   federationTrustAnchors?: readonly FederationTrustAnchor[]
   /**
+   * The certificates (PEM or base64 DER) verifiers are trusted through, apart from `trust`, the policy received
+   * credentials are verified with: the roots or intermediates a Request Object's `x5c` chain, or a Verifier
+   * Attestation's, must reach. None (the default) reports every chain as not checked against anchors. Report only: an
+   * untrusted verifier can still be presented to, unless strict mode is on for `trust`. An unreadable certificate fails
+   * `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix, and DCQL
+   * `trusted_authorities` of type `openid_federation`, are resolved to `federationTrustAnchors`.
+   */
+  verifierTrustAnchors?: readonly string[]
+  /**
    * Strict mode (see `STANDARDS.md`, Findings and strict mode). Off (the default), every finding is reported and kept
    * in the exchange log, and no flow is refused for one: medusa is a test and reporting tool. On, an `error` finding of
    * one of `areas` refuses the flow with StrictModeError, on the protocol's failure path: `status`, a received
    * credential whose status is not VALID or whose Status List Token breaks a MUST is not stored and the issuer hears
    * `credential_failure` (`credentials.checkStatus` fails too); `trust`, an issuer whose federation trust chain is
-   * invalid is not received from; `issuance`, an issuance error finding; `presentation`, a request that breaks a MUST
+   * invalid is not received from, and a request whose verifier trust breaks a MUST is not answered; `issuance`, an issuance error finding; `presentation`, a request that breaks a MUST
    * of OpenID4VP 1.0 is not answered.
    */
   strict?: StrictMode
@@ -64,6 +74,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     const problem = trustAnchorProblem(anchor, { allowInsecureHttp: options.allowInsecureHttp ?? false })
     if (problem) throw new TypeError(`Invalid federation trust anchor: ${problem}`)
   }
+  const verifierAnchors = readVerifierTrustAnchors(options.verifierTrustAnchors ?? [])
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
   const recorder = createExchangeRecorder(options.platform.dependencies.fetch)
@@ -83,6 +94,14 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const anchors = options.federationTrustAnchors ?? []
   const strict = options.strict ?? STRICT_OFF
   const status = createStatusChecker(agent, { recorder, store, strict })
+  const verifierTrust = {
+    anchors: verifierAnchors,
+    federation: {
+      fetch: agent.config.agentDependencies.fetch,
+      anchors: trustAnchors(anchors),
+      allowInsecureHttp: options.allowInsecureHttp ?? false,
+    },
+  }
   return {
     credentials: createCredentialRepository(agent, store, {
       notifyDeleted: createDeletionNotifier(agent, { recorder, store }),
@@ -107,14 +126,14 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     presentation: createPresentation(agent, {
       recorder,
       store,
-      trust: options.trust ?? 'presented-chain',
+      verifierTrust,
       strict,
       transport,
       userAgent: options.platform.userAgent ?? 'runtime',
       federationTrustAnchors: anchors,
       allowInsecureHttp: options.allowInsecureHttp ?? false,
     }),
-    dcApi: createDcApiInspector(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
+    dcApi: createDcApiInspector(agent, { recorder, store, verifierTrust, strict }),
     exchanges: {
       list: (filter) => store.list(filter),
       get: (id) => store.get(id),

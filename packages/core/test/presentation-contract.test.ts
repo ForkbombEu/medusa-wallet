@@ -177,7 +177,12 @@ describe('presentation contract', () => {
       expect(describeVerifierTrust({ status: 'unknown', reason: 'the request is not signed', checkedAt })).toBe(
         'not trusted: the request is not signed',
       )
-      expect(describeVerifierTrust({ status: 'invalid', reason: 'boom', checkedAt })).toBe('trust not checked: boom')
+      expect(describeVerifierTrust({ status: 'unknown', reason: 'HTTP 503', unreachable: true, checkedAt })).toBe(
+        'unknown, unreachable: HTTP 503',
+      )
+      expect(describeVerifierTrust({ status: 'invalid', reason: 'CN=Leaf expired', checkedAt })).toBe(
+        'invalid: CN=Leaf expired',
+      )
     })
   })
 
