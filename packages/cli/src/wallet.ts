@@ -4,6 +4,7 @@ import {
   type FederationTrustAnchor,
   type FindingSeverity,
   openWallet,
+  type RequestUriPostOptions,
   type StrictMode,
   trustAnchorProblem,
   type Wallet,
@@ -29,6 +30,8 @@ export interface WalletFlags {
 export interface WalletRun {
   /** The config's `findings.level`: the least severe finding shown on stderr. */
   level: FindingSeverity
+  /** The config's `presentation.requestUriPost`: what `request_uri_method=post` sends. */
+  requestUriPost: RequestUriPostOptions
 }
 
 /**
@@ -176,7 +179,7 @@ export async function withWallet<T>(
     strict: strictModeFrom(flags, config),
   })
   try {
-    return await use(wallet, { level: config.findings.level })
+    return await use(wallet, { level: config.findings.level, requestUriPost: config.presentation.requestUriPost })
   } finally {
     await wallet.close()
   }

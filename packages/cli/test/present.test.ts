@@ -22,6 +22,7 @@ import {
   parseAssignment,
   parseClaimPath,
   presentAction,
+  requestUriPostNote,
   verifierNote,
 } from '../src/commands/present.js'
 import type { Io } from '../src/io.js'
@@ -247,6 +248,39 @@ describe('present output', () => {
     )
   })
 
+  it('says what request_uri_method=post sent and what came of the wallet_nonce', () => {
+    expect(requestUriPostNote(request())).toBe('')
+    const posted = request({
+      requestDelivery: {
+        type: 'by_reference',
+        requestUri: 'https://verifier.medusa.test/request',
+        requestUriMethod: 'post',
+        post: {
+          sent: { walletMetadata: { jwks: { keys: [{ kid: 'medusa-request-1' }] } }, walletNonce: 'n-1' },
+          answer: { encrypted: true, jweHeader: { alg: 'ECDH-ES', enc: 'A256GCM' } },
+          walletNonce: { check: 'match', received: 'n-1' },
+        },
+      },
+    })
+    const line =
+      'request_uri POST: wallet_metadata (encryption key medusa-request-1), wallet_nonce n-1; Request Object encrypted (ECDH-ES A256GCM); wallet_nonce came back\n'
+    expect(requestUriPostNote(posted)).toBe(line)
+    expect(verifierNote(posted)).toBe(
+      `verifier: ${CLIENT_ID} (x509_hash): not trusted: the trust policy is presented-chain\n${line}`,
+    )
+    const bare = request({
+      requestDelivery: {
+        type: 'by_reference',
+        requestUri: 'https://verifier.medusa.test/request',
+        requestUriMethod: 'post',
+        post: { sent: {}, answer: { encrypted: false }, walletNonce: { check: 'not_sent' } },
+      },
+    })
+    expect(requestUriPostNote(bare)).toBe(
+      'request_uri POST: no wallet_metadata, no wallet_nonce; Request Object signed, not encrypted; wallet_nonce not sent\n',
+    )
+  })
+
   it('names the exchange of a presentation or status failure, and of no other', () => {
     expect(loggedExchange(new PresentationRequestError('bad', 'invalid_request', { exchangeId: 'vp-1' }))).toBe('vp-1')
     expect(loggedExchange(new PresentationError('refused', undefined, { exchangeId: 'vp-2' }))).toBe('vp-2')
@@ -420,6 +454,17 @@ describe('present against core', () => {
     const action = presentAction({ decline: true, error: 'invalid_client', errorDescription: 'who?' })
     expect(await answerRequest(capturingIo(), presentation, uri, action, false)).toBe(declined)
     expect(calls[1]).toEqual(['decline', { error: 'invalid_client', errorDescription: 'who?' }])
+  })
+
+  it("passes the config's request_uri_method=post settings to core", async () => {
+    const { presentation, calls } = fakePresentation()
+    const requestUriPost = { walletMetadata: true, walletNonce: false, encryption: true }
+    await inspectRequest(capturingIo(), presentation, uri, false, 'warning', requestUriPost)
+    await answerRequest(capturingIo(), presentation, uri, presentAction({}), false, 'warning', requestUriPost)
+    expect(calls.filter(([name]) => name === 'resolveRequest')).toEqual([
+      ['resolveRequest', { uri, options: { notifyVerifier: false, requestUriPost } }],
+      ['resolveRequest', { uri, options: { notifyVerifier: false, requestUriPost } }],
+    ])
   })
 
   it('inspects without answering', async () => {
