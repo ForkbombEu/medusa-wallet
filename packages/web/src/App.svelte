@@ -85,6 +85,7 @@ $effect(() => {
       proxyUrl={settings.proxyUrl}
       findingsLevel={settings.findingsLevel}
       requestUriPost={settings.requestUriPost}
+      scopes={settings.scopes}
     />
   {:else if route.name === 'credential'}
     <CredentialDetail

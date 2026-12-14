@@ -1,10 +1,12 @@
 import {
+  buildPresentationChoice,
   type ClaimPath,
   type ClaimsPathPointer,
   type Credential,
   type Exchange,
   type ExchangeStatus,
   NoMatchingCredentialError,
+  type PresentationCandidate,
   type PresentationChoice,
   PresentationError,
   type PresentationErrorCode,
@@ -107,11 +109,45 @@ export interface QueryPick {
   credentialId: string
   /** `pathKey`s of the extra claims switched on. */
   extra: string[]
+  /** For a query with `multiple: true`: the other candidates presented after `credentialId`, in order. */
+  more?: string[]
+  /** For a query with `claim_sets`: the position of the claim set to disclose; default the first one satisfied. */
+  claimSet?: number
 }
 
 /**
- * The choice to present: for each picked query, its credential and the candidate's minimum disclosure plus the extra
- * claims switched on, in the order the credential lists them.
+ * The minimum a candidate discloses for the claim set picked (`PresentationCandidate.claimSets`), or its default
+ * minimum when none is picked or it does not satisfy that one.
+ */
+export function minimumFor(candidate: PresentationCandidate | undefined, claimSet: number | undefined): ClaimPath[] {
+  if (!candidate) return []
+  if (claimSet === undefined) return candidate.disclosedPaths
+  return candidate.claimSets?.find(({ index }) => index === claimSet)?.disclosedPaths ?? candidate.disclosedPaths
+}
+
+/**
+ * The picks for the queries the chosen options of `credential_sets` answer (`setOptions`, by set position: an option
+ * position, or null to leave an optional set out; the default for a set not named), from core's choice: a query
+ * picked before keeps its pick, any other starts from its first candidate. Throws as `buildPresentationChoice` does.
+ */
+export function picksFor(
+  request: ResolvedPresentationRequest,
+  setOptions: Record<number, number | null>,
+  previous: Record<string, QueryPick> = {},
+): Record<string, QueryPick> {
+  const choice = buildPresentationChoice(request, { credentialSets: setOptions })
+  return Object.fromEntries(
+    Object.entries(choice.credentials).map(([queryId, selection]) => [
+      queryId,
+      previous[queryId] ?? { credentialId: selection.credentialId, extra: [] },
+    ]),
+  )
+}
+
+/**
+ * The choice to present: for each picked query, its credential and the candidate's minimum disclosure (for the claim
+ * set picked) plus the extra claims switched on, in the order the credential lists them; for a query with `multiple:
+ * true`, the other credentials picked, each disclosing the same claim set and the extra claims it has.
  */
 export function buildChoice(
   request: ResolvedPresentationRequest,
@@ -120,14 +156,23 @@ export function buildChoice(
 ): PresentationChoice {
   const choice: PresentationChoice = { credentials: {} }
   for (const [queryId, pick] of Object.entries(picks)) {
-    const candidate = request.matches[queryId]?.find((match) => match.credentialId === pick.credentialId)
-    if (!candidate) continue
-    const options = disclosureOptions(candidate.disclosedPaths, credentials.get(pick.credentialId))
-    const extra = options.filter((option) => !option.required && pick.extra.includes(option.key))
-    choice.credentials[queryId] = {
-      credentialId: pick.credentialId,
-      disclosedPaths: [...candidate.disclosedPaths, ...extra.map((option) => option.path)],
+    // Each credential presented discloses the claim set picked, and the extra claims it has.
+    const selection = (credentialId: string) => {
+      const candidate = request.matches[queryId]?.find((match) => match.credentialId === credentialId)
+      if (!candidate) return undefined
+      const minimum = minimumFor(candidate, pick.claimSet)
+      const options = disclosureOptions(minimum, credentials.get(credentialId))
+      const extra = options.filter((option) => !option.required && pick.extra.includes(option.key))
+      return { credentialId, disclosedPaths: [...minimum, ...extra.map((option) => option.path)] }
     }
+    const first = selection(pick.credentialId)
+    if (!first) continue
+    choice.credentials[queryId] = first
+    const more = (pick.more ?? []).flatMap((id) => {
+      const next = id === pick.credentialId ? undefined : selection(id)
+      return next ? [next] : []
+    })
+    if (more.length > 0) choice.additional = { ...choice.additional, [queryId]: more }
   }
   return choice
 }

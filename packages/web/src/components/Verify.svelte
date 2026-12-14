@@ -2,7 +2,6 @@
 import {
   type Credential,
   type DeclineResult,
-  defaultPresentationChoice,
   type FindingSeverity,
   NoMatchingCredentialError,
   PRESENTATION_ERROR_CODES,
@@ -24,7 +23,9 @@ import {
   deliveryLabel,
   describeQuery,
   disclosureOptions,
+  minimumFor,
   pathLabel,
+  picksFor,
   presentationFailure,
   type QueryPick,
 } from '../lib/presentation.js'
@@ -49,9 +50,11 @@ interface Props {
   findingsLevel?: FindingSeverity
   /** What `request_uri_method=post` sends the verifier (Settings); core's default, everything, when absent. */
   requestUriPost?: RequestUriPostOptions
+  /** The DCQL query each OpenID4VP scope maps to (Settings); none by default. */
+  scopes?: Readonly<Record<string, Record<string, unknown>>>
 }
 
-let { getWallet, proxyUrl, findingsLevel = 'warning', requestUriPost }: Props = $props()
+let { getWallet, proxyUrl, findingsLevel = 'warning', requestUriPost, scopes = {} }: Props = $props()
 
 let requestText = $state('')
 /** Send the verifier an Error Response when resolving or presenting fails (OpenID4VP 1.0 §15.1: ask first). */
@@ -62,6 +65,8 @@ let request = $state.raw<ResolvedPresentationRequest | undefined>()
 let held = $state.raw<ReadonlyMap<string, Credential>>(new Map())
 /** For each query the request needs, the candidate picked and the claims added to its minimum disclosure. */
 let picks = $state<Record<string, QueryPick>>({})
+/** By credential set position: the option picked, or null to leave an optional set out; absent, the default. */
+let setOptions = $state<Record<number, number | null>>({})
 /** The needed queries no credential satisfies: Share then fails, telling the verifier only when switched on. */
 let unanswerable = $state.raw<string[]>([])
 let declineCode = $state<PresentationErrorCode>('access_denied')
@@ -103,6 +108,7 @@ function reset() {
   request = undefined
   held = new Map()
   picks = {}
+  setOptions = {}
   unanswerable = []
   declineCode = 'access_denied'
   declineDescription = ''
@@ -121,24 +127,14 @@ async function resolve(event: SubmitEvent) {
     const resolved = await wallet.presentation.resolveRequest(requestText.trim(), {
       ...(notifyVerifier && { notifyVerifier: true }),
       ...(requestUriPost && { requestUriPost }),
+      ...(Object.keys(scopes).length > 0 && { scopes: { ...scopes } }),
     })
     try {
       held = new Map((await wallet.credentials.list()).map((credential) => [credential.id, credential]))
     } catch {
       // The picker names candidates by id, then, and lists only the claims the request asks for.
     }
-    try {
-      const choice = defaultPresentationChoice(resolved)
-      picks = Object.fromEntries(
-        Object.entries(choice.credentials).map(([queryId, selection]) => [
-          queryId,
-          { credentialId: selection.credentialId, extra: [] },
-        ]),
-      )
-    } catch (cause) {
-      if (!(cause instanceof NoMatchingCredentialError)) throw cause
-      unanswerable = cause.queryIds
-    }
+    choose(resolved, {})
     request = resolved
   } catch (cause) {
     error = cause
@@ -183,8 +179,47 @@ async function decline() {
   }
 }
 
+/**
+ * Picks the queries the options of `credential_sets` answer, keeping what was picked for a query that stays; with an
+ * option nothing can answer, the queries without a credential, for Share to fail on.
+ */
+function choose(resolved: ResolvedPresentationRequest, options: Record<number, number | null>) {
+  setOptions = options
+  try {
+    picks = picksFor(resolved, options, $state.snapshot(picks))
+    unanswerable = []
+  } catch (cause) {
+    if (!(cause instanceof NoMatchingCredentialError)) throw cause
+    picks = {}
+    unanswerable = cause.queryIds
+  }
+}
+
+function pickOption(set: number, option: number | null) {
+  if (request) choose(request, { ...setOptions, [set]: option })
+}
+
 function pick(queryId: string, credentialId: string) {
-  picks[queryId] = { credentialId, extra: [] }
+  const claimSet = picks[queryId]?.claimSet
+  picks[queryId] = { credentialId, extra: [], ...(claimSet !== undefined && { claimSet }) }
+}
+
+/** Adds a candidate to, or removes it from, those presented after the first for a query with multiple: true. */
+function pickMore(queryId: string, credentialId: string, on: boolean) {
+  const current = picks[queryId]
+  if (!current) return
+  const more = (current.more ?? []).filter((id) => id !== credentialId)
+  current.more = on ? [...more, credentialId] : more
+}
+
+function pickClaimSet(queryId: string, claimSet: number) {
+  const current = picks[queryId]
+  if (current) picks[queryId] = { ...current, claimSet, extra: [] }
+}
+
+/** The claim sets of a query the picked candidate satisfies, in the verifier's order. */
+function claimSetsOf(queryId: string, credentialId: string) {
+  return request?.matches[queryId]?.find((match) => match.credentialId === credentialId)?.claimSets ?? []
 }
 
 function toggle(queryId: string, key: string, on: boolean) {
@@ -195,7 +230,7 @@ function toggle(queryId: string, key: string, on: boolean) {
 
 function optionsFor(queryId: string, credentialId: string): DisclosureOption[] {
   const candidate = request?.matches[queryId]?.find((match) => match.credentialId === credentialId)
-  return candidate ? disclosureOptions(candidate.disclosedPaths, held.get(credentialId)) : []
+  return candidate ? disclosureOptions(minimumFor(candidate, picks[queryId]?.claimSet), held.get(credentialId)) : []
 }
 
 /** The value rows of a claim in the held credential; none when the wallet does not list it. */
@@ -395,6 +430,34 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
         </Alert>
       {/if}
 
+      {#if request.credentialSets && request.credentialSets.length > 0}
+        <div class="stack">
+          {#each request.credentialSets as set, index (index)}
+            {@const chosen = set.options.findIndex((option) => option.every((id) => picks[id] !== undefined))}
+            <label class="form-field">
+              <span class="subsection-heading">Credential set {index + 1}{set.required ? '' : ', optional'}</span>
+              <select
+                name="credential-set-{index}"
+                value={setOptions[index] === null || chosen === -1 ? 'none' : String(setOptions[index] ?? chosen)}
+                disabled={busy !== undefined || answered}
+                onchange={(event) =>
+                  pickOption(index, event.currentTarget.value === 'none' ? null : Number(event.currentTarget.value))}
+              >
+                {#each set.options as option, position (position)}
+                  {@const satisfiable = set.satisfiable?.[position] ?? true}
+                  <option value={String(position)} disabled={!satisfiable}>
+                    {option.join(' + ')}{satisfiable ? '' : ' (no credential in this wallet)'}
+                  </option>
+                {/each}
+                {#if !set.required || chosen === -1}
+                  <option value="none" disabled={set.required}>{set.required ? 'No option can be answered' : 'Leave out'}</option>
+                {/if}
+              </select>
+            </label>
+          {/each}
+        </div>
+      {/if}
+
       {#each request.queries as query (query.id)}
         {@const selection = picks[query.id]}
         {@const candidates = request.matches[query.id] ?? []}
@@ -404,7 +467,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
             <h3 class="subsection-heading data" id="query-{query.id}">{query.id}</h3>
             <p class="muted">
               <span class="data">{describeQuery(query)}</span>{query.required ? '' : ' · optional'}{query.multiple
-                ? ' · several allowed, one presented'
+                ? ' · several allowed'
                 : ''}
             </p>
             {#if query.claims && query.claims.length > 0}
@@ -418,6 +481,40 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
           </div>
 
           {#if selection}
+            {#if query.multiple && candidates.length > 1}
+              <div class="form-field" role="group" aria-labelledby="more-{query.id}">
+                <span class="subsection-heading" id="more-{query.id}">Also present for {query.id}</span>
+                {#each candidates.filter((candidate) => candidate.credentialId !== selection.credentialId) as candidate (candidate.credentialId)}
+                  <label class="switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={selection.more?.includes(candidate.credentialId) ?? false}
+                      disabled={busy !== undefined || answered}
+                      onchange={(event) => pickMore(query.id, candidate.credentialId, event.currentTarget.checked)}
+                    />
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span>{candidateLabel(held.get(candidate.credentialId), candidate.credentialId)}</span>
+                  </label>
+                {/each}
+              </div>
+            {/if}
+            {#if claimSetsOf(query.id, selection.credentialId).length > 1}
+              {@const offered = claimSetsOf(query.id, selection.credentialId)}
+              <label class="form-field">
+                <span class="subsection-heading">Claim set for {query.id}</span>
+                <select
+                  name="claim-set-{query.id}"
+                  value={String(selection.claimSet ?? offered[0]?.index)}
+                  disabled={busy !== undefined || answered}
+                  onchange={(event) => pickClaimSet(query.id, Number(event.currentTarget.value))}
+                >
+                  {#each offered as claimSet (claimSet.index)}
+                    <option value={String(claimSet.index)}>Claim set {claimSet.index + 1}: {claimSet.claimIds.join(', ')}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
             {#if candidates.length > 1}
               <label class="form-field">
                 <span class="subsection-heading">Credential for {query.id}</span>
@@ -495,7 +592,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
             </div>
           {:else if candidates.length > 0}
             <p class="muted">
-              Not presented: the request does not need it, though
+              Not presented: the options picked do not need it, though
               {plural(candidates.length, 'credential satisfies', 'credentials satisfy')} it.
             </p>
           {:else}
