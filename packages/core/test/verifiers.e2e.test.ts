@@ -186,7 +186,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
 
   describe('verifier_attestation', () => {
     it.each(['by_value', 'by_reference'] as Delivery[])(
-      'presents %s, the attestation verified by medusa and reported as trust findings',
+      'presents %s, reporting that the attestation carries nothing to verify it with',
       async (delivery) => {
         const { session, request } = await presents(
           {
@@ -201,9 +201,21 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           method: 'verifier_attestation',
           attestation: { jwt: expect.any(String) },
         })
-        // No verifier trust anchors in this wallet: the attestation issuer is reported as not checked.
+        const jwt = request.verifier.signer?.attestation?.jwt ?? ''
+        const header = JSON.parse(Buffer.from(jwt.split('.')[0] ?? '', 'base64url').toString()) as Record<
+          string,
+          unknown
+        >
+        // biome-ignore lint/suspicious/noConsole: the attestation header, so a run shows what capture-wallet sends.
+        console.log(`capture-wallet Verifier Attestation header: ${JSON.stringify(header)}`)
+        // capture-wallet's attestation header carries no x5c and no jwk: nothing medusa can verify it with, an error
+        // finding, reported while the presentation goes on. This turns red the day capture-wallet adds one.
         expect(request.findings).toContainEqual(
-          expect.objectContaining({ code: 'trust.verifier_attestation.issuer_not_checked', area: 'trust' }),
+          expect.objectContaining({
+            code: 'trust.verifier_attestation.unverifiable',
+            severity: 'error',
+            area: 'trust',
+          }),
         )
         allChecksPass(await getPresentationSession(session.session_id), false)
       },
