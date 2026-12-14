@@ -10,6 +10,7 @@ import {
   PresentationError,
   type PresentationErrorCode,
   PresentationRequestError,
+  type SentErrorResponse,
   StrictModeError,
   type Wallet,
 } from '../src/index.js'
@@ -371,6 +372,47 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     if (options.response_scenario) expect(types).toContain('vp_response_scenario_selected')
   }
 
+  /**
+   * The verifier got the Error Response medusa sent (`notifyVerifier`) and read `code` from it. capture-wallet bug
+   * (`walletAuthorizationResponsePayload`, `src/openid4vp/credo-verifier.ts`): it takes a decrypted `direct_post.jwt`
+   * payload holding exactly two `.` for a JWT, fails to decode it and drops it, so the session records no wallet error
+   * and the response is answered 400; an `error_description` such as `... [vp.request_object.content_type]` is enough.
+   * Those cases assert that failure, read from the plaintext medusa logged, so they turn red the day it is fixed.
+   */
+  async function expectVerifierTold(
+    from: Wallet,
+    refused: { exchangeId?: string | undefined; sentErrorResponse?: SentErrorResponse | undefined },
+    sessionId: string,
+    code: PresentationErrorCode,
+  ) {
+    const logged = (await from.exchanges.get(refused.exchangeId as string))?.verification?.errorResponse
+    const plaintext = JSON.stringify(logged?.payload)
+    expect(logged?.payload).toMatchObject({ error: code })
+    const recorded = await getPresentationSession(sessionId)
+    const seen = {
+      sent: refused.sentErrorResponse,
+      status: recorded.status,
+      error: walletError(recorded),
+      received: recorded.raw?.presentation_response !== undefined,
+    }
+    if (plaintext.split('.').length === 3) {
+      expect(seen).toMatchObject({
+        sent: { error: code, verifierResponse: { status: 400 } },
+        status: 'presentation_invalid',
+        error: undefined,
+        received: true,
+      })
+      return
+    }
+    expect(seen).toMatchObject({
+      sent: { error: code, verifierResponse: { status: 200, body: {} } },
+      status: 'presentation_invalid',
+      error: code,
+      received: true,
+    })
+    expect(refused.sentErrorResponse?.failure).toBeUndefined()
+  }
+
   describe('misbehaving verifier', () => {
     describe('refused requests', () => {
       for (const { name, options, code, told } of REFUSED) {
@@ -390,23 +432,12 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
             error: { name: 'PresentationRequestError', code },
           })
           await expectApplied(created.session_id, options)
-          const recorded = await getPresentationSession(created.session_id)
           if (told) {
-            // One object, so a failure shows the verifier's whole verdict: its answer, status, errors.
-            expect({
-              sent: refused.sentErrorResponse,
-              status: recorded.status,
-              error: walletError(recorded),
-              errors: recorded.checks?.errors,
-            }).toMatchObject({
-              sent: { error: code, verifierResponse: { status: 200, body: {} } },
-              status: 'presentation_invalid',
-              error: code,
-            })
-            expect(refused.sentErrorResponse?.failure).toBeUndefined()
+            await expectVerifierTold(wallet, refused, created.session_id, code)
           } else {
             expect(refused.sentErrorResponse).toMatchObject({ error: code, failure: expect.any(String) })
             expect(refused.sentErrorResponse?.verifierResponse).toBeUndefined()
+            const recorded = await getPresentationSession(created.session_id)
             // capture-wallet keeps an empty wallet_response until the wallet posts one.
             expect(recorded.observed?.wallet_response?.value ?? null).toBeNull()
             expect(walletError(recorded)).toBeUndefined()
@@ -457,17 +488,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
             status: 'failed',
             error: { name: 'StrictModeError', code: strictCode },
           })
-          const recorded = await getPresentationSession(created.session_id)
-          expect({
-            sent: refused.sentErrorResponse,
-            status: recorded.status,
-            error: walletError(recorded),
-            errors: recorded.checks?.errors,
-          }).toMatchObject({
-            sent: { error: strictCode, verifierResponse: { status: 200, body: {} } },
-            status: 'presentation_invalid',
-            error: strictCode,
-          })
+          await expectVerifierTold(strictWallet, refused, created.session_id, strictCode)
         })
       }
     })
