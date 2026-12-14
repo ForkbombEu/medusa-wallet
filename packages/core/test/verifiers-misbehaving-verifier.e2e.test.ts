@@ -12,6 +12,8 @@ import {
   PresentationRequestError,
   type SentErrorResponse,
   StrictModeError,
+  type UnsupportedPresentationFeature,
+  UnsupportedPresentationRequestError,
   type Wallet,
   type WalletNonceCheck,
 } from '../src/index.js'
@@ -65,6 +67,8 @@ interface Refused {
    * it did not verify. A `request_uri` that answers no Request Object leaves none.
    */
   told: boolean
+  /** For a request medusa refuses by design: the feature its UnsupportedPresentationRequestError names. */
+  feature?: UnsupportedPresentationFeature
 }
 
 /** An `exp` long past, as a NumericDate: 2001-09-09. */
@@ -143,6 +147,7 @@ const REFUSED: Refused[] = [
     options: { request_mutation: { request_object: { set: { '/response_type': 'code' } } } },
     code: 'unsupported_response_type',
     told: true,
+    feature: 'authorization_code',
   },
   {
     name: 'a request without dcql_query',
@@ -441,7 +446,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
 
   describe('misbehaving verifier', () => {
     describe('refused requests', () => {
-      for (const { name, options, code, told } of REFUSED) {
+      for (const { name, options, code, told, feature } of REFUSED) {
         it(`refuses ${name} with ${code}${told ? ', and tells the verifier' : ''}`, async (context) => {
           const created = await session(context, options)
 
@@ -452,10 +457,14 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           expect(error).toBeInstanceOf(PresentationRequestError)
           const refused = error as PresentationRequestError
           expect(refused.errorCode).toBe(code)
+          if (feature) {
+            expect(refused).toBeInstanceOf(UnsupportedPresentationRequestError)
+            expect(refused).toMatchObject({ feature })
+          }
           expect(await wallet.exchanges.get(refused.exchangeId as string)).toMatchObject({
             kind: 'verification',
             status: 'failed',
-            error: { name: 'PresentationRequestError', code },
+            error: { name: feature ? 'UnsupportedPresentationRequestError' : 'PresentationRequestError', code },
           })
           await expectApplied(created.session_id, options)
           if (told) {

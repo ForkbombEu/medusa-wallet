@@ -29,6 +29,8 @@ export {
   TxCodeRequiredError,
   type TxCodeSpec,
   UnsupportedCredentialError,
+  type UnsupportedPresentationFeature,
+  UnsupportedPresentationRequestError,
   WalletOpenError,
 } from './errors.js'
 export type {
@@ -87,6 +89,16 @@ export type { OfferedCredentialConfiguration, ResolvedOffer } from './issuance/o
 export { PROOF_TYPES, type ProofType } from './keys/holder-binding.js'
 export type { WalletPlatform } from './platform.js'
 export { defaultPresentationChoice } from './presentation/choice.js'
+export {
+  DC_API_PROTOCOLS,
+  type DcApiInspection,
+  type DcApiInspectOptions,
+  type DcApiInspector,
+  type DcApiProtocol,
+  type DcApiRequest,
+  type DcApiResponseMode,
+  isWebOrigin,
+} from './presentation/dc-api.js'
 export type {
   DeclineOptions,
   Presentation,

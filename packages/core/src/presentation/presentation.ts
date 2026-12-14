@@ -42,6 +42,7 @@ import {
   type ResolvedPresentationRequest,
   type SentErrorResponse,
 } from './types.js'
+import { responseTypeRefusal, withExchange } from './unsupported.js'
 import { createVerifierKeyStore } from './verifier-keys.js'
 
 export interface ResolveRequestOptions {
@@ -269,18 +270,22 @@ export function createPresentation(
     exchange.verification = {
       request: { ...requestLog(uri, exchange, request), ...(post && { requestUriPost: post.log }) },
     }
+    // A request medusa refuses by design is named, whatever the libraries made of it.
+    const named = error instanceof PresentationRequestError ? undefined : responseTypeRefusal(request?.response_type)
     const failure =
       error instanceof PresentationRequestError
         ? error
-        : new PresentationRequestError(
-            `Could not resolve the authorization request: ${describeRequestFailure(error)}`,
-            requestErrorCode(error, request),
-            { response: requestUriErrorBody(uri, exchange), cause: error },
-          )
+        : named
+          ? withExchange(named, { response: requestUriErrorBody(uri, exchange), cause: error })
+          : new PresentationRequestError(
+              `Could not resolve the authorization request: ${describeRequestFailure(error)}`,
+              requestErrorCode(error, request),
+              { response: requestUriErrorBody(uri, exchange), cause: error },
+            )
     const sentErrorResponse = notifyVerifier
       ? await notify(exchange, request, failure.errorCode, failure.message)
       : undefined
-    return new PresentationRequestError(failure.message, failure.errorCode, {
+    return withExchange(failure, {
       exchangeId: exchange.id,
       response: failure.response,
       ...(sentErrorResponse && { sentErrorResponse }),
