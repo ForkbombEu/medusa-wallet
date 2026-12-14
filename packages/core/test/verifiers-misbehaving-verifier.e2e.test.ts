@@ -100,10 +100,11 @@ const REFUSED: Refused[] = [
     told: true,
   },
   {
+    // capture-wallet answers 500 with the Request Object as the body, so medusa reads the response_uri all the same.
     name: 'a request_uri answering HTTP 500',
     options: { request_behavior: { request_uri_response: { status: 500 } } },
     code: 'invalid_request',
-    told: false,
+    told: true,
   },
   {
     name: 'a request_uri answering something that is not a JWT',
@@ -391,14 +392,24 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           await expectApplied(created.session_id, options)
           const recorded = await getPresentationSession(created.session_id)
           if (told) {
-            expect(refused.sentErrorResponse).toMatchObject({ error: code, verifierResponse: { status: 200 } })
+            // One object, so a failure shows the verifier's whole verdict: its answer, status, errors.
+            expect({
+              sent: refused.sentErrorResponse,
+              status: recorded.status,
+              error: walletError(recorded),
+              errors: recorded.checks?.errors,
+            }).toMatchObject({
+              sent: { error: code, verifierResponse: { status: 200, body: {} } },
+              status: 'presentation_invalid',
+              error: code,
+            })
             expect(refused.sentErrorResponse?.failure).toBeUndefined()
-            expect(recorded.status).toBe('presentation_invalid')
-            expect(walletError(recorded)).toBe(code)
           } else {
             expect(refused.sentErrorResponse).toMatchObject({ error: code, failure: expect.any(String) })
             expect(refused.sentErrorResponse?.verifierResponse).toBeUndefined()
-            expect(recorded.observed?.wallet_response).toBeUndefined()
+            // capture-wallet keeps an empty wallet_response until the wallet posts one.
+            expect(recorded.observed?.wallet_response?.value ?? null).toBeNull()
+            expect(walletError(recorded)).toBeUndefined()
           }
         })
       }
@@ -442,14 +453,21 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           const refused = error as StrictModeError
           expect(refused.findings).toContainEqual(expect.objectContaining({ code: finding, severity: 'error' }))
           expect(refused.errorCode).toBe(strictCode)
-          expect(refused.sentErrorResponse).toMatchObject({ error: strictCode, verifierResponse: { status: 200 } })
           expect(await strictWallet.exchanges.get(refused.exchangeId as string)).toMatchObject({
             status: 'failed',
             error: { name: 'StrictModeError', code: strictCode },
           })
           const recorded = await getPresentationSession(created.session_id)
-          expect(recorded.status).toBe('presentation_invalid')
-          expect(walletError(recorded)).toBe(strictCode)
+          expect({
+            sent: refused.sentErrorResponse,
+            status: recorded.status,
+            error: walletError(recorded),
+            errors: recorded.checks?.errors,
+          }).toMatchObject({
+            sent: { error: strictCode, verifierResponse: { status: 200, body: {} } },
+            status: 'presentation_invalid',
+            error: strictCode,
+          })
         })
       }
     })
