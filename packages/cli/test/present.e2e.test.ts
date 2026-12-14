@@ -192,7 +192,8 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(presented.code).toBe(1)
     expect(presented.stdout).toBe('')
-    const [line, finding, ...detail] = presented.stderr.split('\n')
+    const [config, line, finding, ...detail] = presented.stderr.split('\n')
+    expect(config).toBe(`config: ${join(dir, 'config.json')}`)
     expect(line).toMatch(
       /^error: StrictModeError \[invalid_request_object\]: Strict mode \(presentation\) refuses it: .*\[vp\.request_object\.aud_mismatch\] \(exchanges show [\w-]+\)$/,
     )
