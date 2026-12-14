@@ -14,8 +14,8 @@ import {
   PresentationRequestError,
   type ResolvedPresentationRequest,
   StrictModeError,
-  type TrustPolicy,
   type Wallet,
+  type WalletOptions,
 } from '../src/index.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import {
@@ -114,17 +114,14 @@ function mdocElements(presentation: unknown): string[] {
 }
 
 /**
- * The HAIP 1.0 report findings of an answer to the FakeVerifier's default request (`x509_san_dns`, a self-signed
- * certificate, `direct_post`): its summary, then a warning per rule it does not meet; the encryption rules are left out
- * of a `direct_post` answer, which already breaks response_mode.
+ * The HAIP 1.0 report findings of an answer to the FakeVerifier's default request (`x509_san_dns`, a certificate its
+ * root CA issued, `direct_post`): its summary, then a warning per rule it does not meet; the encryption rules are left
+ * out of a `direct_post` answer, which already breaks response_mode.
  */
-const HAIP_UNMET_BY_DEFAULT = [
-  'haip.not_met',
-  'haip.response_mode',
-  'haip.client_id_prefix',
-  'haip.x5c_leaf_not_self_signed',
-  'haip.x5c_no_trust_anchor',
-]
+const HAIP_UNMET_BY_DEFAULT = ['haip.not_met', 'haip.response_mode', 'haip.client_id_prefix']
+
+/** What every X.509-signed request reports when the wallet has no verifier trust anchors configured. */
+const UNCHECKED = 'trust.verifier.anchors_not_configured'
 
 const presentationOf = (received: ReceivedResponse | undefined, queryId: string) =>
   (received?.payload.vp_token as Record<string, unknown[]> | undefined)?.[queryId]?.[0]
@@ -137,8 +134,8 @@ describe('presentation', () => {
   let sdJwt: Credential
   let mdoc: Credential
 
-  async function open(trust?: TrustPolicy) {
-    wallet = await openWallet({ platform: verifier.platform(join(dir, 'wallet.db')), ...(trust && { trust }) })
+  async function open(options: Omit<WalletOptions, 'platform'> = {}) {
+    wallet = await openWallet({ platform: verifier.platform(join(dir, 'wallet.db')), ...options })
   }
 
   async function receive(configuration: 'pid-sd-jwt' | 'pid-mdoc'): Promise<Credential> {
@@ -189,7 +186,7 @@ describe('presentation', () => {
           chain: [
             {
               subject: 'CN=Medusa Test Verifier, C=NL',
-              issuer: 'CN=Medusa Test Verifier, C=NL',
+              issuer: 'CN=Medusa Test Verifier CA, C=NL',
               notBefore: expect.any(String),
               notAfter: expect.any(String),
               sanDnsNames: [FAKE_VERIFIER_HOST],
@@ -199,11 +196,7 @@ describe('presentation', () => {
           ],
           thumbprint: expect.any(String),
         },
-        trust: {
-          status: 'unknown',
-          reason: expect.stringContaining('presented-chain trust policy vouches for no verifier'),
-          checkedAt: expect.any(String),
-        },
+        trust: { status: 'unknown', reason: 'no verifier trust anchors configured', checkedAt: expect.any(String) },
       })
       expect(request).toMatchObject({
         responseMode: 'direct_post',
@@ -223,8 +216,11 @@ describe('presentation', () => {
           },
         ],
         unmatched: [],
-        // direct_post, where HAIP expects direct_post.jwt: a fact, not a warning.
-        findings: [expect.objectContaining({ code: 'vp.response.unencrypted', severity: 'info' })],
+        // direct_post, where HAIP expects direct_post.jwt, and no anchors to check the chain against: facts.
+        findings: [
+          expect.objectContaining({ code: UNCHECKED, severity: 'info', area: 'trust', step: 'request' }),
+          expect.objectContaining({ code: 'vp.response.unencrypted', severity: 'info' }),
+        ],
         raw: { client_id: `x509_san_dns:${FAKE_VERIFIER_HOST}`, nonce: payload.nonce },
       })
       expect(request.matches['pid-sd-jwt']).toEqual([
@@ -257,24 +253,34 @@ describe('presentation', () => {
       expect(plain.request.requestDelivery).toEqual({ type: 'plain' })
     })
 
-    it('reports the verifier trusted by a policy that pins its certificate, and resolves under one that does not', async () => {
+    it('reports the verifier trusted by a verifier trust anchor, apart from the policy credentials are verified with', async () => {
       await wallet.close()
       const issuerCertificate = testIssuer.signerCertificate('issuer').toString('base64')
-      await open({ certificates: [issuerCertificate, verifier.certificateBase64] })
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
       const trusted = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, clientIdPrefix: 'x509_hash' })
       await wallet.close()
-      await open({ certificates: [issuerCertificate] })
+      // The policy received credentials are verified with vouches for no verifier.
+      await open({
+        trust: { certificates: [verifier.rootCertificateBase64] },
+        verifierTrustAnchors: [issuerCertificate],
+      })
       const untrusted = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, clientIdPrefix: 'x509_hash' })
 
       expect(trusted.request.verifier.trust).toEqual({
         status: 'trusted',
-        anchor: 'CN=Medusa Test Verifier, C=NL',
+        anchor: 'CN=Medusa Test Verifier CA, C=NL',
         checkedAt: expect.any(String),
       })
+      expect(trusted.request.findings).toContainEqual(
+        expect.objectContaining({ code: 'trust.verifier.trusted', severity: 'info', area: 'trust' }),
+      )
       expect(untrusted.request.verifier.trust).toMatchObject({
         status: 'unknown',
-        reason: expect.stringContaining('does not verify up to a pinned certificate'),
+        reason: expect.stringContaining('neither in the x5c nor a verifier trust anchor'),
       })
+      expect(untrusted.request.findings).toContainEqual(
+        expect.objectContaining({ code: 'trust.verifier.x5c_chain_incomplete', severity: 'warning' }),
+      )
     })
 
     it('reports an unmatched query with why each credential of its type falls short', async () => {
@@ -322,6 +328,7 @@ describe('presentation', () => {
       expect(request.requestDelivery).toMatchObject({ type: 'by_reference', requestUriMethod: 'post' })
       expect(request.findings).toEqual([
         expect.objectContaining({ code: 'vp.request_object.not_encrypted', severity: 'info' }),
+        expect.objectContaining({ code: UNCHECKED }),
         expect.objectContaining({ code: 'vp.response.unencrypted' }),
       ])
     })
@@ -400,11 +407,16 @@ describe('presentation', () => {
       return { error: refused, exchange }
     }
 
-    it.each<[string, Record<string, unknown>]>([
-      ['verifier_attestation', { client_id: `verifier_attestation:${FAKE_VERIFIER_HOST}` }],
-      ['openid_federation', { client_id: FAKE_VERIFIER }],
-    ])('refuses the %s client id prefix as invalid_request', async (_prefix, parameters) => {
-      await expectRefused(await byValue(parameters), 'invalid_request')
+    it('refuses a verifier_attestation Request Object without a Verifier Attestation as invalid_request_object', async () => {
+      await expectRefused(
+        await byValue({ client_id: `verifier_attestation:${FAKE_VERIFIER_HOST}` }),
+        'invalid_request_object',
+        /no Verifier Attestation JWT in its jwt header/,
+      )
+    })
+
+    it('refuses an openid_federation Request Object that names no kid as invalid_request', async () => {
+      await expectRefused(await byValue({ client_id: `openid_federation:${FAKE_VERIFIER}` }), 'invalid_request', /kid/)
     })
 
     it('refuses a pre-registered verifier as invalid_request', async () => {
@@ -759,6 +771,7 @@ describe('presentation', () => {
         // Each starts from the findings of the request; only the presentation was answered without redirect_uri.
         expect(exchange.findings.map(({ code }) => code)).toEqual([
           'vp.request_object.not_encrypted',
+          UNCHECKED,
           'vp.response.unencrypted',
           ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
           ...HAIP_UNMET_BY_DEFAULT,
@@ -1300,9 +1313,9 @@ describe('presentation', () => {
 
     it('reports a response encryption key without alg (§8.3), and one an earlier request used', async () => {
       const first = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
-      expect(codes(first.request)).toEqual([])
+      expect(codes(first.request)).toEqual([UNCHECKED])
       // The same request resolved again (inspect, then present) is not a reuse.
-      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([])
+      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([UNCHECKED])
       const second = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
       expect(found(second.request, 'vp.client_metadata.key_reused')).toMatchObject({
         severity: 'warning',
@@ -1363,7 +1376,11 @@ describe('presentation', () => {
       const redirected = await wallet.presentation.present(
         (await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })).request,
       )
-      expect(redirected.findings.map(({ code }) => code)).toEqual(['vp.response.unencrypted', ...HAIP_UNMET_BY_DEFAULT])
+      expect(redirected.findings.map(({ code }) => code)).toEqual([
+        UNCHECKED,
+        'vp.response.unencrypted',
+        ...HAIP_UNMET_BY_DEFAULT,
+      ])
     })
 
     describe('in strict mode for presentation', () => {
@@ -1418,7 +1435,7 @@ describe('presentation', () => {
 
       it('answers a request with warnings and info only', async () => {
         const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { aud: undefined } })
-        expect(codes(request)).toEqual(['vp.request_object.aud_missing', 'vp.response.unencrypted'])
+        expect(codes(request)).toEqual([UNCHECKED, 'vp.request_object.aud_missing', 'vp.response.unencrypted'])
         await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
       })
     })

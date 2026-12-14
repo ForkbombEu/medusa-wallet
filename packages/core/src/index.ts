@@ -153,8 +153,10 @@ export {
   type VerificationLog,
   type VerificationPresentationLog,
   type VerificationRequestLog,
+  type VerifierAttestationSummary,
   type VerifierClientIdPrefix,
   type VerifierResponse,
   type VerifierTrust,
 } from './presentation/types.js'
+export { verifierTrustAnchorProblem } from './presentation/verifier-x509.js'
 export { openWallet, type Wallet, type WalletOptions } from './wallet.js'

@@ -194,7 +194,8 @@ describe('wallet.dcApi.inspect', () => {
     const decrypted = await verifier.decrypt(String(jwe))
     expect(decrypted.vp_token).toEqual(inspection.payload.vp_token)
     expect(inspection.vpToken['pid-mdoc']?.[0]).toMatchObject({ format: 'mso_mdoc' })
-    expect(inspection.findings).toEqual([])
+    // The wallet has no verifier trust anchors: the chain is checked, not against an anchor.
+    expect(inspection.findings.map(({ code }) => code)).toEqual(['trust.verifier.anchors_not_configured'])
   })
 
   it('reports a signed request whose expected_origins miss the origin, and inspects it bound to the origin', async () => {

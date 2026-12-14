@@ -1,6 +1,6 @@
 import { MdocRecord, type SdJwtVcRecord } from '@credo-ts/core'
 import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
-import type { MedusaAgent, TrustPolicy } from '../agent.js'
+import type { MedusaAgent } from '../agent.js'
 import { NoMatchingCredentialError, PresentationError, PresentationRequestError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
@@ -14,8 +14,9 @@ import { matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { strictErrorCode } from './presentation.js'
 import type { ResolvedRequestState } from './request.js'
 import { describeRequestFailure, joseHeader, requestErrorCode } from './request-errors.js'
+import { uncheckedVerifier, type VerifierTrustOptions } from './resolve.js'
 import { planPresentation } from './selection.js'
-import { requestSigner, verifierTrust } from './trust.js'
+import { requestSigner } from './trust.js'
 import type {
   DecodedPresentation,
   PresentationCandidate,
@@ -31,6 +32,7 @@ import type {
   VerifierTrust,
 } from './types.js'
 import { multisignedRefusal, responseTypeRefusal, withExchange } from './unsupported.js'
+import { checkX509Chain } from './verifier-x509.js'
 
 /*
  * OpenID4VP over the W3C Digital Credentials API (OpenID4VP 1.0 Appendix A), in inspect mode. A web page cannot
@@ -133,7 +135,8 @@ export interface DcApiInspector {
 export interface DcApiExchanges {
   recorder: ExchangeRecorder
   store: ExchangeStore
-  trust: TrustPolicy
+  /** What verifiers are checked against: a DC API request's `x5c` chain, against the verifier trust anchors. */
+  verifierTrust: VerifierTrustOptions
   strict: StrictMode
 }
 
@@ -415,7 +418,7 @@ function presentedCredentials(state: ResolvedRequestState, choice: PresentationC
 
 export function createDcApiInspector(
   agent: MedusaAgent,
-  { recorder, store, trust, strict }: DcApiExchanges,
+  { recorder, store, verifierTrust, strict }: DcApiExchanges,
 ): DcApiInspector {
   const holder = agent.openid4vc.holder
 
@@ -522,7 +525,17 @@ export function createDcApiInspector(
       ? requestSigner(signedRequest.signer, String(signedRequest.signer.alg ?? signedRequest.header.alg))
       : undefined
     const x5c = signedRequest?.signer.method === 'x5c' ? signedRequest.signer.x5c : undefined
-    const verifierTrustResult = await verifierTrust(agent.context, trust, signer, x5c)
+    // Credo verified the signature, and the chain against its own root (`agent.ts`); medusa checks it as for a request
+    // to a response_uri.
+    const checked = x5c
+      ? await checkX509Chain(agent.context, x5c, {
+          prefix: 'trust.verifier',
+          what: 'the request',
+          anchors: verifierTrust.anchors,
+        })
+      : uncheckedVerifier(signedRequest)
+    found.push(...checked.findings)
+    const verifierTrustResult = checked.trust
     const clientId = credo.verifier.clientIdPrefix === 'origin' ? `origin:${origin}` : credo.verifier.effectiveClientId
     const request: DcApiRequest = {
       protocol,

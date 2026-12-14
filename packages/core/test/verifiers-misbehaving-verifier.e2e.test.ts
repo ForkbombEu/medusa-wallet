@@ -181,14 +181,14 @@ const REFUSED: Refused[] = [
     told: true,
   },
   {
-    name: 'a client id prefix medusa does not answer (verifier_attestation)',
+    name: 'a verifier_attestation client id with no Verifier Attestation in the jwt header',
     options: {
       request_mutation: {
         request_object: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
         outer_request: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
       },
     },
-    code: 'invalid_request',
+    code: 'invalid_request_object',
     told: true,
   },
   {
@@ -343,6 +343,35 @@ const POST_BEHAVIORS: Array<{
     encrypted: false,
     finding: { code: 'vp.request_object.not_encrypted', severity: 'info' },
   },
+]
+
+/**
+ * `certificate_chain`: what medusa reports of a request signed under another chain, by a wallet whose verifier trust
+ * anchor is the verifier's own certificate (`verifier-x509.ts`), and the `error` finding strict mode for `trust`
+ * refuses it for, if any.
+ */
+const CHAINS: Array<{
+  chain: 'unrelated_self_signed' | 'untrusted_root' | 'incomplete_chain'
+  findings: Array<{ code: string; severity: FindingSeverity }>
+  strictFinding?: string
+}> = [
+  {
+    chain: 'unrelated_self_signed',
+    findings: [
+      { code: 'trust.verifier.x5c_self_signed_leaf', severity: 'error' },
+      { code: 'trust.verifier.untrusted', severity: 'warning' },
+    ],
+    strictFinding: 'trust.verifier.x5c_self_signed_leaf',
+  },
+  {
+    chain: 'untrusted_root',
+    findings: [
+      { code: 'trust.verifier.x5c_includes_anchor', severity: 'error' },
+      { code: 'trust.verifier.untrusted', severity: 'warning' },
+    ],
+    strictFinding: 'trust.verifier.x5c_includes_anchor',
+  },
+  { chain: 'incomplete_chain', findings: [{ code: 'trust.verifier.x5c_chain_incomplete', severity: 'warning' }] },
 ]
 
 describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
@@ -560,57 +589,88 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
 
     /*
      * `certificate_chain` replaces the x5c chain and recomputes the x509_hash client id from its leaf, so the chain is
-     * the only defect. medusa verifies a Request Object's chain against its own root whatever the trust policy
-     * (`agent.ts`): a chain that is consistent is accepted, and whether medusa trusts the verifier is a report
-     * (`verifier.trust`), never a refusal. FCAF expects a wallet with a trust list to refuse these requests; medusa
-     * reports them `unknown` with the verifier's real root pinned, and the user decides.
+     * the only defect. medusa checks a Request Object's chain apart from issuers, against the verifier trust anchors
+     * (`verifier-x509.ts`): each defect is a finding of area `trust` and `verifier.trust` says whether an anchor vouches
+     * for the verifier, refused only in strict mode for `trust` (`invalid_client`). capture-wallet signs with its leaf
+     * alone, so the anchor here is that certificate, pinned: a warning, not an anchor inside the x5c. FCAF expects a wallet with a trust
+     * list to refuse these requests; medusa does in strict mode for an `error` finding, and reports them otherwise.
      */
     describe('another certificate chain', () => {
-      let pinnedWallet: Wallet
-      let realRoot: string
+      let anchoredWallet: Wallet
+      let strictTrustWallet: Wallet
 
       beforeAll(async () => {
         const created = await createPresentationSession(BASE)
         const request = await wallet.presentation.resolveRequest(created.deeplink)
         const signer = request.verifier.signer
-        const root = signer?.chain?.at(-1)?.der
-        if (signer?.method !== 'x5c' || root === undefined) {
+        const anchor = signer?.chain?.at(-1)?.der
+        if (signer?.method !== 'x5c' || anchor === undefined) {
           throw new Error('the x509_hash request is not signed with an x5c chain')
         }
-        realRoot = root
-        pinnedWallet = await openWallet({
-          platform: nodePlatform({ path: join(dir, 'pinned.db') }),
-          allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
-          trust: { certificates: [realRoot] },
+        const allowInsecureHttp = captureWalletUrl?.startsWith('http://') ?? false
+        anchoredWallet = await openWallet({
+          platform: nodePlatform({ path: join(dir, 'anchored.db') }),
+          allowInsecureHttp,
+          verifierTrustAnchors: [anchor],
+        })
+        strictTrustWallet = await openWallet({
+          platform: nodePlatform({ path: join(dir, 'strict-trust.db') }),
+          allowInsecureHttp,
+          verifierTrustAnchors: [anchor],
+          strict: { enabled: true, areas: ['trust'] },
         })
       }, 60_000)
       afterAll(async () => {
-        await pinnedWallet?.close()
+        await anchoredWallet?.close()
+        await strictTrustWallet?.close()
       })
 
-      it("reports the verifier's own chain trusted with its root pinned", async () => {
+      const trustFindings = (request: { findings: readonly { code: string; severity: string; area: string }[] }) =>
+        request.findings.filter(({ area }) => area === 'trust').map(({ code, severity }) => ({ code, severity }))
+
+      it("reports the verifier's own chain trusted by its pinned certificate, a warning strict mode for trust answers", async () => {
         const created = await createPresentationSession(BASE)
-        const request = await pinnedWallet.presentation.resolveRequest(created.deeplink)
+        const request = await anchoredWallet.presentation.resolveRequest(created.deeplink)
         expect(request.verifier.trust.status).toBe('trusted')
+        expect(trustFindings(request)).toEqual([
+          { code: 'trust.verifier.x5c_leaf_is_anchor', severity: 'warning' },
+          { code: 'trust.verifier.trusted', severity: 'info' },
+        ])
+
+        const strict = await createPresentationSession(BASE)
+        const strictRequest = await strictTrustWallet.presentation.resolveRequest(strict.deeplink)
+        expect(strictRequest.verifier.trust.status).toBe('trusted')
       })
 
-      it.for(['unrelated_self_signed', 'untrusted_root', 'incomplete_chain'] as const)(
-        'resolves a request signed under a %s chain, reported unknown with the real root pinned',
-        async (chain, context) => {
+      for (const { chain, findings, strictFinding } of CHAINS) {
+        it(`resolves a request signed under a ${chain} chain, reported unknown to the anchor`, async (context) => {
           const options = { request_behavior: { certificate_chain: chain } }
           const created = await session(context, options)
 
-          const request = await pinnedWallet.presentation.resolveRequest(created.deeplink)
+          const request = await anchoredWallet.presentation.resolveRequest(created.deeplink)
 
           await expectApplied(created.session_id, options)
           expect(request.verifier.clientIdPrefix).toBe('x509_hash')
           expect(request.verifier.signer).toMatchObject({ method: 'x5c' })
-          expect(request.verifier.trust).toMatchObject({
-            status: 'unknown',
-            reason: expect.stringMatching(/does not verify up to a pinned certificate/),
-          })
-        },
-      )
+          expect(request.verifier.trust.status).toBe('unknown')
+          expect(trustFindings(request)).toEqual(findings)
+        })
+
+        if (strictFinding === undefined) continue
+        it(`refuses a request signed under a ${chain} chain in strict mode for trust with invalid_client, and tells the verifier`, async (context) => {
+          const created = await session(context, { request_behavior: { certificate_chain: chain } })
+
+          const error = await strictTrustWallet.presentation
+            .resolveRequest(created.deeplink, { notifyVerifier: true })
+            .catch((caught: unknown) => caught)
+
+          expect(error).toBeInstanceOf(StrictModeError)
+          const refused = error as StrictModeError
+          expect(refused.findings.map(({ code }) => code)).toEqual([strictFinding])
+          expect(refused.errorCode).toBe('invalid_client')
+          await expectVerifierTold(strictTrustWallet, refused, created.session_id, 'invalid_client')
+        })
+      }
 
       it('resolves a request whose x5c carries the trust anchor', async (context) => {
         const options = { request_behavior: { certificate_chain: 'with_trust_anchor' as const } }

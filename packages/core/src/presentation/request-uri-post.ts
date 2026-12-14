@@ -1,6 +1,4 @@
 import { TypedArrayEncoder } from '@credo-ts/core'
-import { OpenId4VpHolderService } from '@credo-ts/openid4vc'
-import type { MedusaAgent } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
 import type { Exchange } from '../exchanges/types.js'
 import type { Finding } from '../findings.js'
@@ -13,7 +11,7 @@ import { joseHeader, jwtPayload, requestParameters } from './request-errors.js'
  * OpenID4VP 1.0 §5.10 `request_uri_method=post`, done by medusa itself: Credo 0.7.5 POSTs an empty body. medusa POSTs
  * `wallet_metadata` and a fresh `wallet_nonce` as a form, offers an ephemeral key to encrypt the Request Object to,
  * decrypts it when it comes as a JWE, checks the nonce came back and the client ids agree, and hands the Request
- * Object to Credo by value. What it finds are findings of area `presentation`, step `request`: reported, never a reason
+ * Object by value to `resolve.ts`. What it finds are findings of area `presentation`, step `request`: reported, never a reason
  * to stop unless strict mode is on for `presentation`.
  */
 
@@ -54,7 +52,14 @@ export interface RequestUriPostLog {
 }
 
 /** The client identifier prefixes medusa answers (§5.9). */
-const CLIENT_ID_PREFIXES = ['x509_san_dns', 'x509_hash', 'decentralized_identifier', 'redirect_uri']
+const CLIENT_ID_PREFIXES = [
+  'x509_san_dns',
+  'x509_hash',
+  'decentralized_identifier',
+  'redirect_uri',
+  'verifier_attestation',
+  'openid_federation',
+]
 
 /**
  * The `wallet_metadata` medusa sends (§10): what it presents and answers, and, when it offers encryption, the key and
@@ -125,7 +130,7 @@ function revealRequestObject(exchange: Exchange, requestUri: string, plaintext: 
 }
 
 /**
- * POSTs to the request's `request_uri` (§5.10.1) and returns the authorization request URI to give Credo: the same
+ * POSTs to the request's `request_uri` (§5.10.1) and returns the authorization request URI to resolve: the same
  * scheme, `client_id` and the Request Object by value, decrypted. `post` collects the log and findings as it goes,
  * so a failure keeps them. Fails with PresentationRequestError: `invalid_request` when the `request_uri` gives no
  * answer or a non-2xx one, `invalid_request_object` when a JWE cannot be decrypted.
@@ -244,7 +249,7 @@ export async function postRequestUri(
     }
   }
 
-  // Unverified: Credo verifies it right after.
+  // Unverified: `resolve.ts` verifies it right after.
   const payload = jwtPayload(jwt) ?? {}
   const received = payload.wallet_nonce
   if (nonce === undefined) {
@@ -287,7 +292,7 @@ export async function postRequestUri(
     )
   }
 
-  // The signed client_id is the one Credo verifies against the signer; the request's own is only reported.
+  // The signed client_id is the one verified against the signer; the request's own is only reported.
   const byValue = new URLSearchParams({
     client_id: typeof innerClientId === 'string' ? innerClientId : (outerClientId ?? ''),
     request: jwt,
@@ -301,35 +306,3 @@ export const newRequestUriPost = (): RequestUriPost => ({
   log: { sent: {}, walletNonce: { check: 'not_sent' } },
   findings: [],
 })
-
-// What medusa reaches of Credo's OpenID4VP holder service: the client it resolves requests with (private in its types).
-interface HolderClients {
-  getOpenid4vpClient(...args: unknown[]): {
-    resolveOpenId4vpAuthorizationRequest(options: { wallet?: Record<string, unknown> }): Promise<unknown>
-  }
-}
-
-/**
- * Runs `task` with Credo's holder told which `wallet_nonce` the Request Object carries: `@openid4vc/openid4vp` 0.6.0
- * refuses a request whose `wallet_nonce` differs from the one it expects, and Credo 0.7.5 never says it expects one,
- * so any request answering a `wallet_nonce` would fail. medusa checks the nonce itself (`postRequestUri`), so Credo is
- * told the value the request carries. For that one resolution an own property shadows the service's
- * `getOpenid4vpClient`, as `agent.ts` does for status checks.
- */
-export async function withWalletNonce<T>(agent: MedusaAgent, walletNonce: unknown, task: () => Promise<T>): Promise<T> {
-  if (typeof walletNonce !== 'string') return task()
-  const service = agent.dependencyManager.resolve(OpenId4VpHolderService) as unknown as HolderClients
-  const clientFor = service.getOpenid4vpClient.bind(service)
-  service.getOpenid4vpClient = (...args) => {
-    const client = clientFor(...args)
-    const resolve = client.resolveOpenId4vpAuthorizationRequest.bind(client)
-    client.resolveOpenId4vpAuthorizationRequest = (options) =>
-      resolve({ ...options, wallet: { ...options.wallet, expectedNonce: walletNonce } })
-    return client
-  }
-  try {
-    return await task()
-  } finally {
-    Reflect.deleteProperty(service, 'getOpenid4vpClient')
-  }
-}

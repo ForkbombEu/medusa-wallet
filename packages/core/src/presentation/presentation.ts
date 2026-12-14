@@ -1,6 +1,6 @@
 import { Kms, MdocRecord, TypedArrayEncoder } from '@credo-ts/core'
 import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
-import type { MedusaAgent, TrustPolicy } from '../agent.js'
+import type { MedusaAgent } from '../agent.js'
 import { NoMatchingCredentialError, PresentationError, PresentationRequestError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
@@ -32,8 +32,8 @@ import {
   type RequestUriPost,
   type RequestUriPostOptions,
   requestUriMethod,
-  withWalletNonce,
 } from './request-uri-post.js'
+import { resolveAuthorizationRequest, type VerifierTrustOptions, withVerifierMetadata } from './resolve.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
 import {
@@ -130,8 +130,8 @@ export interface Presentation {
 export interface PresentationExchanges {
   recorder: ExchangeRecorder
   store: ExchangeStore
-  /** The policy received credentials are verified with; verifiers are reported against it (`VerifierTrust`). */
-  trust: TrustPolicy
+  /** What verifiers are checked against (`VerifierTrust`), apart from the policy credentials are verified with. */
+  verifierTrust: VerifierTrustOptions
   /** Strict mode: with it on for `presentation`, a request with an `error` finding is refused (StrictModeError). */
   strict: StrictMode
   /** Where requests to `request_uri` and `response_uri` go out minimal, and `trusted_authorities` URLs never do. */
@@ -146,12 +146,14 @@ export interface PresentationExchanges {
 /**
  * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
  * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_client` for one about
- * `client_metadata`, `invalid_request` otherwise.
+ * `client_metadata` or about the verifier's trust (area `trust`) alone, `invalid_request` otherwise.
  */
 export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
   if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
   if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
   if (findings.some((finding) => finding.code.startsWith('vp.client_metadata.'))) return 'invalid_client'
+  // A verifier medusa does not trust failed to authenticate as a client (RFC 6749 §5.2).
+  if (findings.every((finding) => finding.area === 'trust')) return 'invalid_client'
   return 'invalid_request'
 }
 
@@ -182,7 +184,7 @@ export function createPresentation(
   {
     recorder,
     store,
-    trust,
+    verifierTrust,
     strict,
     transport,
     userAgent = 'runtime',
@@ -440,31 +442,25 @@ export function createPresentation(
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
-            let credo: OpenId4VpResolvedAuthorizationRequest
+            let byValue: string | undefined
             if (requestUriMethod(uri) === 'post') {
               post = newRequestUriPost()
               const fetch = agent.config.agentDependencies.fetch
-              const byValue = await postRequestUri({ fetch, exchange }, uri, options.requestUriPost ?? {}, post)
-              credo = await withWalletNonce(agent, post.log.walletNonce.received, () =>
-                holder.resolveOpenId4VpAuthorizationRequest(byValue),
-              )
-            } else {
-              credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
+              byValue = await postRequestUri({ fetch, exchange }, uri, options.requestUriPost ?? {}, post)
             }
+            const { credo, verifier } = await resolveAuthorizationRequest(
+              agent.context,
+              byValue ?? uri,
+              verifierTrust,
+              post?.log.walletNonce.received,
+            )
             const dcql = await requestDcql(agent.context, credo, options.scopes, {
               fetch: agent.config.agentDependencies.fetch,
               anchors: federationTrustAnchors,
               allowInsecureHttp,
               issuedBy,
             })
-            const request = await toResolvedRequest(
-              agent.context,
-              trust,
-              uri,
-              answeredPayload(credo, dcql),
-              post?.log,
-              dcql,
-            )
+            const request = toResolvedRequest(verifier, uri, answeredPayload(credo, dcql), post?.log, dcql)
             // As sent: a request by scope carries no dcql_query.
             request.raw = JSON.parse(JSON.stringify(credo.authorizationRequestPayload)) as Record<string, unknown>
             request.findings.unshift(...(post?.findings ?? []))
@@ -538,11 +534,18 @@ export function createPresentation(
           log.presentation = { choice: plan.choice }
           let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
           try {
-            result = await holder.acceptOpenId4VpAuthorizationRequest({
-              authorizationRequestPayload: state.credo.authorizationRequestPayload,
-              dcql: { credentials: plan.credentials },
-              ...(plan.transactionData && { transactionData: plan.transactionData }),
-            })
+            const accept = () =>
+              holder.acceptOpenId4VpAuthorizationRequest({
+                authorizationRequestPayload: state.credo.authorizationRequestPayload,
+                dcql: { credentials: plan.credentials },
+                ...(plan.transactionData && { transactionData: plan.transactionData }),
+              })
+            const federationMetadata =
+              request.verifier.clientIdPrefix === 'openid_federation' ? payload.client_metadata : undefined
+            result =
+              typeof federationMetadata === 'object' && federationMetadata !== null
+                ? await withVerifierMetadata(agent, federationMetadata as Record<string, unknown>, accept)
+                : await accept()
           } catch (cause) {
             throw new PresentationError(`Could not present: ${errorMessage(cause)}`, undefined, {
               exchangeId: exchange.id,

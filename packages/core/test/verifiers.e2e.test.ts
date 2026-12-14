@@ -5,7 +5,14 @@ import { browserPlatform } from '@medusa-wallet/browser'
 import { nodePlatform } from '@medusa-wallet/node'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type Credential, NoMatchingCredentialError, openWallet, PresentationError, type Wallet } from '../src/index.js'
+import {
+  type Credential,
+  NoMatchingCredentialError,
+  openWallet,
+  PresentationError,
+  StrictModeError,
+  type Wallet,
+} from '../src/index.js'
 import {
   captureWalletUrl,
   createIssuanceSession,
@@ -17,6 +24,7 @@ import {
   type PresentationSessionOptions,
   SD_JWT_PID_DCQL,
 } from './support/capture-wallet.js'
+import { TestIssuer } from './support/test-issuer.js'
 
 /*
  * OpenID4VP 1.0 against capture-wallet's verifier: a PID received from its `eu-pid-jwt-proof-only` issuer, as SD-JWT
@@ -172,6 +180,64 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           )
           allChecksPass(await getPresentationSession(session.session_id), false)
         })
+      }
+    })
+  })
+
+  describe('verifier_attestation', () => {
+    it.each(['by_value', 'by_reference'] as Delivery[])(
+      'presents %s, the attestation verified by medusa and reported as trust findings',
+      async (delivery) => {
+        const { session, request } = await presents(
+          {
+            dcql_query: SD_JWT_PID_DCQL,
+            response_mode: 'direct_post.jwt',
+            request_delivery: delivery,
+            client_id_scheme: 'verifier_attestation',
+          },
+          'dc+sd-jwt',
+        )
+        expect(request.verifier.signer).toMatchObject({
+          method: 'verifier_attestation',
+          attestation: { jwt: expect.any(String) },
+        })
+        // No verifier trust anchors in this wallet: the attestation issuer is reported as not checked.
+        expect(request.findings).toContainEqual(
+          expect.objectContaining({ code: 'trust.verifier_attestation.issuer_not_checked', area: 'trust' }),
+        )
+        allChecksPass(await getPresentationSession(session.session_id), false)
+      },
+    )
+
+    it('refuses the request in strict mode for trust when no verifier trust anchor vouches for the attester', async () => {
+      const strictDir = await mkdtemp(join(tmpdir(), 'medusa-e2e-verifier-strict-'))
+      const unrelated = await TestIssuer.create()
+      const strictWallet = await openWallet({
+        platform: nodePlatform({ path: join(strictDir, 'wallet.db') }),
+        allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
+        verifierTrustAnchors: [unrelated.signerCertificate('issuer').toString('base64')],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      try {
+        const session = await createPresentationSession({
+          dcql_query: SD_JWT_PID_DCQL,
+          response_mode: 'direct_post.jwt',
+          request_delivery: 'by_reference',
+          client_id_scheme: 'verifier_attestation',
+        })
+        const error = await strictWallet.presentation
+          .resolveRequest(session.deeplink)
+          .catch((caught: unknown) => caught)
+        expect(error).toBeInstanceOf(StrictModeError)
+        expect((error as StrictModeError).findings.map(({ code }) => code)).toEqual(
+          expect.arrayContaining([expect.stringMatching(/^trust\.verifier_attestation\./)]),
+        )
+        // Not answered: the verifier never got a response.
+        expect((await getPresentationSession(session.session_id)).status).not.toMatch(/^presentation_/)
+      } finally {
+        await strictWallet.close()
+        await unrelated.close()
+        await rm(strictDir, { recursive: true, force: true })
       }
     })
   })
