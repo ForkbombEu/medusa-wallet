@@ -235,6 +235,15 @@ const NONCE_CHECKS = {
   not_sent: 'not sent',
 }
 
+/** Who vouches for the signer, when the prefix says more than the client id: the attester, the federation entity. */
+function vouchedBy(request: ResolvedPresentationRequest): string {
+  const { signer } = request.verifier
+  if (signer?.method === 'verifier_attestation')
+    return `, attested by ${signer.attestation?.iss ?? 'an unnamed issuer'}`
+  if (signer?.method === 'federation') return `, federation entity ${signer.entityId ?? ''}, key ${signer.kid ?? ''}`
+  return ''
+}
+
 /**
  * The stderr line on a `request_uri_method=post` request (OpenID4VP 1.0 §5.10.1): what medusa POSTed, how the
  * Request Object came back and what came of the `wallet_nonce`. Empty for any other request.
@@ -256,11 +265,13 @@ export function requestUriPostNote(request: ResolvedPresentationRequest): string
 
 /**
  * The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, what medusa POSTed
- * for `request_uri_method=post`, then each finding of the request from `level` up.
+ * for `request_uri_method=post`, then each finding of the request from `level` up, the verifier trust ones (area
+ * `trust`) included.
  */
 export function verifierNote(request: ResolvedPresentationRequest, level: FindingSeverity = 'warning'): string {
   const { clientId, clientIdPrefix, trust } = request.verifier
-  return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${requestUriPostNote(request)}${findingLines(request.findings, level)}`
+  const who = `${clientId} (${clientIdPrefix}${vouchedBy(request)})`
+  return `verifier: ${who}: ${describeVerifierTrust(trust)}\n${requestUriPostNote(request)}${findingLines(request.findings, level)}`
 }
 
 /**
