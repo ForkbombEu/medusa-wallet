@@ -31,6 +31,7 @@ import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ClaimValue from './ClaimValue.svelte'
+import DcApiInspect from './DcApiInspect.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
 import JsonView from './JsonView.svelte'
@@ -279,6 +280,8 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
       <ErrorAlert {error} ondismiss={() => (error = undefined)} />
       {#if failedLog}<a class="see-all" href={failedLog}>See the exchange log ↗</a>{/if}
     {/if}
+
+    <DcApiInspect {getWallet} {findingsLevel} />
   </div>
 </section>
 
