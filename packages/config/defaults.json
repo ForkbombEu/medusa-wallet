@@ -20,6 +20,9 @@
       }
     ]
   },
+  "verifier": {
+    "trustAnchors": []
+  },
   "web": {
     "proxyUrl": "https://it.proxy.credimi.io/"
   },

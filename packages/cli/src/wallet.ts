@@ -176,6 +176,7 @@ export async function withWallet<T>(
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db') }),
     allowInsecureHttp,
     federationTrustAnchors,
+    verifierTrustAnchors: config.verifier.trustAnchors,
     strict: strictModeFrom(flags, config),
   })
   try {

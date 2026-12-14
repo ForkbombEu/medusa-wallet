@@ -342,6 +342,53 @@ describe('present output', () => {
     )
   })
 
+  it('names the attester or the federation entity behind the verifier, and its trust findings', () => {
+    const attested = request({
+      verifier: {
+        clientIdPrefix: 'verifier_attestation',
+        clientId: 'verifier_attestation:verifier.medusa.test',
+        signer: {
+          method: 'verifier_attestation',
+          alg: 'ES256',
+          attestation: { iss: 'https://attester.medusa.test', jwt: 'a.b.c' },
+          thumbprint: 't',
+        },
+        trust: { status: 'unknown', reason: 'no verifier trust anchors configured', checkedAt: '2026-12-14T12:00:00Z' },
+      },
+      findings: [
+        {
+          code: 'trust.verifier_attestation.issuer_not_checked',
+          severity: 'warning',
+          message: 'the Verifier Attestation issuer https://attester.medusa.test was not checked',
+          spec: 'OpenID4VP 1.0 §5.9.3',
+          step: 'request',
+          area: 'trust',
+        },
+      ],
+    })
+    expect(verifierNote(attested)).toBe(
+      'verifier: verifier_attestation:verifier.medusa.test (verifier_attestation, attested by https://attester.medusa.test): not trusted: no verifier trust anchors configured\n' +
+        'warning: trust: the Verifier Attestation issuer https://attester.medusa.test was not checked [trust.verifier_attestation.issuer_not_checked] (OpenID4VP 1.0 §5.9.3)\n',
+    )
+    const federated = request({
+      verifier: {
+        clientIdPrefix: 'openid_federation',
+        clientId: 'openid_federation:https://verifier.medusa.test',
+        signer: {
+          method: 'federation',
+          alg: 'ES256',
+          entityId: 'https://verifier.medusa.test',
+          kid: 'k1',
+          thumbprint: 't',
+        },
+        trust: { status: 'unknown', reason: 'HTTP 503', unreachable: true, checkedAt: '2026-12-14T12:00:00Z' },
+      },
+    })
+    expect(verifierNote(federated)).toBe(
+      'verifier: openid_federation:https://verifier.medusa.test (openid_federation, federation entity https://verifier.medusa.test, key k1): unknown, unreachable: HTTP 503\n',
+    )
+  })
+
   it('names the exchange of a presentation or status failure, and of no other', () => {
     expect(loggedExchange(new PresentationRequestError('bad', 'invalid_request', { exchangeId: 'vp-1' }))).toBe('vp-1')
     expect(loggedExchange(new PresentationError('refused', undefined, { exchangeId: 'vp-2' }))).toBe('vp-2')

@@ -46,6 +46,7 @@ The file chosen is the only one read: files are never merged with each other, on
       }
     ]
   },
+  "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\nMIIB…\n-----END CERTIFICATE-----"] },
   "web": { "proxyUrl": "https://proxy.example/" },
   "findings": { "level": "warning" },
   "strict": { "enabled": false, "areas": ["status"] },
@@ -61,6 +62,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - Every section is optional. A section the file gives replaces the default's **as a whole**: a `federation` section with one anchor trusts that anchor only, and nothing of the default federation is kept.
 - `federation.trustAnchors` (required in the section): the anchors, each an entity identifier (https; http too with `--insecure-http`) and its public JWKS, EC or RSA keys with a `kid` and no private key. An empty list checks no issuer.
 - `federation.enabled` (optional, `true`): `false` skips the check.
+- `verifier.trustAnchors` (required in the section; the defaults have none, and a file without the section keeps the defaults'): the certificates, PEM or base64 DER, a verifier's Request Object `x5c` chain, or its Verifier Attestation's, must reach to be trusted (core `verifierTrustAnchors`, see `STANDARDS.md`, Verifier trust rules). They apply to verifiers only: issuers are not checked against them. An empty list reports every verifier chain as not checked against anchors (info). A string that is not a certificate is a usage error.
 - `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
 - `findings.level` (`"info"`, `"warning"` or `"error"`, required in the section): the least severe finding printed on stderr. The web app's Settings start from the defaults' value.
 - `strict.enabled` (`true` or `false`) and `strict.areas` (an array of `"status"`, `"trust"`, `"issuance"`, `"presentation"`), both required in the section: strict mode, and the areas it applies to (see Strict mode below). The web app's Settings start from the defaults' values.
@@ -196,15 +198,19 @@ task run -- receive "$OFFER" --authorization-details
 
 `present` answers an OpenID4VP 1.0 authorization request with DCQL (see `docs/architecture.md`, Presentation): a URI of any scheme (`openid4vp://`, `haip-vp://`, `https://`...), plain, with a signed Request Object by value, or by reference. It never asks anything: without options it presents, for each query the request needs, the first credential that satisfies it (the most recently stored) with the fewest claims a claim set allows. `present inspect <request>` stops before answering and prints what `present` would work from, the resolved request: the verifier, the response mode and delivery, the queries, `matches` (each query's candidate credentials with `disclosedPaths`, the claims each would disclose by default), `unmatched` (with why), `transactionData`, `findings` and the request as resolved (`raw`).
 
-Both print to stderr first who the verifier is, as the request identifies it, and whether the trust policy trusts whoever signed it, report only (it never stops a presentation); then one line per finding of the request (area `presentation`) from the level up, what the request does against OpenID4VP 1.0:
+Both print to stderr first who the verifier is, as the request identifies it (with `verifier_attestation`, who attested it; with `openid_federation`, its entity and key), and whether medusa trusts whoever signed it, checked apart from issuers (`verifier.trustAnchors` in the config file for `x5c` chains and Verifier Attestations, the federation's anchors for `openid_federation`), report only; then one line per finding of the request from the level up: what the request does against OpenID4VP 1.0 (area `presentation`), and what medusa found about its signer (area `trust`, `STANDARDS.md`, Verifier trust rules: a self-signed leaf, a trust anchor inside the `x5c`, a broken, expired or incomplete chain, an untrusted root, the Verifier Attestation's checks, the verifier's federation trust chain):
 
 ```text
-verifier: x509_hash:Uvo3… (x509_hash): not trusted: …
+verifier: x509_hash:Uvo3… (x509_hash): not trusted: no verifier trust anchors configured
 request_uri POST: wallet_metadata (encryption key medusa-request-…), wallet_nonce 3q2-…; Request Object signed, not encrypted; wallet_nonce missing from the Request Object
 error: presentation: the Request Object does not carry the wallet_nonce medusa sent [vp.request_object.wallet_nonce_missing] (OpenID4VP 1.0 §5.10.1)
+verifier: verifier_attestation:verifier.example (verifier_attestation, attested by https://attester.example): not trusted: no verifier trust anchors configured
+warning: trust: the Verifier Attestation issuer https://attester.example was not checked: no verifier trust anchors configured [trust.verifier_attestation.issuer_not_checked] (OpenID4VP 1.0 §5.9.3)
 ```
 
 For a request with `request_uri_method=post`, medusa POSTs to `request_uri` itself (`STANDARDS.md`) and the `request_uri POST:` line says what it sent (`wallet_metadata` with the kid of the encryption key it offered, the `wallet_nonce`, as the config's `presentation.requestUriPost` allows), whether the Request Object came encrypted (its `alg` and `enc`) or only signed, and whether the `wallet_nonce` came back, is missing, came back as another value, or was not sent. `present inspect` prints the same in `requestDelivery.post` on stdout, and `exchanges show <id>` in `verification.request.requestUriPost`, beside the POST and its answer (the decrypted Request Object as the response's `plaintext`). A missing or other `wallet_nonce`, an encrypted Request Object naming another `kid`, and a `client_id` that differs from the Request Object's are `error` findings: reported, and refused only with `--strict` and `presentation` among the config's `strict.areas` (`invalid_request_object`, or `invalid_request` for the `client_id`).
+
+With `--strict` and `trust` among the config's `strict.areas`, a request with an `error` trust finding (an expired chain, a Verifier Attestation whose `sub` is not the client id...) is refused before anything is sent: `error: StrictModeError [invalid_client]: …`. A pre-registered verifier (a `client_id` without a prefix) is refused with `invalid_request`.
 
 The request's findings include the OpenID4VP checks Credo skips (`STANDARDS.md`, Findings and strict mode), e.g. `error: presentation: the Request Object's aud is "https://wallet.example", not https://self-issued.me/v2 (the wallet sent no wallet_metadata issuer) [vp.request_object.aud_mismatch] (OpenID4VP 1.0 §5.8)`. `present` prints after them, the same way, what presenting found: algorithms the verifier's `vp_formats_supported` does not list (`vp.formats.alg_not_supported`, a warning) and an answer without `redirect_uri` (`vp.response.no_redirect_uri`, info). With `--strict` and `presentation` among the config's `strict.areas`, a request with an `error` finding is refused before anything is sent: `StrictModeError` with its §8.5 code (`error: StrictModeError [invalid_request]: …`), then its finding lines and the JSON object of a failure (`errorCode`, and `sentErrorResponse` with `--notify-verifier`, below), and the verifier hears an Error Response only with `--notify-verifier`.
 

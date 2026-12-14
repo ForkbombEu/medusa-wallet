@@ -8,6 +8,7 @@ import {
   STRICT_AREAS,
   type StrictArea,
   trustAnchorProblem,
+  verifierTrustAnchorProblem,
 } from '@medusa-wallet/core'
 
 /**
@@ -16,6 +17,7 @@ import {
  * ```json
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
+ *   "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"] },
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
  *   "strict": { "enabled": false, "areas": ["status"] },
@@ -34,6 +36,13 @@ export interface Config {
     enabled: boolean
     /** The trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
     trustAnchors: FederationTrustAnchor[]
+  }
+  verifier: {
+    /**
+     * The certificates (PEM or base64 DER) verifiers are trusted through, apart from issuers (core
+     * `verifierTrustAnchors`): what a Request Object's `x5c`, or its Verifier Attestation's, must reach. Report only.
+     */
+    trustAnchors: string[]
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
@@ -92,6 +101,20 @@ function federationSection(
     if (problem) throw new ConfigError(`"federation.trustAnchors[${index}]": ${problem}`)
   }
   return { enabled, trustAnchors: trustAnchors as FederationTrustAnchor[] }
+}
+
+function verifierSection(value: unknown): Config['verifier'] {
+  if (!isObject(value)) throw new ConfigError('"verifier" must be an object')
+  onlyKeys(value, ['trustAnchors'], '"verifier"')
+  const { trustAnchors } = value
+  if (!Array.isArray(trustAnchors) || !trustAnchors.every((anchor) => typeof anchor === 'string')) {
+    throw new ConfigError('"verifier.trustAnchors" must be an array of PEM or base64 DER certificates')
+  }
+  for (const [index, anchor] of trustAnchors.entries()) {
+    const problem = verifierTrustAnchorProblem(anchor)
+    if (problem) throw new ConfigError(`"verifier.trustAnchors[${index}]": ${problem}`)
+  }
+  return { trustAnchors }
 }
 
 function webSection(value: unknown): Config['web'] {
@@ -164,11 +187,14 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
       '"status" is no longer a setting: status enforcement is strict mode for the area "status", e.g. "strict": { "enabled": true, "areas": ["status"] }',
     )
   }
-  onlyKeys(value, ['federation', 'web', 'findings', 'strict', 'presentation'], 'the config')
+  onlyKeys(value, ['federation', 'verifier', 'web', 'findings', 'strict', 'presentation'], 'the config')
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
+  // Older config files have no "verifier": no anchors.
+  const verifier =
+    value.verifier === undefined ? (base?.verifier ?? { trustAnchors: [] }) : verifierSection(value.verifier)
   const findings = value.findings === undefined ? base?.findings : findingsSection(value.findings)
   const strict = value.strict === undefined ? base?.strict : strictSection(value.strict)
   if (!web) throw new ConfigError('the config has no "web"')
@@ -179,7 +205,7 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.presentation === undefined
       ? (base?.presentation ?? presentationSection({}))
       : presentationSection(value.presentation)
-  return { federation, web, findings, strict, presentation }
+  return { federation, verifier, web, findings, strict, presentation }
 }
 
 /** The defaults, from `@medusa-wallet/config`: the Credimi test federation, checked. */
