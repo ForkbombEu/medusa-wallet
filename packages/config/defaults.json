@@ -29,5 +29,12 @@
   "strict": {
     "enabled": false,
     "areas": ["status"]
+  },
+  "presentation": {
+    "requestUriPost": {
+      "walletMetadata": true,
+      "walletNonce": true,
+      "encryption": true
+    }
   }
 }

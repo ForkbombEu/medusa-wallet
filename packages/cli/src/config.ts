@@ -18,7 +18,8 @@ import {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
- *   "strict": { "enabled": false, "areas": ["status"] }
+ *   "strict": { "enabled": false, "areas": ["status"] },
+ *   "presentation": { "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true } }
  * }
  * ```
  *
@@ -45,6 +46,14 @@ export interface Config {
     enabled: boolean
     /** The areas strict mode applies to, when it is enabled. */
     areas: StrictArea[]
+  }
+  presentation: {
+    /**
+     * What `request_uri_method=post` sends the verifier's `request_uri` (OpenID4VP 1.0 §5.10.1, core
+     * `ResolveRequestOptions.requestUriPost`): `wallet_metadata`, a `wallet_nonce`, an encryption key in
+     * `wallet_metadata.jwks`. All on by default; off only for negative tests.
+     */
+    requestUriPost: { walletMetadata: boolean; walletNonce: boolean; encryption: boolean }
   }
 }
 
@@ -106,6 +115,28 @@ function strictSection(value: unknown): Config['strict'] {
   return { enabled: value.enabled, areas: [...new Set(areas)] }
 }
 
+const REQUEST_URI_POST_KEYS = ['walletMetadata', 'walletNonce', 'encryption'] as const
+
+function presentationSection(value: unknown): Config['presentation'] {
+  if (!isObject(value)) throw new ConfigError('"presentation" must be an object')
+  onlyKeys(value, ['requestUriPost'], '"presentation"')
+  const post = value.requestUriPost ?? {}
+  if (!isObject(post)) throw new ConfigError('"presentation.requestUriPost" must be an object')
+  onlyKeys(post, [...REQUEST_URI_POST_KEYS], '"presentation.requestUriPost"')
+  for (const key of REQUEST_URI_POST_KEYS) {
+    if (post[key] !== undefined && typeof post[key] !== 'boolean') {
+      throw new ConfigError(`"presentation.requestUriPost.${key}" must be true or false`)
+    }
+  }
+  return {
+    requestUriPost: {
+      walletMetadata: post.walletMetadata !== false,
+      walletNonce: post.walletNonce !== false,
+      encryption: post.encryption !== false,
+    },
+  }
+}
+
 /**
  * Reads `value`, a parsed config file, over `base`: each section it gives replaces that of `base` as a whole. Throws
  * ConfigError, with the reason, when it is not a config.
@@ -117,7 +148,7 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
       '"status" is no longer a setting: status enforcement is strict mode for the area "status", e.g. "strict": { "enabled": true, "areas": ["status"] }',
     )
   }
-  onlyKeys(value, ['federation', 'web', 'findings', 'strict'], 'the config')
+  onlyKeys(value, ['federation', 'web', 'findings', 'strict', 'presentation'], 'the config')
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
@@ -127,7 +158,9 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
   if (!web) throw new ConfigError('the config has no "web"')
   if (!findings) throw new ConfigError('the config has no "findings"')
   if (!strict) throw new ConfigError('the config has no "strict"')
-  return { federation, web, findings, strict }
+  const presentation = value.presentation === undefined ? base?.presentation : presentationSection(value.presentation)
+  if (!presentation) throw new ConfigError('the config has no "presentation"')
+  return { federation, web, findings, strict, presentation }
 }
 
 const require = createRequire(import.meta.url)

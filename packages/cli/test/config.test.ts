@@ -25,6 +25,17 @@ describe('config', () => {
     // Warnings and errors are shown; strict mode is off, and covers status once turned on.
     expect(DEFAULT_CONFIG.findings).toEqual({ level: 'warning' })
     expect(DEFAULT_CONFIG.strict).toEqual({ enabled: false, areas: ['status'] })
+    // request_uri_method=post sends everything OpenID4VP 1.0 §5.10.1 has the wallet send.
+    expect(DEFAULT_CONFIG.presentation).toEqual({
+      requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+    })
+  })
+
+  it('reads what request_uri_method=post sends, each part on unless set to false', () => {
+    expect(
+      parseConfig({ presentation: { requestUriPost: { walletNonce: false } } }, DEFAULT_CONFIG).presentation,
+    ).toEqual({ requestUriPost: { walletMetadata: true, walletNonce: false, encryption: true } })
+    expect(parseConfig({ presentation: {} }, DEFAULT_CONFIG).presentation).toEqual(DEFAULT_CONFIG.presentation)
   })
 
   it('keeps the default of each section a file leaves out, and replaces a section it gives as a whole', () => {
@@ -34,6 +45,7 @@ describe('config', () => {
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,
+      presentation: DEFAULT_CONFIG.presentation,
     })
     expect(parseConfig({ strict: { enabled: true, areas: ['trust', 'status', 'trust'] } }, DEFAULT_CONFIG)).toEqual({
       ...DEFAULT_CONFIG,
@@ -70,6 +82,17 @@ describe('config', () => {
     [{ strict: { enabled: true } }, '"strict.areas" must be an array of "status", "trust", "issuance", "presentation"'],
     [{ strict: { enabled: true, areas: ['federation'] } }, '"strict.areas" must be an array of'],
     [{ strict: { enabled: true, areas: [], level: 'error' } }, '"strict" has an unknown setting "level"'],
+    [{ presentation: [] }, '"presentation" must be an object'],
+    [{ presentation: { post: {} } }, '"presentation" has an unknown setting "post"'],
+    [{ presentation: { requestUriPost: true } }, '"presentation.requestUriPost" must be an object'],
+    [
+      { presentation: { requestUriPost: { walletNonce: 'no' } } },
+      '"presentation.requestUriPost.walletNonce" must be true or false',
+    ],
+    [
+      { presentation: { requestUriPost: { issuer: false } } },
+      '"presentation.requestUriPost" has an unknown setting "issuer"',
+    ],
     // Status enforcement was folded into strict mode; the old section says where it went.
     [
       { status: { enforce: true } },
@@ -126,6 +149,7 @@ describe('config file', () => {
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,
+      presentation: DEFAULT_CONFIG.presentation,
     })
     const vars = { MEDUSA_WALLET_DIR: dir }
 
@@ -157,6 +181,7 @@ describe('config file', () => {
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,
+      presentation: DEFAULT_CONFIG.presentation,
     })
   })
 

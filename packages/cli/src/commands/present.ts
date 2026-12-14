@@ -10,6 +10,7 @@ import {
   type PresentationChoice,
   type PresentationErrorCode,
   type PresentationResult,
+  type RequestUriPostOptions,
   type ResolvedPresentationRequest,
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
@@ -146,13 +147,39 @@ export function buildChoice(
   return { credentials }
 }
 
+const NONCE_CHECKS = {
+  match: 'came back',
+  missing: 'missing from the Request Object',
+  mismatch: 'came back as another value',
+  not_sent: 'not sent',
+}
+
 /**
- * The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, then each finding of
- * the request from `level` up.
+ * The stderr line on a `request_uri_method=post` request (OpenID4VP 1.0 §5.10.1): what medusa POSTed, how the
+ * Request Object came back and what came of the `wallet_nonce`. Empty for any other request.
+ */
+export function requestUriPostNote(request: ResolvedPresentationRequest): string {
+  const delivery = request.requestDelivery
+  if (delivery.type !== 'by_reference' || !delivery.post) return ''
+  const { sent, answer, walletNonce } = delivery.post
+  const keys = (sent.walletMetadata?.jwks as { keys?: Array<{ kid?: unknown }> } | undefined)?.keys ?? []
+  const metadata = sent.walletMetadata
+    ? `wallet_metadata${keys[0] ? ` (encryption key ${String(keys[0].kid)})` : ' (no encryption key)'}`
+    : 'no wallet_metadata'
+  const nonce = sent.walletNonce === undefined ? 'no wallet_nonce' : `wallet_nonce ${sent.walletNonce}`
+  const object = answer?.encrypted
+    ? `encrypted (${String(answer.jweHeader?.alg)} ${String(answer.jweHeader?.enc)})`
+    : 'signed, not encrypted'
+  return `request_uri POST: ${metadata}, ${nonce}; Request Object ${object}; wallet_nonce ${NONCE_CHECKS[walletNonce.check]}\n`
+}
+
+/**
+ * The stderr lines on the verifier of a resolved request: who it is and whether it is trusted, what medusa POSTed
+ * for `request_uri_method=post`, then each finding of the request from `level` up.
  */
 export function verifierNote(request: ResolvedPresentationRequest, level: FindingSeverity = 'warning'): string {
   const { clientId, clientIdPrefix, trust } = request.verifier
-  return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${findingLines(request.findings, level)}`
+  return `verifier: ${clientId} (${clientIdPrefix}): ${describeVerifierTrust(trust)}\n${requestUriPostNote(request)}${findingLines(request.findings, level)}`
 }
 
 /**
@@ -166,8 +193,9 @@ export async function answerRequest(
   action: PresentAction,
   notifyVerifier: boolean,
   level: FindingSeverity = 'warning',
+  requestUriPost?: RequestUriPostOptions,
 ): Promise<PresentationResult | DeclineResult> {
-  const request = await presentation.resolveRequest(uri, { notifyVerifier })
+  const request = await presentation.resolveRequest(uri, { notifyVerifier, ...(requestUriPost && { requestUriPost }) })
   io.stderr(verifierNote(request, level))
   if (action.action === 'decline') {
     return presentation.decline(request, {
@@ -189,8 +217,9 @@ export async function inspectRequest(
   uri: string,
   notifyVerifier: boolean,
   level: FindingSeverity = 'warning',
+  requestUriPost?: RequestUriPostOptions,
 ): Promise<ResolvedPresentationRequest> {
-  const request = await presentation.resolveRequest(uri, { notifyVerifier })
+  const request = await presentation.resolveRequest(uri, { notifyVerifier, ...(requestUriPost && { requestUriPost }) })
   io.stderr(verifierNote(request, level))
   return request
 }
@@ -223,8 +252,8 @@ export function registerPresent(program: Command, io: Io): void {
     .option('--error-description <text>', 'with --decline: the error_description to send')
     .action(async (uri: string, flags: PresentFlags) => {
       const action = presentAction(flags)
-      const result = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level }) =>
-        answerRequest(io, wallet.presentation, uri, action, Boolean(flags.notifyVerifier), level),
+      const result = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level, requestUriPost }) =>
+        answerRequest(io, wallet.presentation, uri, action, Boolean(flags.notifyVerifier), level, requestUriPost),
       )
       io.stdout(toJson(result))
     })
@@ -240,8 +269,8 @@ export function registerPresent(program: Command, io: Io): void {
       if (given.length > 0) {
         throw new UsageError(`present inspect: only --notify-verifier applies, not ${given.join(', ')}`)
       }
-      const request = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level }) =>
-        inspectRequest(io, wallet.presentation, uri, Boolean(notifyVerifier), level),
+      const request = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level, requestUriPost }) =>
+        inspectRequest(io, wallet.presentation, uri, Boolean(notifyVerifier), level, requestUriPost),
       )
       io.stdout(toJson(request))
     })

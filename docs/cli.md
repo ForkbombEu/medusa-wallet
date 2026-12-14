@@ -22,6 +22,7 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Findings shown     | config `findings.level` (`info`, `warning` or `error`)                                 | `warning`: warnings and errors          |
 | Strict mode        | `--strict` / `--no-strict`; config `strict.enabled`                                    | off: every finding is only reported     |
 | Strict areas       | config `strict.areas` (`status`, `trust`, `issuance`, `presentation`)                  | `status`                                |
+| `request_uri` POST | config `presentation.requestUriPost` (`walletMetadata`, `walletNonce`, `encryption`)   | all sent                                |
 
 The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
 
@@ -48,7 +49,8 @@ The file chosen is the only one read: files are never merged with each other, on
   },
   "web": { "proxyUrl": "https://proxy.example/" },
   "findings": { "level": "warning" },
-  "strict": { "enabled": false, "areas": ["status"] }
+  "strict": { "enabled": false, "areas": ["status"] },
+  "presentation": { "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true } }
 }
 ```
 
@@ -58,6 +60,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
 - `findings.level` (`"info"`, `"warning"` or `"error"`, required in the section): the least severe finding printed on stderr. The web app's Settings start from the defaults' value.
 - `strict.enabled` (`true` or `false`) and `strict.areas` (an array of `"status"`, `"trust"`, `"issuance"`, `"presentation"`), both required in the section: strict mode, and the areas it applies to (see Strict mode below). The web app's Settings start from the defaults' values.
+- `presentation.requestUriPost` (optional; each of `walletMetadata`, `walletNonce`, `encryption` `true` or `false`, default `true`): what `present` sends a `request_uri` with `request_uri_method=post` (OpenID4VP 1.0 §5.10.1): `wallet_metadata`, a fresh `wallet_nonce`, and an ephemeral encryption key in `wallet_metadata.jwks` (only with `walletMetadata`). Turning one off is for negative tests: the request still resolves, with an info finding `vp.request.request_uri_post`. The web app's Settings start from the defaults' values.
 - `status` was the section of `status.enforce`, folded into strict mode (`"strict": { "enabled": true, "areas": ["status"] }`) before any release; a file that still has it is refused with a usage error that says so.
 - Any other key is an error. A named file (flag or environment) that is missing, and any chosen file that cannot be read, is not JSON or is not a config, is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet; a missing `<wallet-dir>/config.json` just means the defaults.
 
@@ -191,8 +194,11 @@ Both print to stderr first who the verifier is, as the request identifies it, an
 
 ```text
 verifier: x509_hash:Uvo3… (x509_hash): not trusted: …
-warning: presentation: request_uri_method=post: the Request Object was fetched with an empty POST, no wallet_metadata and no wallet_nonce sent [vp.request.request_uri_post] (OpenID4VP 1.0 §5.10)
+request_uri POST: wallet_metadata (encryption key medusa-request-…), wallet_nonce 3q2-…; Request Object signed, not encrypted; wallet_nonce missing from the Request Object
+error: presentation: the Request Object does not carry the wallet_nonce medusa sent [vp.request_object.wallet_nonce_missing] (OpenID4VP 1.0 §5.10.1)
 ```
+
+For a request with `request_uri_method=post`, medusa POSTs to `request_uri` itself (`STANDARDS.md`) and the `request_uri POST:` line says what it sent (`wallet_metadata` with the kid of the encryption key it offered, the `wallet_nonce`, as the config's `presentation.requestUriPost` allows), whether the Request Object came encrypted (its `alg` and `enc`) or only signed, and whether the `wallet_nonce` came back, is missing, came back as another value, or was not sent. `present inspect` prints the same in `requestDelivery.post` on stdout, and `exchanges show <id>` in `verification.request.requestUriPost`, beside the POST and its answer (the decrypted Request Object as the response's `plaintext`). A missing or other `wallet_nonce`, an encrypted Request Object naming another `kid`, and a `client_id` that differs from the Request Object's are `error` findings: reported, and refused only with `--strict` and `presentation` among the config's `strict.areas` (`invalid_request_object`, or `invalid_request` for the `client_id`).
 
 The request's findings include the OpenID4VP checks Credo skips (`STANDARDS.md`, Findings and strict mode), e.g. `error: presentation: the Request Object's aud is "https://wallet.example", not https://self-issued.me/v2 (the wallet sent no wallet_metadata issuer) [vp.request_object.aud_mismatch] (OpenID4VP 1.0 §5.8)`. `present` prints after them, the same way, what presenting found: algorithms the verifier's `vp_formats_supported` does not list (`vp.formats.alg_not_supported`, a warning) and an answer without `redirect_uri` (`vp.response.no_redirect_uri`, info). With `--strict` and `presentation` among the config's `strict.areas`, a request with an `error` finding is refused before anything is sent: `StrictModeError` with its §8.5 code (`error: StrictModeError [invalid_request]: …`), then its finding lines and the JSON object of a failure (`errorCode`, and `sentErrorResponse` with `--notify-verifier`, below), and the verifier hears an Error Response only with `--notify-verifier`.
 

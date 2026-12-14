@@ -109,6 +109,29 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(exchange.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
   })
 
+  it('presents over request_uri_method=post, saying what it sent, and leaves out the wallet_nonce when configured', async () => {
+    await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    const session = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL, request_uri_method: 'post' })
+
+    const presented = await runCli([...httpFlags, 'present', session.deeplink], env)
+    expect(presented.code).toBe(0)
+    expect(presented.stderr).toMatch(
+      /\nrequest_uri POST: wallet_metadata \(encryption key medusa-request-[^)]+\), wallet_nonce \S+; Request Object [^;]+; wallet_nonce came back\n/,
+    )
+    await expectValidated(session.session_id)
+
+    // A config that leaves the nonce out: nothing to check, an info finding, which the default level hides.
+    const config = join(dir, 'config.json')
+    await writeFile(config, JSON.stringify({ presentation: { requestUriPost: { walletNonce: false } } }))
+    const second = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL, request_uri_method: 'post' })
+    const inspected = await runCli([...httpFlags, 'present', 'inspect', second.deeplink], env)
+    expect(inspected.code).toBe(0)
+    expect(inspected.stderr).toContain(`config: ${config}\n`)
+    expect(inspected.stderr).toMatch(/no wallet_nonce; Request Object [^;]+; wallet_nonce not sent\n/)
+    const request = JSON.parse(inspected.stdout) as { requestDelivery: { post: { sent: Record<string, unknown> } } }
+    expect(Object.keys(request.requestDelivery.post.sent)).toEqual(['walletMetadata'])
+  })
+
   it('presents an mdoc PID in clear, choosing the credential and the claims', async () => {
     const credentialId = await receivePid('urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof')
     const session = await createPresentationSession({ dcql_query: MDOC_PID_DCQL, response_mode: 'direct_post' })
