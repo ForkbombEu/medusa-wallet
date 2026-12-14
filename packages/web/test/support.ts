@@ -421,6 +421,7 @@ type Stub = {
   resolveRequest: ReturnType<typeof vi.fn>
   present: ReturnType<typeof vi.fn>
   decline: ReturnType<typeof vi.fn>
+  inspectDcApi: ReturnType<typeof vi.fn>
   list: ReturnType<typeof vi.fn>
   get: ReturnType<typeof vi.fn>
   delete: ReturnType<typeof vi.fn>
@@ -444,6 +445,7 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
     resolveRequest: vi.fn(),
     present: vi.fn(),
     decline: vi.fn(),
+    inspectDcApi: vi.fn(),
     list: vi.fn().mockResolvedValue([]),
     get: vi.fn(),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -468,6 +470,7 @@ export function stubWallet(): { stub: Stub; getWallet: () => Promise<WalletLike>
       present: stub.present,
       decline: stub.decline,
     },
+    dcApi: { inspect: stub.inspectDcApi },
     credentials: {
       list: stub.list,
       get: stub.get,
