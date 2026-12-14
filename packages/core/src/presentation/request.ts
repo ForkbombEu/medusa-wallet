@@ -5,6 +5,7 @@ import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
 import { type CandidateRecord, matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { requestParameters } from './request-errors.js'
+import type { RequestUriPostLog } from './request-uri-post.js'
 import { requestSigner, verifierTrust } from './trust.js'
 import type {
   PresentationRequestDelivery,
@@ -69,18 +70,6 @@ export function requestFinding(code: string, severity: Finding['severity'], mess
 }
 
 /** What the way the request was delivered says. */
-function deliveryFindings(delivery: PresentationRequestDelivery): Finding[] {
-  if (delivery.type !== 'by_reference' || delivery.requestUriMethod !== 'post') return []
-  return [
-    requestFinding(
-      'request.request_uri_post',
-      'warning',
-      'request_uri_method=post: the Request Object was fetched with an empty POST, no wallet_metadata and no wallet_nonce sent',
-      'OpenID4VP 1.0 §5.10',
-    ),
-  ]
-}
-
 /**
  * Maps the request Credo resolved and verified to the domain, refusing what medusa does not answer: a client id
  * prefix, response mode or response type it does not support, or a request without a DCQL query.
@@ -90,6 +79,7 @@ export async function toResolvedRequest(
   trust: TrustPolicy,
   uri: string,
   credo: OpenId4VpResolvedAuthorizationRequest,
+  post?: RequestUriPostLog,
 ): Promise<ResolvedPresentationRequest> {
   const payload = credo.authorizationRequestPayload as Record<string, unknown>
   const prefix = credo.verifier.clientIdPrefix
@@ -135,6 +125,7 @@ export async function toResolvedRequest(
   const x5c = signed?.signer.method === 'x5c' ? signed.signer.x5c : undefined
   const matching = matchDcqlQuery(payload.dcql_query as RawDcqlQuery, queryResult)
   const delivery = requestDelivery(uri)
+  if (post && delivery.type === 'by_reference') delivery.post = post
 
   const transactionData: PresentationTransactionData[] | undefined = credo.transactionData?.map(({ entry }) => {
     const decoded = plainJson(entry.transactionData) as Record<string, unknown> & {
@@ -168,7 +159,7 @@ export async function toResolvedRequest(
     matches: matching.matches,
     unmatched: matching.unmatched,
     ...(transactionData && { transactionData }),
-    findings: deliveryFindings(delivery),
+    findings: [],
     raw: plainJson(payload),
   }
   resolvedRequests.set(resolved, { credo, candidates: matching.candidates, report: matching.report })

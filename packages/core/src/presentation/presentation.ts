@@ -23,6 +23,14 @@ import {
   requestErrorCode,
   requestUriErrorBody,
 } from './request-errors.js'
+import {
+  newRequestUriPost,
+  postRequestUri,
+  type RequestUriPost,
+  type RequestUriPostOptions,
+  requestUriMethod,
+  withWalletNonce,
+} from './request-uri-post.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
 import {
@@ -44,6 +52,12 @@ export interface ResolveRequestOptions {
    * the wallet ask the user before it answers with an error, so the frontends ask first (an opt-in flag or switch).
    */
   notifyVerifier?: boolean
+  /**
+   * For a request by reference with `request_uri_method=post` (OpenID4VP 1.0 §5.10): what medusa sends the
+   * `request_uri`. Default everything: `wallet_metadata` with an ephemeral encryption key, and a `wallet_nonce`.
+   * Turning parts off is for negative tests.
+   */
+  requestUriPost?: RequestUriPostOptions
 }
 
 export interface PresentOptions {
@@ -249,9 +263,12 @@ export function createPresentation(
     uri: string,
     exchange: Exchange,
     notifyVerifier: boolean,
+    post: RequestUriPost | undefined,
   ): Promise<PresentationRequestError> {
     const request = decodeRequestUnverified(uri, exchange)
-    exchange.verification = { request: requestLog(uri, exchange, request) }
+    exchange.verification = {
+      request: { ...requestLog(uri, exchange, request), ...(post && { requestUriPost: post.log }) },
+    }
     const failure =
       error instanceof PresentationRequestError
         ? error
@@ -325,11 +342,24 @@ export function createPresentation(
     async resolveRequest(requestUri, options = {}) {
       const uri = requestUri.trim()
       const exchange = newExchange('verification', { request: requestUri })
+      // A request_uri_method=post request, POSTed by medusa (`request-uri-post.ts`).
+      let post: RequestUriPost | undefined
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
-            const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
-            const request = await toResolvedRequest(agent.context, trust, uri, credo)
+            let credo: OpenId4VpResolvedAuthorizationRequest
+            if (requestUriMethod(uri) === 'post') {
+              post = newRequestUriPost()
+              const fetch = agent.config.agentDependencies.fetch
+              const byValue = await postRequestUri({ fetch, recorder }, uri, options.requestUriPost ?? {}, post)
+              credo = await withWalletNonce(agent, post.log.walletNonce.received, () =>
+                holder.resolveOpenId4VpAuthorizationRequest(byValue),
+              )
+            } else {
+              credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
+            }
+            const request = await toResolvedRequest(agent.context, trust, uri, credo, post?.log)
+            request.findings.unshift(...(post?.findings ?? []))
             // Credo resolves it and fails only when presenting: no response could reach the verifier (§8.3).
             const clientMetadata = (credo.authorizationRequestPayload as Record<string, unknown>).client_metadata
             if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, clientMetadata)) {
@@ -345,7 +375,10 @@ export function createPresentation(
           exchange.counterparty = resolved.verifier.clientId
           exchange.verifierTrust = resolved.verifier.trust
           exchange.verification = {
-            request: requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
+            request: {
+              ...requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
+              ...(post && { requestUriPost: post.log }),
+            },
           }
           const refused = strictRefusals(strict, resolved.findings)
           if (refused.length > 0) {
@@ -358,7 +391,8 @@ export function createPresentation(
           return resolved
         } catch (error) {
           if (error instanceof StrictModeError) throw error
-          const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true)
+          if (post) recorder.report(...post.findings)
+          const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true, post)
           settle(exchange, failure)
           await persist(exchange)
           throw failure

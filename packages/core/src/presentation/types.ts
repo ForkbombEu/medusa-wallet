@@ -1,5 +1,6 @@
 import type { CredentialFormat } from '../credentials/types.js'
 import type { Finding } from '../findings.js'
+import type { RequestUriPostLog } from './request-uri-post.js'
 
 /*
  * The domain of OpenID4VP 1.0 presentation with DCQL: what a resolved authorization request says, what the wallet
@@ -142,13 +143,14 @@ export type PresentationResponseMode = 'direct_post' | 'direct_post.jwt'
  * How the request reached the wallet (OpenID4VP 1.0 §5, RFC 9101):
  * - `plain`: its parameters in the URI, unsigned.
  * - `by_value`: a signed Request Object in the `request` parameter.
- * - `by_reference`: a signed Request Object fetched from `request_uri`, with `request_uri_method` (`get` when absent;
- *   `post` sends no `wallet_metadata` and no `wallet_nonce` yet, a warning).
+ * - `by_reference`: a signed Request Object fetched from `request_uri`, with `request_uri_method` (`get` when absent).
+ *   For `post`, medusa POSTs `wallet_metadata` and a `wallet_nonce` itself (OpenID4VP 1.0 §5.10.1): `post` says what it
+ *   sent and what came back.
  */
 export type PresentationRequestDelivery =
   | { type: 'plain' }
   | { type: 'by_value' }
-  | { type: 'by_reference'; requestUri: string; requestUriMethod: 'get' | 'post' }
+  | { type: 'by_reference'; requestUri: string; requestUriMethod: 'get' | 'post'; post?: RequestUriPostLog }
 
 /** One claim a query asks for (`claims`, OpenID4VP 1.0 §6.3). */
 export interface RequestedClaim {
@@ -263,8 +265,9 @@ export interface ResolvedPresentationRequest {
   /** `transaction_data`, when given. */
   transactionData?: PresentationTransactionData[]
   /**
-   * What medusa found resolving the request (area `presentation`, step `request`), e.g. `request_uri_method=post` with
-   * no `wallet_metadata` sent (`vp.request.request_uri_post`, OpenID4VP 1.0 §5.10). Also kept in `Exchange.findings`.
+   * What medusa found resolving the request (area `presentation`, step `request`), e.g. a Request Object without the
+   * `wallet_nonce` medusa sent (`vp.request_object.wallet_nonce_missing`, OpenID4VP 1.0 §5.10.1). Also kept in
+   * `Exchange.findings`.
    * With strict mode on for `presentation`, an `error` among them refuses the request instead (StrictModeError).
    */
   findings: Finding[]
@@ -383,6 +386,11 @@ export interface VerificationRequestLog {
   resolved?: Omit<ResolvedPresentationRequest, 'raw'>
   /** For each query, which credentials are candidates and why the others are not. */
   matching?: QueryMatchLog[]
+  /**
+   * For `request_uri_method=post`: the `wallet_metadata` and `wallet_nonce` medusa POSTed, whether the Request Object
+   * came encrypted, and the `wallet_nonce` and `client_id` checks; kept when resolving failed.
+   */
+  requestUriPost?: RequestUriPostLog
 }
 
 /** One SD-JWT disclosure, decoded. */

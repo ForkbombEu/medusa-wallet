@@ -5,6 +5,7 @@ import { getOid4vcDecryptJweCallback } from '@credo-ts/openid4vc'
 import { nodePlatform } from '@medusa-wallet/node'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 import type { WalletPlatform } from '../../src/index.js'
+import { encryptJwe, isP256PublicJwk } from '../../src/issuance/jwe.js'
 
 export const FAKE_VERIFIER = 'https://verifier.medusa.test'
 /** The DNS name in the verifier certificate's subjectAltName, for `x509_san_dns`. */
@@ -49,7 +50,14 @@ export interface FakeRequestOptions {
   /** Default `by_reference`. */
   delivery?: 'plain' | 'by_value' | 'by_reference'
   /** For `by_reference`: sent as `request_uri_method` when given; the request endpoint answers GET and POST. */
-  requestUriMethod?: 'get' | 'post'
+  requestUriMethod?: 'get' | 'post' | string
+  /**
+   * How the request endpoint answers a POST (OpenID4VP 1.0 §5.10.1): it signs the Request Object afresh with the
+   * `wallet_nonce` it received (`walletNonce`: `echo`, the default, `omit`, or a value to send instead) and, with
+   * `encrypt`, encrypts it to the first key of the `wallet_metadata.jwks` it received, or to a key of its own when it
+   * received none (`kid` overrides the kid it names).
+   */
+  post?: { walletNonce?: 'echo' | 'omit' | { value: string }; encrypt?: boolean; kid?: string }
   /** `transaction_data` entries, each encoded as base64url JSON. */
   transactionData?: Record<string, unknown>[]
   /** Request parameters added to, or replacing, the generated ones; `undefined` removes one. */
@@ -107,7 +115,13 @@ export class FakeVerifier {
   /** What the response endpoint answers; default 200 `{}`. Replace it, or call `refuse`, to make the verifier refuse. */
   answer: (received: ReceivedResponse) => Response | Promise<Response> = () => Response.json({})
   readonly routes: Record<string, Route>
+  /** The forms POSTed to the request endpoint (`request_uri_method=post`), in order. */
+  readonly posted: Record<string, string>[] = []
   private readonly requestObjects = new Map<string, string>()
+  private readonly postAnswers = new Map<
+    string,
+    { header: Record<string, unknown>; payload: Record<string, unknown>; post: NonNullable<FakeRequestOptions['post']> }
+  >()
 
   private constructor(
     private readonly agent: Agent,
@@ -169,6 +183,8 @@ export class FakeVerifier {
     if (!route && requestObject === undefined && this.next) return this.next(input, init)
     this.requests.push(request.clone())
     if (route) return route(request)
+    const postAnswer = this.postAnswers.get(path)
+    if (postAnswer && request.method === 'POST') return this.answerPost(request, postAnswer)
     if (requestObject !== undefined) {
       return new Response(requestObject, { headers: { 'content-type': 'application/oauth-authz-req+jwt' } })
     }
@@ -253,6 +269,9 @@ export class FakeVerifier {
     }
     const requestUri = `${FAKE_VERIFIER}/request/${crypto.randomUUID()}`
     this.requestObjects.set(requestUri, requestObject)
+    if (options.post || options.requestUriMethod === 'post') {
+      this.postAnswers.set(requestUri, { header, payload, post: options.post ?? {} })
+    }
     const query = new URLSearchParams({
       client_id: clientId,
       request_uri: requestUri,
@@ -279,6 +298,34 @@ export class FakeVerifier {
       data: new TextEncoder().encode(input),
     })
     return `${input}.${base64Url(signature)}`
+  }
+
+  // A Request Object signed for this POST, with the wallet_nonce it carried, encrypted when asked.
+  private async answerPost(
+    request: Request,
+    {
+      header,
+      payload,
+      post,
+    }: {
+      header: Record<string, unknown>
+      payload: Record<string, unknown>
+      post: NonNullable<FakeRequestOptions['post']>
+    },
+  ): Promise<Response> {
+    const form = Object.fromEntries(new URLSearchParams(await request.text()))
+    this.posted.push(form)
+    const walletNonce = post.walletNonce ?? 'echo'
+    const nonce = walletNonce === 'omit' ? undefined : walletNonce === 'echo' ? form.wallet_nonce : walletNonce.value
+    let body = await this.sign(header, defined({ ...payload, wallet_nonce: nonce }))
+    if (post.encrypt) {
+      const metadata = JSON.parse(form.wallet_metadata ?? '{}') as { jwks?: { keys?: Record<string, unknown>[] } }
+      // Without a key from the wallet, one of its own: a verifier the wallet cannot decrypt.
+      const key = metadata.jwks?.keys?.[0] ?? this.encryptionJwk
+      if (!isP256PublicJwk(key)) return Response.json({ error: 'invalid_request' }, { status: 400 })
+      body = await encryptJwe(body, key, 'A256GCM', { kid: post.kid ?? key.kid, cty: 'oauth-authz-req+jwt' })
+    }
+    return new Response(body, { headers: { 'content-type': 'application/oauth-authz-req+jwt' } })
   }
 
   private async receive(request: Request): Promise<Response> {

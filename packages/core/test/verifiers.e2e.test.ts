@@ -242,6 +242,35 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     expect(result.redirectUri).toBeUndefined()
   })
 
+  it('fetches a request_uri_method=post request with wallet_metadata and a wallet_nonce it gets back', async () => {
+    const { session, request, result } = await presents(
+      {
+        dcql_query: SD_JWT_PID_DCQL,
+        response_mode: 'direct_post.jwt',
+        request_delivery: 'by_reference',
+        request_uri_method: 'post',
+        client_id_scheme: 'x509_hash',
+      },
+      'dc+sd-jwt',
+    )
+    expect(request.requestDelivery).toMatchObject({
+      type: 'by_reference',
+      requestUriMethod: 'post',
+      post: {
+        sent: { walletMetadata: { jwks: { keys: [{ alg: 'ECDH-ES' }] } }, walletNonce: expect.any(String) },
+        answer: { encrypted: expect.any(Boolean) },
+        walletNonce: { check: 'match' },
+        clientId: { match: true },
+      },
+    })
+    const exchange = await wallet.exchanges.get(result.exchangeId)
+    const posted = exchange?.steps[0]?.messages.find(({ request: sent }) => sent.method === 'POST')
+    expect(new URLSearchParams(posted?.request.body).get('wallet_nonce')).toBe(
+      (request.requestDelivery.type === 'by_reference' && request.requestDelivery.post?.sent.walletNonce) || null,
+    )
+    allChecksPass(await getPresentationSession(session.session_id), false)
+  })
+
   it.each(['direct_post', 'direct_post.jwt'] as ResponseMode[])(
     'declines by %s: the verifier records access_denied',
     async (responseMode) => {
