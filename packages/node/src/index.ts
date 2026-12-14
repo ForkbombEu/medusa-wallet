@@ -21,6 +21,8 @@ export interface NodePlatformOptions {
 export function nodePlatform({ path }: NodePlatformOptions) {
   return {
     dependencies: agentDependencies,
+    // Node.js lets the wallet replace undici's `node` User-Agent: medusa sends an empty one to verifiers.
+    userAgent: 'settable' as const,
     modules: (): ModulesMap => {
       const database = new WalletDatabase(path)
       return {

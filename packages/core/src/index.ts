@@ -99,6 +99,14 @@ export {
   type DcApiResponseMode,
   isWebOrigin,
 } from './presentation/dc-api.js'
+export {
+  type ExchangeProfiles,
+  formatProfileSummary,
+  HAIP_SPECS,
+  type HaipRule,
+  type ProfileItem,
+  type ProfileReport,
+} from './presentation/haip.js'
 export type {
   DeclineOptions,
   Presentation,
@@ -110,6 +118,7 @@ export type {
   RequestUriPostOptions,
   WalletNonceCheck,
 } from './presentation/request-uri-post.js'
+export type { UserAgentControl } from './presentation/transport.js'
 export {
   type ClaimPath,
   type ClaimsPathPointer,

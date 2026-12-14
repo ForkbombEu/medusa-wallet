@@ -113,6 +113,19 @@ function mdocElements(presentation: unknown): string[] {
   )
 }
 
+/**
+ * The HAIP 1.0 report findings of an answer to the FakeVerifier's default request (`x509_san_dns`, a self-signed
+ * certificate, `direct_post`): its summary, then a warning per rule it does not meet; the encryption rules are left out
+ * of a `direct_post` answer, which already breaks response_mode.
+ */
+const HAIP_UNMET_BY_DEFAULT = [
+  'haip.not_met',
+  'haip.response_mode',
+  'haip.client_id_prefix',
+  'haip.x5c_leaf_not_self_signed',
+  'haip.x5c_no_trust_anchor',
+]
+
 const presentationOf = (received: ReceivedResponse | undefined, queryId: string) =>
   (received?.payload.vp_token as Record<string, unknown[]> | undefined)?.[queryId]?.[0]
 
@@ -748,6 +761,7 @@ describe('presentation', () => {
           'vp.request_object.not_encrypted',
           'vp.response.unencrypted',
           ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
+          ...HAIP_UNMET_BY_DEFAULT,
         ])
       }
     })
@@ -1344,6 +1358,7 @@ describe('presentation', () => {
           area: 'presentation',
         },
         expect.objectContaining({ code: 'vp.response.no_redirect_uri', severity: 'info' }),
+        ...HAIP_UNMET_BY_DEFAULT.map((code) => expect.objectContaining({ code, step: 'presentation' })),
       ])
       const [exchange] = await verifications()
       expect(exchange?.findings).toEqual(result.findings)
@@ -1352,7 +1367,7 @@ describe('presentation', () => {
       const redirected = await wallet.presentation.present(
         (await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY })).request,
       )
-      expect(redirected.findings.map(({ code }) => code)).toEqual(['vp.response.unencrypted'])
+      expect(redirected.findings.map(({ code }) => code)).toEqual(['vp.response.unencrypted', ...HAIP_UNMET_BY_DEFAULT])
     })
 
     describe('in strict mode for presentation', () => {

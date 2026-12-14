@@ -2,7 +2,7 @@ import { TypedArrayEncoder } from '@credo-ts/core'
 import { OpenId4VpHolderService } from '@credo-ts/openid4vc'
 import type { MedusaAgent } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
-import type { ExchangeRecorder } from '../exchanges/recorder.js'
+import type { Exchange } from '../exchanges/types.js'
 import type { Finding } from '../findings.js'
 import { CONTENT_ENCRYPTIONS, decryptJwe, generateEncryptionKey } from '../issuance/jwe.js'
 import { REQUEST_OBJECT_TYPE } from './checks.js'
@@ -104,7 +104,24 @@ export interface RequestUriPost {
 export interface RequestUriPostContext {
   /** The wallet's fetch, recorded into the running exchange. */
   fetch: typeof globalThis.fetch
-  recorder: ExchangeRecorder
+  /** The running exchange, whose recorded answer from `request_uri` keeps the Request Object decrypted. */
+  exchange: Exchange
+}
+
+/**
+ * Keeps the decrypted Request Object beside the JWE that `requestUri` answered, as the exchange recorded it: the last
+ * POST to it. Found by URL: the verifier transport sends the request with a RequestInit of its own (`transport.ts`).
+ */
+function revealRequestObject(exchange: Exchange, requestUri: string, plaintext: string): void {
+  for (const step of [...exchange.steps].reverse()) {
+    const message = [...step.messages]
+      .reverse()
+      .find(({ request }) => request.method === 'POST' && request.url === requestUri)
+    if (message?.response) {
+      message.response.plaintext = plaintext
+      return
+    }
+  }
 }
 
 /**
@@ -114,7 +131,7 @@ export interface RequestUriPostContext {
  * answer or a non-2xx one, `invalid_request_object` when a JWE cannot be decrypted.
  */
 export async function postRequestUri(
-  { fetch, recorder }: RequestUriPostContext,
+  { fetch, exchange }: RequestUriPostContext,
   uri: string,
   options: RequestUriPostOptions,
   post: RequestUriPost,
@@ -212,7 +229,7 @@ export async function postRequestUri(
         { cause },
       )
     }
-    recorder.reveal(init, { response: jwt })
+    revealRequestObject(exchange, requestUri, jwt)
   } else {
     post.log.answer = { encrypted: false }
     if (key) {

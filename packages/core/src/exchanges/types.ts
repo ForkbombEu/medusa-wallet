@@ -1,5 +1,6 @@
 import type { IssuerTrust } from '../federation/types.js'
 import type { Finding } from '../findings.js'
+import type { ExchangeProfiles } from '../presentation/haip.js'
 import type { VerificationLog, VerifierTrust } from '../presentation/types.js'
 
 /**
@@ -153,6 +154,11 @@ export interface Exchange {
    * in), always kept whatever the frontends show and whether strict mode is on. Empty when there is none.
    */
   findings: Finding[]
+  /**
+   * For a `verification` that sent the verifier something: the interoperability profiles it was checked against
+   * (`haip`, OpenID4VC HAIP 1.0), report only.
+   */
+  profiles?: ExchangeProfiles
   steps: ExchangeStep[]
 }
 
