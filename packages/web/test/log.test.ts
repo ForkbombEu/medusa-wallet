@@ -413,7 +413,7 @@ describe('ExchangeLog', () => {
     expect(trust.classList.contains('alert-info')).toBe(true)
     expect(
       within(trust).getByText(
-        'The trust policy is presented-chain. The wallet presents to the verifier either way: verifier trust is report only.',
+        'The trust policy is presented-chain. The wallet presents to the verifier either way, unless strict mode is on for trust: verifier trust is report only.',
       ),
     ).toBeTruthy()
     const found = within(request).getByText('1 finding').closest('.alert') as HTMLElement

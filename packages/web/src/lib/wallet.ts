@@ -37,6 +37,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             allowInsecureHttp,
             // No anchors, no check: core knows no federation of its own.
             federationTrustAnchors: federation ? trustAnchors : [],
+            verifierTrustAnchors: settings.verifierTrustAnchors,
             strict: strictModeOf(settings),
           }),
         )

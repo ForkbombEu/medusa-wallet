@@ -42,27 +42,32 @@ export function trustView(trust: IssuerTrust): TrustView {
   return { variant: 'warning', title: 'Issuer trust chain invalid', detail: `${sentence(trust.reason)} ${REPORT_ONLY}` }
 }
 
-const VERIFIER_REPORT_ONLY = 'The wallet presents to the verifier either way: verifier trust is report only.'
+const VERIFIER_REPORT_ONLY =
+  'The wallet presents to the verifier either way, unless strict mode is on for trust: verifier trust is report only.'
 
-/** How an alert shows whether the trust policy trusts whoever signed a presentation request. */
+/**
+ * How an alert shows whether the wallet trusts whoever signed a presentation request, through its verifier trust
+ * anchors or its federation's.
+ */
 export function verifierTrustView(trust: VerifierTrust): TrustView {
   if (trust.status === 'trusted') {
     return {
       variant: 'success',
       title: `Verifier trusted via ${trust.anchor}`,
-      detail: 'The request is signed with a certificate chain that verifies up to a certificate the wallet pins.',
+      detail:
+        "The request's signer reaches one of the wallet's anchors: a verifier trust anchor (Settings) or a federation trust anchor.",
     }
   }
   if (trust.status === 'unknown') {
     return {
       variant: 'info',
-      title: 'Verifier not trusted',
+      title: trust.unreachable ? 'Verifier trust unknown: federation unreachable' : 'Verifier not trusted',
       detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
     }
   }
   return {
     variant: 'warning',
-    title: 'Verifier trust not checked',
+    title: 'Verifier trust chain invalid',
     detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
   }
 }
