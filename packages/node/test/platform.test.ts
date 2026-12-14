@@ -28,4 +28,8 @@ describe('node platform', () => {
     expect(platform.modules().storage).not.toBe(platform.modules().storage)
     await expect(stat(join(dir, 'wallet.db'))).rejects.toThrow()
   })
+
+  it('lets the wallet replace the runtime User-Agent of what it sends to verifiers', () => {
+    expect(nodePlatform({ path: join(dir, 'wallet.db') }).userAgent).toBe('settable')
+  })
 })

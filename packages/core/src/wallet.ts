@@ -15,6 +15,7 @@ import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
+import { createVerifierTransport } from './presentation/transport.js'
 
 export interface WalletOptions extends AgentOptions {
   /**
@@ -70,7 +71,9 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const encryption = createCredentialEncryption(recorder)
   // Above encryption, so an encrypted credential request carries its credential_identifier.
   const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
-  const agent = createAgent(options, authorizationDetails.fetch)
+  // Above everything else, so the log shows what a verifier endpoint really receives.
+  const transport = createVerifierTransport(authorizationDetails.fetch, options.platform.userAgent)
+  const agent = createAgent(options, transport.fetch)
   try {
     await agent.initialize()
   } catch (cause) {
@@ -101,7 +104,14 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
         }),
       }),
     }),
-    presentation: createPresentation(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
+    presentation: createPresentation(agent, {
+      recorder,
+      store,
+      trust: options.trust ?? 'presented-chain',
+      strict,
+      transport,
+      userAgent: options.platform.userAgent ?? 'runtime',
+    }),
     dcApi: createDcApiInspector(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
     exchanges: {
       list: (filter) => store.list(filter),

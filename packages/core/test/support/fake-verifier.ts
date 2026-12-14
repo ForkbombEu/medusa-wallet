@@ -130,13 +130,25 @@ export class FakeVerifier {
     private readonly did: string,
     private readonly x509Hash: string,
     private readonly next: typeof globalThis.fetch | undefined,
+    /** The root that issued `certificate`, when the verifier was created with a certificate authority. */
+    private readonly root: X509Certificate | undefined,
   ) {
     this.routes = {
       [FAKE_RESPONSE_URI]: (request) => this.receive(request),
     }
   }
 
-  static async create({ next }: { next?: typeof globalThis.fetch } = {}): Promise<FakeVerifier> {
+  /**
+   * With `certificateAuthority`, the verifier certificate is issued by a root of its own (`rootCertificateBase64`),
+   * which `x5c` leaves out, as HAIP 1.0 has it; without, it is self-signed.
+   */
+  static async create({
+    next,
+    certificateAuthority = false,
+  }: {
+    next?: typeof globalThis.fetch
+    certificateAuthority?: boolean
+  } = {}): Promise<FakeVerifier> {
     const agent = new Agent({
       config: { logger: new ConsoleLogger(LogLevel.Off) },
       dependencies: agentDependencies,
@@ -155,9 +167,25 @@ export class FakeVerifier {
 
     const { publicJwk } = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
     const signingKey = Kms.PublicJwk.fromPublicJwk(publicJwk)
+    const subject = { commonName: 'Medusa Test Verifier', countryName: 'NL' }
+    let root: X509Certificate | undefined
+    let rootKey: Kms.PublicJwk | undefined
+    if (certificateAuthority) {
+      const { publicJwk: rootJwk } = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+      rootKey = Kms.PublicJwk.fromPublicJwk(rootJwk)
+      root = await agent.x509.createCertificate({
+        authorityKey: rootKey,
+        issuer: { commonName: 'Medusa Test Verifier CA', countryName: 'NL' },
+        extensions: {
+          basicConstraints: { ca: true },
+          keyUsage: { usages: [X509KeyUsage.KeyCertSign] },
+        },
+      })
+    }
     const certificate = await agent.x509.createCertificate({
-      authorityKey: signingKey,
-      issuer: { commonName: 'Medusa Test Verifier', countryName: 'NL' },
+      ...(root && rootKey
+        ? { authorityKey: rootKey, subjectPublicKey: signingKey, issuer: root.subject, subject }
+        : { authorityKey: signingKey, issuer: subject }),
       extensions: {
         subjectAlternativeName: { name: [{ type: 'dns', value: FAKE_VERIFIER_HOST }] },
         keyUsage: { usages: [X509KeyUsage.DigitalSignature] },
@@ -172,7 +200,7 @@ export class FakeVerifier {
     const kid = `verifier-enc-${crypto.randomUUID()}`
     const { publicJwk: encryptionJwk } = await agent.kms.createKey({ keyId: kid, type: { kty: 'EC', crv: 'P-256' } })
     const encryption = { ...encryptionJwk, kid, alg: 'ECDH-ES', use: 'enc' }
-    return new FakeVerifier(agent, certificate, encryption, did, x509Hash, next)
+    return new FakeVerifier(agent, certificate, encryption, did, x509Hash, next, root)
   }
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -214,6 +242,11 @@ export class FakeVerifier {
   /** The verifier certificate, base64 DER, as in `x5c`. */
   get certificateBase64(): string {
     return this.certificate.toString('base64')
+  }
+
+  /** The root that issued the verifier certificate, base64 DER, when it was created with a certificate authority. */
+  get rootCertificateBase64(): string | undefined {
+    return this.root?.toString('base64')
   }
 
   /** Makes an authorization request; a signed one is served at the request endpoint for `by_reference`. */

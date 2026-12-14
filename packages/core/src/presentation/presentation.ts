@@ -15,6 +15,7 @@ import {
 } from './checks.js'
 import { defaultPresentationChoice } from './choice.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
+import { profileExchange } from './haip.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
 import { stateFor, toResolvedRequest } from './request.js'
 import {
@@ -33,6 +34,12 @@ import {
 } from './request-uri-post.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
+import {
+  browserHeadersFinding,
+  trustedAuthorityUrls,
+  type UserAgentControl,
+  type VerifierTransport,
+} from './transport.js'
 import {
   type DeclineResult,
   PRESENTATION_ERROR_CODES,
@@ -119,6 +126,10 @@ export interface PresentationExchanges {
   trust: TrustPolicy
   /** Strict mode: with it on for `presentation`, a request with an `error` finding is refused (StrictModeError). */
   strict: StrictMode
+  /** Where requests to `request_uri` and `response_uri` go out minimal, and `trusted_authorities` URLs never do. */
+  transport?: VerifierTransport
+  /** What the platform lets the wallet do with `User-Agent`; `runtime` adds `vp.transport.browser_headers`. */
+  userAgent?: UserAgentControl
 }
 
 /**
@@ -133,6 +144,15 @@ export function strictErrorCode(findings: readonly Finding[]): PresentationError
   return 'invalid_request'
 }
 
+/** The `request_uri` parameter of an authorization request URI, if it has one. */
+function requestUriOf(uri: string): string | undefined {
+  try {
+    return new URL(uri).searchParams.get('request_uri') ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
@@ -141,7 +161,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  */
 export function createPresentation(
   agent: MedusaAgent,
-  { recorder, store, trust, strict }: PresentationExchanges,
+  { recorder, store, trust, strict, transport, userAgent = 'runtime' }: PresentationExchanges,
 ): Presentation {
   const holder = agent.openid4vc.holder
   const verifierKeys = createVerifierKeyStore(agent)
@@ -157,17 +177,34 @@ export function createPresentation(
     }
   }
 
-  /** Runs one answer to a request as `exchange` and stores it, whatever the outcome. */
-  function run<T>(exchange: Exchange, task: () => Promise<T>): Promise<T> {
+  /** The HAIP 1.0 report of what was sent for `request`, kept on the exchange and reported; report only. */
+  function profile(exchange: Exchange, request: ResolvedPresentationRequest): void {
+    if (exchange.profiles?.haip) return
+    recorder.report(...profileExchange(exchange, request))
+  }
+
+  /** Marks what is sent to `request`'s `response_uri` minimal, and its `trusted_authorities` URLs never fetched. */
+  function markEndpoints(request: ResolvedPresentationRequest): void {
+    transport?.endpoint(request.responseUri)
+    transport?.forbid(trustedAuthorityUrls(request.queries))
+  }
+
+  /** Runs one answer to `request` as `exchange` and stores it, whatever the outcome. */
+  function run<T>(exchange: Exchange, request: ResolvedPresentationRequest, task: () => Promise<T>): Promise<T> {
     return recorder.record(exchange, async () => {
+      transport?.clear()
+      markEndpoints(request)
       try {
         const result = await task()
         settle(exchange)
         return result
       } catch (error) {
+        // What failed after something was sent (a refused presentation, a failure told to the verifier) is profiled.
+        profile(exchange, request)
         settle(exchange, error)
         throw error
       } finally {
+        transport?.clear()
         await persist(exchange)
       }
     })
@@ -349,6 +386,10 @@ export function createPresentation(
       const exchange = newExchange('verification', { request: requestUri })
       // A request_uri_method=post request, POSTed by medusa (`request-uri-post.ts`).
       let post: RequestUriPost | undefined
+      const requestUriParameter = requestUriOf(uri)
+      // What an earlier request marked is its own: this one marks its request_uri, then its response_uri.
+      transport?.clear()
+      if (requestUriParameter !== undefined) transport?.endpoint(requestUriParameter)
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
@@ -356,7 +397,7 @@ export function createPresentation(
             if (requestUriMethod(uri) === 'post') {
               post = newRequestUriPost()
               const fetch = agent.config.agentDependencies.fetch
-              const byValue = await postRequestUri({ fetch, recorder }, uri, options.requestUriPost ?? {}, post)
+              const byValue = await postRequestUri({ fetch, exchange }, uri, options.requestUriPost ?? {}, post)
               credo = await withWalletNonce(agent, post.log.walletNonce.received, () =>
                 holder.resolveOpenId4VpAuthorizationRequest(byValue),
               )
@@ -365,6 +406,7 @@ export function createPresentation(
             }
             const request = await toResolvedRequest(agent.context, trust, uri, credo, post?.log)
             request.findings.unshift(...(post?.findings ?? []))
+            markEndpoints(request)
             // Credo resolves it and fails only when presenting: no response could reach the verifier (§8.3).
             const clientMetadata = (credo.authorizationRequestPayload as Record<string, unknown>).client_metadata
             if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, clientMetadata)) {
@@ -374,6 +416,7 @@ export function createPresentation(
               )
             }
             request.findings.push(...(await checkRequest(request, credo, exchange)))
+            if (userAgent === 'runtime') request.findings.push(browserHeadersFinding())
             recorder.report(...request.findings)
             return request
           })
@@ -388,6 +431,7 @@ export function createPresentation(
           const refused = strictRefusals(strict, resolved.findings)
           if (refused.length > 0) {
             const failure = await strictFailure(refused, exchange, resolved.raw, options.notifyVerifier === true)
+            profile(exchange, resolved)
             settle(exchange, failure)
             await persist(exchange)
             throw failure
@@ -401,6 +445,8 @@ export function createPresentation(
           settle(exchange, failure)
           await persist(exchange)
           throw failure
+        } finally {
+          transport?.clear()
         }
       })
     },
@@ -409,7 +455,7 @@ export function createPresentation(
       const state = stateFor(request)
       const exchange = exchangeFor(request)
       const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
-      return run(exchange, () =>
+      return run(exchange, request, () =>
         recorder.step('presentation', async (): Promise<PresentationResult> => {
           let plan: ReturnType<typeof planPresentation>
           try {
@@ -470,6 +516,7 @@ export function createPresentation(
               redirected: !result.ok || typeof result.redirectUri === 'string',
             }),
           )
+          profile(exchange, request)
           if (!result.ok) {
             throw new PresentationError(
               `The verifier refused the presentation: HTTP ${verifierResponse.status}`,
@@ -495,7 +542,7 @@ export function createPresentation(
       const exchange = exchangeFor(request)
       const payload = state.credo.authorizationRequestPayload as Record<string, unknown>
       const error = options.error ?? 'access_denied'
-      return run(exchange, () =>
+      return run(exchange, request, () =>
         recorder.step('presentation', async (): Promise<DeclineResult> => {
           if (!(PRESENTATION_ERROR_CODES as readonly string[]).includes(error)) {
             throw new PresentationError(`${String(error)} is not an OpenID4VP 1.0 §8.5 error code`, undefined, {
@@ -508,6 +555,7 @@ export function createPresentation(
             errorDescription: options.errorDescription,
             exchange,
           })
+          profile(exchange, request)
           if (sent.failure !== undefined || !sent.verifierResponse) {
             throw new PresentationError(`Could not decline: ${sent.failure}`, sent.verifierResponse, {
               exchangeId: exchange.id,

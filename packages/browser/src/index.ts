@@ -64,6 +64,8 @@ export function browserPlatform({
   }
   return {
     dependencies,
+    // The browser sets User-Agent, Accept-Language, client hints and Origin itself; medusa reports it.
+    userAgent: 'runtime' as const,
     modules: (): ModulesMap => {
       const database = new WalletDatabase(indexedDB, name)
       return {

@@ -72,6 +72,14 @@ describe('proxied fetch', () => {
     ])
   })
 
+  it('keeps the credentials mode and referrer policy, so the proxy gets no cookies or Referer the request omits', async () => {
+    const init: RequestInit = { method: 'POST', credentials: 'omit', referrer: '', referrerPolicy: 'no-referrer' }
+
+    await proxiedFetch(PROXY)('https://verifier.example/response', init)
+
+    expect(calls).toEqual([{ url: `${PROXY}?url=${encodeURIComponent('https://verifier.example/response')}`, init }])
+  })
+
   it('leaves same-origin, relative and non-http requests alone', async () => {
     const fetchThroughProxy = proxiedFetch(PROXY)
 

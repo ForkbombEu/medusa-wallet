@@ -13,6 +13,10 @@ describe('browser platform', () => {
     expect(dependencies).toHaveProperty('WebSocketClass')
   })
 
+  it('leaves the User-Agent of what the wallet sends to the browser', () => {
+    expect(browserPlatform({ indexedDB: new IDBFactory() }).userAgent).toBe('runtime')
+  })
+
   it('gives a file system that exists nowhere and refuses to read or write', async () => {
     const files = new (browserPlatform({ indexedDB: new IDBFactory() }).dependencies.FileSystem)()
 
