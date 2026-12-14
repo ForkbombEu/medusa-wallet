@@ -31,6 +31,11 @@ export interface Settings {
    * §5.10.1): `wallet_metadata`, a `wallet_nonce`, an encryption key. All on by default; off only for negative tests.
    */
   requestUriPost: Required<RequestUriPostOptions>
+  /**
+   * DCQL queries by OpenID4VP `scope` value (§5.5): a request that asks by scope is answered with the query its whole
+   * `scope` value maps to. Empty by default: such a request fails as `invalid_scope`.
+   */
+  scopes: Readonly<Record<string, Record<string, unknown>>>
 }
 
 // First-run values and Restore defaults come from `@medusa-wallet/config`, the defaults the CLI starts from too.
@@ -45,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
   requestUriPost: { ...defaults.presentation.requestUriPost },
+  scopes: defaults.presentation.scopes as Record<string, Record<string, unknown>>,
 }
 
 /** Stored request_uri POST switches; a switch not stored as true or false keeps its default. */
@@ -80,6 +86,53 @@ function storedStrict(stored: Record<string, unknown>): Pick<Settings, 'strict' 
   return { strict: DEFAULT_SETTINGS.strict, strictAreas: areas }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Why `value` is not a map from scope to DCQL query, or undefined when it is one. */
+function scopesValueProblem(value: unknown): string | undefined {
+  if (!isObject(value))
+    return 'Enter an object mapping each scope to a DCQL query: { "<scope>": { "credentials": [ … ] } }.'
+  for (const [scope, query] of Object.entries(value)) {
+    if (scope.trim() === '') return 'A scope cannot be empty.'
+    if (!isObject(query) || !Array.isArray(query.credentials)) {
+      return `The query for ${scope} is not a DCQL query: give an object with "credentials".`
+    }
+  }
+  return undefined
+}
+
+/**
+ * The scopes the Settings form describes, as JSON text: `{ "<scope>": <DCQL query> }`, empty text being none. Throws
+ * with the reason when the text is not one.
+ */
+export function parseScopes(text: string): Record<string, Record<string, unknown>> {
+  if (text.trim() === '') return {}
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error('Enter the scopes as JSON: { "<scope>": { "credentials": [ … ] } }.')
+  }
+  const problem = scopesValueProblem(value)
+  if (problem) throw new Error(problem)
+  return value as Record<string, Record<string, unknown>>
+}
+
+/** Why the scopes text is not one, or undefined when it is. */
+export function scopesProblem(text: string): string | undefined {
+  try {
+    parseScopes(text)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** The scopes as the Settings form shows them: pretty JSON, empty text for none. */
+export const scopesText = (scopes: Settings['scopes']): string =>
+  Object.keys(scopes).length === 0 ? '' : JSON.stringify(scopes, null, 2)
+
 /** localStorage can be missing or throw (private windows, blocked site data): fall back to the defaults. */
 function defaultStorage(): Storage | undefined {
   try {
@@ -100,10 +153,8 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel, requestUriPost } = stored as Record<
-      string,
-      unknown
-    >
+    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel, requestUriPost, scopes } =
+      stored as Record<string, unknown>
     const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
@@ -113,6 +164,10 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
       requestUriPost: storedRequestUriPost(requestUriPost),
+      scopes:
+        scopes !== undefined && scopesValueProblem(scopes) === undefined
+          ? (scopes as Settings['scopes'])
+          : DEFAULT_SETTINGS.scopes,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

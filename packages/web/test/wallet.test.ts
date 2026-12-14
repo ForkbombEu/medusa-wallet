@@ -29,6 +29,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   strict: false,
   strictAreas: ['status'],
   requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+  scopes: {},
   ...more,
 })
 

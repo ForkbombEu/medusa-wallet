@@ -18,10 +18,13 @@ import {
   DEFAULT_SETTINGS,
   isDefaultFederation,
   loadSettings,
+  parseScopes,
   parseTrustAnchor,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
+  scopesProblem,
+  scopesText,
   trustAnchorInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
@@ -55,6 +58,7 @@ describe('settings', () => {
       strict: false,
       strictAreas: ['status'],
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+      scopes: {},
     })
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
@@ -78,9 +82,31 @@ describe('settings', () => {
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
       requestUriPost: { walletMetadata: true, walletNonce: false, encryption: false },
+      scopes: { pid: { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] } },
     }
     expect(saveSettings(settings, storage)).toBe(true)
     expect(loadSettings(storage)).toEqual(settings)
+  })
+
+  it('maps no scope by default, reads scopes as JSON, and ignores stored ones that are not a map of queries', () => {
+    expect(DEFAULT_SETTINGS.scopes).toEqual({})
+    expect(DEFAULT_SETTINGS.scopes).toEqual(defaults.presentation.scopes)
+    const query = { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] }
+    expect(parseScopes(` { "pid": ${JSON.stringify(query)} } `)).toEqual({ pid: query })
+    expect(parseScopes('  ')).toEqual({})
+    expect(scopesText({})).toBe('')
+    expect(parseScopes(scopesText({ pid: query }))).toEqual({ pid: query })
+    expect(scopesProblem('{ "pid": ')).toMatch(/Enter the scopes as JSON/)
+    expect(scopesProblem('[]')).toMatch(/an object mapping each scope/)
+    expect(scopesProblem('{ "pid": {} }')).toBe(
+      'The query for pid is not a DCQL query: give an object with "credentials".',
+    )
+    expect(scopesProblem('{ "pid": { "credentials": [] } }')).toBeUndefined()
+    const stored = (scopes: unknown) =>
+      loadSettings(memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: '', scopes }) })).scopes
+    expect(stored({ pid: query })).toEqual({ pid: query })
+    expect(stored({ pid: 'nope' })).toEqual({})
+    expect(stored(undefined)).toEqual({})
   })
 
   it('reads the Enforce credential status switch saved before strict mode as strict mode with status', () => {

@@ -200,6 +200,7 @@ describe('Settings', () => {
       // In the order of core's areas, whatever order they were chosen in.
       strictAreas: ['status', 'trust', 'presentation'],
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+      scopes: {},
     }
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual(saved)
     expect(close).toHaveBeenCalledTimes(1)
@@ -370,6 +371,28 @@ describe('Settings', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect([metadata, encryption, nonce].map((item) => item?.checked)).toEqual([true, true, true])
+  })
+
+  it('maps OpenID4VP scopes to DCQL queries, refusing what is not a map of queries', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    const scopes = (await screen.findByLabelText('Scopes')) as HTMLTextAreaElement
+    expect(scopes.value).toBe('')
+    await user.click(scopes)
+    await user.paste('{ "pid": {} }')
+    expect(screen.getByText('The query for pid is not a DCQL query: give an object with "credentials".')).toBeTruthy()
+    expect(scopes.getAttribute('aria-invalid')).toBe('true')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await user.clear(scopes)
+    await user.click(scopes)
+    await user.paste('{ "pid": { "credentials": [{ "id": "pid", "format": "dc+sd-jwt" }] } }')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().scopes).toEqual({ pid: { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] } })
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(scopes.value).toBe('')
   })
 
   it('restores the defaults without saving them', async () => {

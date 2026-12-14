@@ -18,12 +18,12 @@ const REQUEST_URI =
 function setup(
   request: ResolvedPresentationRequest = presentationRequest(),
   proxyUrl = 'https://it.proxy.credimi.io/',
-  requestUriPost?: RequestUriPostOptions,
+  props: { requestUriPost?: RequestUriPostOptions; scopes?: Record<string, Record<string, unknown>> } = {},
 ) {
   const wallet = stubWallet()
   wallet.stub.resolveRequest.mockResolvedValue(request)
   wallet.stub.list.mockResolvedValue([credential()])
-  render(Verify, { getWallet: wallet.getWallet, proxyUrl, ...(requestUriPost && { requestUriPost }) })
+  render(Verify, { getWallet: wallet.getWallet, proxyUrl, ...props })
   return { ...wallet, request }
 }
 
@@ -126,7 +126,7 @@ describe('Verify', () => {
         },
       }),
       undefined,
-      settings,
+      { requestUriPost: settings },
     )
     await resolve()
 
@@ -380,5 +380,109 @@ describe('Verify', () => {
   it('says requests go direct without a proxy', () => {
     setup(presentationRequest(), '')
     expect(screen.getByText('Requests go direct')).toBeTruthy()
+  })
+
+  describe('DCQL picks', () => {
+    const [pidQuery] = presentationRequest().queries
+    const query = (id: string, more: Record<string, unknown> = {}) =>
+      ({ ...pidQuery, id, required: false, ...more }) as never
+
+    /** Two queries, `pid` and `other`, in one required credential set, `other` with multiple and two claim sets. */
+    function picks() {
+      return presentationRequest({
+        queries: [query('pid'), query('other', { multiple: true, claimSets: [['given'], ['family']] })],
+        credentialSets: [{ options: [['pid'], ['other']], required: true, satisfiable: [true, true] }],
+        matches: {
+          pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }],
+          other: [
+            {
+              credentialId: 'cred-2',
+              disclosedPaths: [['given_name']],
+              claimSets: [
+                { index: 0, claimIds: ['given'], disclosedPaths: [['given_name']] },
+                { index: 1, claimIds: ['family'], disclosedPaths: [['family_name']] },
+              ],
+            },
+            { credentialId: 'cred-1', disclosedPaths: [['given_name']] },
+          ],
+        },
+      })
+    }
+
+    it('answers the option of a credential set picked, the first by default', async () => {
+      const { stub, request } = setup(picks())
+      stub.present.mockResolvedValue(presentationResult())
+      const user = await resolve()
+
+      const set = screen.getByRole('combobox', { name: 'Credential set 1' }) as HTMLSelectElement
+      expect(set.value).toBe('0')
+      expect([...set.options].map((option) => option.textContent?.trim())).toEqual(['pid', 'other'])
+      await user.selectOptions(set, '1')
+      expect(
+        within(screen.getByRole('group', { name: 'pid' })).getByText(/Not presented: the options picked/),
+      ).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: 'Share' }))
+
+      await screen.findByText('Presented to the verifier')
+      expect(stub.present).toHaveBeenCalledWith(request, {
+        choice: { credentials: { other: { credentialId: 'cred-2', disclosedPaths: [['given_name']] } } },
+      })
+    })
+
+    it('presents the claim set picked, and several credentials for a query with multiple', async () => {
+      const { stub, request } = setup(picks())
+      stub.list.mockResolvedValue([
+        credential(),
+        credential({ id: 'cred-2', claims: { given_name: 'Grace', family_name: 'Hopper' } }),
+      ])
+      stub.present.mockResolvedValue(presentationResult())
+      const user = await resolve()
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Credential set 1' }), '1')
+
+      const claimSet = screen.getByRole('combobox', { name: 'Claim set for other' }) as HTMLSelectElement
+      expect([...claimSet.options].map((option) => option.textContent?.trim())).toEqual([
+        'Claim set 1: given',
+        'Claim set 2: family',
+      ])
+      await user.selectOptions(claimSet, '1')
+      const also = within(screen.getByRole('group', { name: 'Also present for other' }))
+      await user.click(also.getByRole('switch', { name: /^urn:eudi:pid:1 · SD-JWT VC · stored / }))
+      await user.click(screen.getByRole('button', { name: 'Share' }))
+
+      await screen.findByText('Presented to the verifier')
+      expect(stub.present).toHaveBeenCalledWith(request, {
+        choice: {
+          credentials: { other: { credentialId: 'cred-2', disclosedPaths: [['family_name']] } },
+          additional: { other: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }] },
+        },
+      })
+    })
+
+    it('marks an option nothing in the wallet can answer, and lets an optional set be left out', async () => {
+      setup(
+        presentationRequest({
+          queries: [query('pid'), query('other')],
+          credentialSets: [
+            { options: [['pid']], required: true, satisfiable: [true] },
+            { options: [['other']], required: false, satisfiable: [false] },
+          ],
+          matches: { pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }], other: [] },
+        }),
+      )
+      await resolve()
+      const optional = screen.getByRole('combobox', { name: 'Credential set 2, optional' }) as HTMLSelectElement
+      expect(optional.value).toBe('none')
+      const [other, none] = [...optional.options]
+      expect(other?.textContent?.trim()).toBe('other (no credential in this wallet)')
+      expect(other?.disabled).toBe(true)
+      expect(none?.textContent?.trim()).toBe('Leave out')
+    })
+
+    it('passes the scopes of the settings to resolving, only when there are any', async () => {
+      const scopes = { pid: { credentials: [] } }
+      const { stub } = setup(presentationRequest(), 'https://it.proxy.credimi.io/', { scopes })
+      await resolve()
+      expect(stub.resolveRequest).toHaveBeenCalledWith(REQUEST_URI, { scopes })
+    })
   })
 })

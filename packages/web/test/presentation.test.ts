@@ -5,7 +5,9 @@ import {
   deliveryLabel,
   describeQuery,
   disclosureOptions,
+  minimumFor,
   pathLabel,
+  picksFor,
 } from '../src/lib/presentation.js'
 import { credential, presentationRequest } from './support.js'
 
@@ -55,5 +57,55 @@ describe('presentation', () => {
         held,
       ),
     ).toEqual({ credentials: { pid: { credentialId: 'cred-1', disclosedPaths: [['given_name'], ['portrait']] } } })
+  })
+
+  describe('credential sets, claim sets and several credentials', () => {
+    const [base] = presentationRequest().queries
+    if (!base) throw new Error('the fixture has a query')
+    const sets = presentationRequest({
+      queries: [
+        { ...base, id: 'pid', required: false },
+        { ...base, id: 'other', required: false, multiple: true },
+      ],
+      credentialSets: [{ options: [['pid'], ['other']], required: true, satisfiable: [true, true] }],
+      matches: {
+        pid: [{ credentialId: 'cred-1', disclosedPaths: [['given_name']] }],
+        other: [
+          {
+            credentialId: 'cred-2',
+            disclosedPaths: [['given_name']],
+            claimSets: [
+              { index: 0, claimIds: ['given'], disclosedPaths: [['given_name']] },
+              { index: 2, claimIds: ['family'], disclosedPaths: [['family_name']] },
+            ],
+          },
+          { credentialId: 'cred-3', disclosedPaths: [['given_name']] },
+        ],
+      },
+    })
+
+    it('picks the queries of the option chosen, the first satisfiable one by default, keeping earlier picks', () => {
+      expect(picksFor(sets, {})).toEqual({ pid: { credentialId: 'cred-1', extra: [] } })
+      expect(picksFor(sets, { 0: 1 })).toEqual({ other: { credentialId: 'cred-2', extra: [] } })
+      const kept = { other: { credentialId: 'cred-3', extra: ['x'] } }
+      expect(picksFor(sets, { 0: 1 }, kept)).toEqual(kept)
+      expect(() => picksFor(sets, { 0: null })).toThrow(/is required/)
+    })
+
+    it('discloses the claim set picked, and presents the other credentials of a multiple query after the first', () => {
+      const [candidate] = sets.matches.other ?? []
+      expect(minimumFor(candidate, 2)).toEqual([['family_name']])
+      expect(minimumFor(candidate, 7)).toEqual([['given_name']])
+      expect(minimumFor(candidate, undefined)).toEqual([['given_name']])
+      const choice = buildChoice(
+        sets,
+        { other: { credentialId: 'cred-2', extra: [], claimSet: 2, more: ['cred-3', 'cred-2', 'gone'] } },
+        new Map(),
+      )
+      expect(choice).toEqual({
+        credentials: { other: { credentialId: 'cred-2', disclosedPaths: [['family_name']] } },
+        additional: { other: [{ credentialId: 'cred-3', disclosedPaths: [['given_name']] }] },
+      })
+    })
   })
 })

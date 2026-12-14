@@ -551,4 +551,63 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(steps.map((step) => step.trim())).toEqual(['Presentation request', 'Presentation'])
     expect(await page.locator('summary', { hasText: /POST / }).last().textContent()).toMatch(/200/)
   }, 120_000)
+
+  // A query with two claim sets in a credential set whose first option (an mdoc) the wallet cannot answer: the page
+  // answers the SD-JWT VC option, and the claim set picked decides what is disclosed.
+  it('presents the claim set picked on the Verify page, the option of the credential set it can answer', async () => {
+    const issued = await createSession('pre_authorized_code')
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(issued.deeplink)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    await page.getByText('1 credential received').or(page.getByRole('alert')).first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`receive failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+
+    const [sdJwt] = SD_JWT_PID_DCQL.credentials
+    const session = await createPresentationSession({
+      dcql_query: {
+        credentials: [
+          {
+            ...sdJwt,
+            claims: [
+              { id: 'given', path: ['given_name'] },
+              { id: 'family', path: ['family_name'] },
+              { id: 'birth', path: ['birthdate'] },
+            ],
+            claim_sets: [
+              ['given', 'family'],
+              ['given', 'birth'],
+            ],
+          },
+          { id: 'pid-mdoc', format: 'mso_mdoc', meta: { doctype_value: 'urn:medusa:e2e:none' } },
+        ],
+        credential_sets: [{ options: [['pid-mdoc'], ['pid-sd-jwt']] }],
+      },
+    })
+    await page.goto(`${appUrl}#/verify`)
+    await page.getByLabel('Request deeplink').fill(session.deeplink)
+    await page.getByRole('button', { name: 'Resolve' }).click()
+    await page.getByRole('heading', { level: 2, name: 'Verifier' }).or(page.getByRole('alert')).first().waitFor({
+      timeout: 60_000,
+    })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`resolve failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+    expect(await page.getByRole('combobox', { name: 'Credential set 1' }).inputValue()).toBe('1')
+    await page
+      .getByRole('combobox', { name: 'Claim set for pid-sd-jwt' })
+      .selectOption({ label: 'Claim set 2: given, birth' })
+    const claims = await page.getByRole('table', { name: 'Claims to disclose for pid-sd-jwt' }).textContent()
+    expect(claims).toContain('birthdate')
+
+    await page.getByRole('button', { name: 'Share' }).click()
+    await page.getByText('Presented to the verifier').or(page.getByRole('alert')).first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`share failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+    const verified = await getPresentationSession(session.session_id)
+    expect(verified.status).toBe('presentation_validated')
+    expect(verified.checks).toMatchObject({ presentation_valid: true, dcql_query_matched: true })
+  }, 120_000)
 })

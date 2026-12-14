@@ -14,9 +14,12 @@ import {
   DEFAULT_PROXY_URL,
   DEFAULT_SETTINGS,
   isDefaultFederation,
+  parseScopes,
   parseTrustAnchor,
   proxyUrlProblem,
   type Settings,
+  scopesProblem,
+  scopesText,
   trustAnchorInputProblem,
 } from '../lib/settings.js'
 import type { FetchAnchor } from '../lib/wallet.js'
@@ -51,6 +54,8 @@ let strict = $state(settings.strict)
 let strictAreas = $state<StrictArea[]>([...settings.strictAreas])
 // svelte-ignore state_referenced_locally
 let requestUriPost = $state({ ...settings.requestUriPost })
+// svelte-ignore state_referenced_locally
+let scopes = $state(scopesText(settings.scopes))
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 // The add form: an entity identifier and its JWKS, pasted or fetched.
@@ -62,6 +67,7 @@ let fetched = $state.raw<FetchedTrustAnchor | undefined>()
 let fetchError = $state<string | undefined>()
 
 const problem = $derived(proxyUrlProblem(proxyUrl))
+const scopesError = $derived(scopesProblem(scopes))
 const anchorsProblem = $derived(
   trustAnchors.map((anchor) => trustAnchorProblem(anchor, { allowInsecureHttp })).find((reason) => reason),
 )
@@ -87,7 +93,7 @@ function edited() {
 
 function save(event: SubmitEvent) {
   event.preventDefault()
-  if (problem || anchorsProblem) return
+  if (problem || anchorsProblem || scopesError) return
   status = onsave({
     proxyUrl: proxyUrl.trim(),
     allowInsecureHttp,
@@ -97,6 +103,7 @@ function save(event: SubmitEvent) {
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
     requestUriPost: { ...requestUriPost },
+    scopes: parseScopes(scopes),
   })
     ? 'saved'
     : 'unsaved'
@@ -121,6 +128,7 @@ function restoreDefaults() {
   strict = DEFAULT_SETTINGS.strict
   strictAreas = [...DEFAULT_SETTINGS.strictAreas]
   requestUriPost = { ...DEFAULT_SETTINGS.requestUriPost }
+  scopes = scopesText(DEFAULT_SETTINGS.scopes)
   restoreFederation()
 }
 
@@ -440,10 +448,46 @@ function onAnchorIdKey(event: KeyboardEvent) {
     </div>
   </section>
 
+  <section class="page-section page-section-white" aria-labelledby="presentation-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="presentation-title">Presentation</h2>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            A verifier may ask by scope instead of sending a DCQL query (OpenID4VP 1.0 §5.5). Map each scope to the
+            DCQL query the wallet answers it with; a request whose scope is not here fails as invalid_scope.
+          </p>
+        </div>
+      </header>
+
+      <label class="form-field">
+        <span class="subsection-heading">Scopes</span>
+        <textarea
+          name="scopes"
+          rows="6"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder={'{ "pid": { "credentials": [ … ] } }'}
+          aria-describedby="scopes-help"
+          aria-invalid={scopesError !== undefined}
+          bind:value={scopes}
+          oninput={edited}
+        ></textarea>
+      </label>
+      {#if scopesError}
+        <p class="error-message" role="alert">{scopesError}</p>
+      {:else}
+        <p class="muted" id="scopes-help">JSON, each whole scope value to one DCQL query. Empty: no scope is known.</p>
+      {/if}
+    </div>
+  </section>
+
   <section class="page-section" aria-label="Save the settings">
     <div class="container stack">
       <div class="action-row">
-        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined || anchorsProblem !== undefined}>Save</button>
+        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined || anchorsProblem !== undefined || scopesError !== undefined}>Save</button>
         <button class="btn btn-lg btn-outline" type="button" onclick={restoreDefaults}>Restore defaults</button>
       </div>
 
