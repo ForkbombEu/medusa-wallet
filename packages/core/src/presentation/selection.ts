@@ -116,24 +116,46 @@ export function planPresentation(
   const planned: PresentationChoice = { credentials: {} }
   const credentials: DcqlCredentialsForRequest = {}
   const presentedCredentialIds: string[] = []
-  for (const [queryId, selection] of entries) {
-    if (!request.queries.some(({ id }) => id === queryId)) refuse(`The request has no query ${queryId}`)
+  // One credential for `queryId`, checked and added to what Credo presents.
+  const plan = (queryId: string, selection: PresentationSelection): PresentationSelection => {
     const candidate = state.candidates.get(queryId)?.get(selection.credentialId)
     if (!candidate) refuse(`Credential ${selection.credentialId} does not satisfy query ${queryId}`)
     const { record, claims } = candidate as CandidateRecord
     const disclosedPaths = disclosedPathsFor(request, queryId, selection, candidate as CandidateRecord)
-    planned.credentials[queryId] = { credentialId: selection.credentialId, disclosedPaths }
     if (!presentedCredentialIds.includes(selection.credentialId)) presentedCredentialIds.push(selection.credentialId)
-    credentials[queryId] =
+    credentials[queryId] = [
+      ...(credentials[queryId] ?? []),
       record instanceof SdJwtVcRecord
-        ? [{ claimFormat: ClaimFormat.SdJwtDc, credentialRecord: record, disclosedPaths }]
-        : [
-            {
-              claimFormat: ClaimFormat.MsoMdoc,
-              credentialRecord: record,
-              disclosedPayload: mdocDisclosure(claims, disclosedPaths),
-            },
-          ]
+        ? { claimFormat: ClaimFormat.SdJwtDc, credentialRecord: record, disclosedPaths }
+        : {
+            claimFormat: ClaimFormat.MsoMdoc,
+            credentialRecord: record,
+            disclosedPayload: mdocDisclosure(claims, disclosedPaths),
+          },
+    ] as DcqlCredentialsForRequest[string]
+    return { credentialId: selection.credentialId, disclosedPaths }
+  }
+  for (const [queryId, selection] of entries) {
+    if (!request.queries.some(({ id }) => id === queryId)) refuse(`The request has no query ${queryId}`)
+    planned.credentials[queryId] = plan(queryId, selection)
+  }
+  // OpenID4VP 1.0 §6.1: only a query with `multiple: true` takes several credentials, each presented once.
+  for (const [queryId, more] of Object.entries(choice.additional ?? {})) {
+    if (more.length === 0) continue
+    const first = planned.credentials[queryId]
+    if (!first) refuse(`The choice adds credentials to query ${queryId}, which it does not answer`)
+    if (!request.queries.find(({ id }) => id === queryId)?.multiple) {
+      refuse(`Query ${queryId} does not allow multiple credentials (multiple is false)`)
+    }
+    const seen = [first?.credentialId]
+    planned.additional = { ...planned.additional, [queryId]: [] }
+    for (const selection of more) {
+      if (seen.includes(selection.credentialId)) {
+        refuse(`Credential ${selection.credentialId} is presented twice for query ${queryId}`)
+      }
+      seen.push(selection.credentialId)
+      planned.additional[queryId]?.push(plan(queryId, selection))
+    }
   }
   const problem = unsatisfied(request, new Set(Object.keys(planned.credentials)))
   if (problem) refuse(`The choice does not satisfy the request: ${problem}`)

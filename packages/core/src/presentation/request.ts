@@ -81,6 +81,7 @@ export async function toResolvedRequest(
   uri: string,
   credo: OpenId4VpResolvedAuthorizationRequest,
   post?: RequestUriPostLog,
+  dcql?: { dcqlQuery: RawDcqlQuery; queryResult: DcqlQueryResult; scope?: string },
 ): Promise<ResolvedPresentationRequest> {
   const payload = credo.authorizationRequestPayload as Record<string, unknown>
   const prefix = credo.verifier.clientIdPrefix
@@ -102,8 +103,9 @@ export async function toResolvedRequest(
   const responseUri = payload.response_uri
   if (typeof responseUri !== 'string')
     throw new PresentationRequestError('The request has no response_uri', 'invalid_request')
-  const queryResult: DcqlQueryResult | undefined = credo.dcql?.queryResult
-  if (!queryResult || payload.dcql_query === undefined) {
+  const queryResult: DcqlQueryResult | undefined = dcql?.queryResult ?? credo.dcql?.queryResult
+  const dcqlQuery = dcql?.dcqlQuery ?? (payload.dcql_query as RawDcqlQuery | undefined)
+  if (!queryResult || dcqlQuery === undefined) {
     // medusa maps no `scope` to a query: a scope alone is one it does not know (§8.5 `invalid_scope`).
     if (payload.scope !== undefined && payload.presentation_definition === undefined) {
       throw new PresentationRequestError(
@@ -120,7 +122,7 @@ export async function toResolvedRequest(
   const signed = credo.signedAuthorizationRequest
   const signer = signed ? requestSigner(signed.signer, String(signed.signer.alg ?? signed.header.alg)) : undefined
   const x5c = signed?.signer.method === 'x5c' ? signed.signer.x5c : undefined
-  const matching = matchDcqlQuery(payload.dcql_query as RawDcqlQuery, queryResult)
+  const matching = matchDcqlQuery(dcqlQuery, queryResult)
   const delivery = requestDelivery(uri)
   if (post && delivery.type === 'by_reference') delivery.post = post
 
@@ -153,6 +155,7 @@ export async function toResolvedRequest(
     ...(typeof payload.state === 'string' && { state: payload.state }),
     queries: matching.queries,
     ...(matching.credentialSets && { credentialSets: matching.credentialSets }),
+    ...(dcql?.scope !== undefined && { scope: dcql.scope }),
     matches: matching.matches,
     unmatched: matching.unmatched,
     ...(transactionData && { transactionData }),

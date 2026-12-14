@@ -6,6 +6,7 @@ import {
   SdJwtVcRecord,
 } from '@credo-ts/core'
 import type {
+  CandidateClaimSet,
   ClaimPath,
   ClaimsPathPointer,
   PresentationCandidate,
@@ -140,6 +141,16 @@ function candidateOf(
   const [first] = credential.claims.valid_claim_sets
   const disclosedPaths =
     record instanceof SdJwtVcRecord ? (first.disclosed_paths ?? []) : mdocPaths(first.output as unknown)
+  // dcql lists the satisfied claim sets in the order of the query's `claim_sets`, each with its position there.
+  const offered: CandidateClaimSet[] = []
+  for (const claimSet of query.claimSets ? credential.claims.valid_claim_sets : []) {
+    const index = claimSet.claim_set_index
+    const claimIds = index === undefined ? undefined : query.claimSets?.[index]
+    if (index === undefined || claimIds === undefined) continue
+    const paths =
+      record instanceof SdJwtVcRecord ? (claimSet.disclosed_paths ?? []) : mdocPaths(claimSet.output as unknown)
+    offered.push({ index, claimIds, disclosedPaths: paths.map((path) => [...path]) })
+  }
   const claimSets = credential.claims.valid_claim_sets.map((claimSet) =>
     (claimSet.valid_claim_indexes ?? []).flatMap((index) => {
       const claim = query.claims?.[index]
@@ -147,7 +158,11 @@ function candidateOf(
     }),
   )
   return {
-    candidate: { credentialId: record.id, disclosedPaths: disclosedPaths.map((path) => [...path]) },
+    candidate: {
+      credentialId: record.id,
+      disclosedPaths: disclosedPaths.map((path) => [...path]),
+      ...(query.claimSets && { claimSets: offered }),
+    },
     record: { record, claims, claimSets },
   }
 }
@@ -192,11 +207,14 @@ const newestFirst = (a: CandidateRecord, b: CandidateRecord) =>
 
 /** Matches the request's DCQL query, as sent, with Credo's query result over the wallet's credentials. */
 export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryResult): DcqlMatching {
-  const credentialSets = dcqlQuery.credential_sets?.map((set) => ({
-    options: set.options,
-    required: set.required ?? true,
-    ...(set.purpose !== undefined && { purpose: set.purpose }),
-  }))
+  const credentialSets = dcqlQuery.credential_sets?.map(
+    (set): PresentationCredentialSet => ({
+      options: set.options,
+      required: set.required ?? true,
+      ...(set.purpose !== undefined && { purpose: set.purpose }),
+      satisfiable: [],
+    }),
+  )
   const queries = dcqlQuery.credentials.map((raw) => toQuery(raw, credentialSets))
   const matches: Record<string, PresentationCandidate[]> = {}
   const unmatched: UnmatchedQuery[] = []
@@ -247,5 +265,8 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
     })
   }
 
+  for (const set of credentialSets ?? []) {
+    set.satisfiable = set.options.map((option) => option.every((id) => (matches[id]?.length ?? 0) > 0))
+  }
   return { queries, ...(credentialSets && { credentialSets }), matches, unmatched, candidates, report }
 }

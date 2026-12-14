@@ -111,6 +111,8 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       strict,
       transport,
       userAgent: options.platform.userAgent ?? 'runtime',
+      federationTrustAnchors: anchors,
+      allowInsecureHttp: options.allowInsecureHttp ?? false,
     }),
     dcApi: createDcApiInspector(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
     exchanges: {
