@@ -17,6 +17,7 @@ import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
 import { findingLines, toJson } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
+import { registerDcApi } from './dc-api.js'
 
 export interface PresentFlags {
   /** `--credential <query>=<credential-id>`, repeatable. */
@@ -274,4 +275,6 @@ export function registerPresent(program: Command, io: Io): void {
       )
       io.stdout(toJson(request))
     })
+
+  registerDcApi(present, program, io)
 }
