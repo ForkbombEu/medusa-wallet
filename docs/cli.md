@@ -49,7 +49,12 @@ The file chosen is the only one read: files are never merged with each other, on
   "web": { "proxyUrl": "https://proxy.example/" },
   "findings": { "level": "warning" },
   "strict": { "enabled": false, "areas": ["status"] },
-  "presentation": { "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true } }
+  "presentation": {
+    "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true },
+    "scopes": {
+      "pid": { "credentials": [{ "id": "pid", "format": "dc+sd-jwt", "meta": { "vct_values": ["urn:eudi:pid:1"] } }] }
+    }
+  }
 }
 ```
 
@@ -60,6 +65,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - `findings.level` (`"info"`, `"warning"` or `"error"`, required in the section): the least severe finding printed on stderr. The web app's Settings start from the defaults' value.
 - `strict.enabled` (`true` or `false`) and `strict.areas` (an array of `"status"`, `"trust"`, `"issuance"`, `"presentation"`), both required in the section: strict mode, and the areas it applies to (see Strict mode below). The web app's Settings start from the defaults' values.
 - `presentation.requestUriPost` (optional; each of `walletMetadata`, `walletNonce`, `encryption` `true` or `false`, default `true`): what `present` sends a `request_uri` with `request_uri_method=post` (OpenID4VP 1.0 §5.10.1): `wallet_metadata`, a fresh `wallet_nonce`, and an ephemeral encryption key in `wallet_metadata.jwks` (only with `walletMetadata`). Turning one off is for negative tests: the request still resolves, with an info finding `vp.request.request_uri_post`. The web app's Settings start from the defaults' values.
+- `presentation.scopes` (an object, optional; default `{}`): for an OpenID4VP request that asks by `scope` instead of a `dcql_query` (§5.5), the DCQL query each whole `scope` value maps to. With no query for its scope, the request fails with `PresentationRequestError [invalid_scope]`. A config written before the section existed reads as `{}`.
 - `status` was the section of `status.enforce`, folded into strict mode (`"strict": { "enabled": true, "areas": ["status"] }`) before any release; a file that still has it is refused with a usage error that says so.
 - Any other key is an error. A named file (flag or environment) that is missing, and any chosen file that cannot be read, is not JSON or is not a config, is a usage error (exit `2`), `error: config <file>: <reason>`, for every command that opens the wallet; a missing `<wallet-dir>/config.json` just means the defaults.
 
@@ -206,16 +212,29 @@ stdout gets the result: `{ "exchangeId", "ok": true, "verifierResponse": { "stat
 
 Once the answer is sent, `present` (and `present --decline`) prints one more stderr line, the OpenID4VC HAIP 1.0 report of the exchange (`STANDARDS.md`), whatever the level: `profile: HAIP 1.0: met (13/13)`, or `profile: HAIP 1.0: not met (8/10): request_uri_signed, response_mode` naming each rule not met. The count is of the rules that apply to the exchange: one that does not (the encryption rules of a `direct_post` answer, holder binding of a decline, `redirect_uri` when the verifier answered without one) is left out. It is a report only, except for a request sent as `haip-vp://`: there each rule not met is an error, and `--strict` for `presentation` refuses the request before anything is sent (`StrictModeError`, exit 1). stdout's result adds `"profiles": { "haip": { "met", "items": [{ "rule", "met", "spec", "detail" }] } }`, and the findings `haip.met` or `haip.not_met` (info) and `haip.<rule>` (a warning per rule not met, an error for `haip-vp://`) are printed with the others from the level up. A failure after something was sent (a refused presentation) prints the line before its error; `exchanges show <id>` has `profiles` too. Requests to the verifier's `request_uri` and `response_uri` carry only `Accept` and `Content-Type`, an empty `User-Agent`, no cookies and no `Referer`.
 
-| Option                       | Effect                                                                                                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--credential <query>=<id>`  | answer the query with this credential, of those `present inspect` lists in `matches` (repeatable, once per query)                                                         |
-| `--disclose <query>=<path>`  | disclose this claim for the query (repeatable): the paths given replace the query's default claims, not add to them, and must still cover a claim set of the query        |
-| `--notify-verifier`          | when resolving or presenting fails for a reason the request is answerable for, send the verifier an Authorization Error Response with the failure's code (§8.5)           |
-| `--decline`                  | send the verifier an Authorization Error Response instead of a presentation; stdout: `{ "exchangeId", "error", "errorDescription"?, "verifierResponse", "redirectUri"? }` |
-| `--error <code>`             | with `--decline`: the §8.5 code to send, default `access_denied` (see below for the codes)                                                                                |
-| `--error-description <text>` | with `--decline`: the `error_description` to send, as given                                                                                                               |
+| Option                            | Effect                                                                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--credential <query>=<id>`       | answer the query with this credential, of those `present inspect` lists in `matches` (repeatable; several for one query only when it has `multiple: true`, presented in order) |
+| `--credential-set <set>=<option>` | answer this option of the `credential_sets` entry, positions from 0 as `present inspect` lists them, or `none` to leave an optional set out (repeatable, once per set)         |
+| `--claim-set <query>=<claim-set>` | disclose this claim set of the query, a position from 0 in its `claim_sets` (repeatable, once per query)                                                                       |
+| `--disclose <query>=<path>`       | disclose this claim for the query (repeatable): the paths given replace the query's default claims, not add to them, and must still cover a claim set of the query             |
+| `--notify-verifier`               | when resolving or presenting fails for a reason the request is answerable for, send the verifier an Authorization Error Response with the failure's code (§8.5)                |
+| `--decline`                       | send the verifier an Authorization Error Response instead of a presentation; stdout: `{ "exchangeId", "error", "errorDescription"?, "verifierResponse", "redirectUri"? }`      |
+| `--error <code>`                  | with `--decline`: the §8.5 code to send, default `access_denied` (see below for the codes)                                                                                     |
+| `--error-description <text>`      | with `--decline`: the `error_description` to send, as given                                                                                                                    |
 
-A query `--credential` or `--disclose` names takes its credential from `--credential`, else the default, else its first candidate, and its claims from `--disclose`, else the credential's default disclosure; the other queries keep the default. That also answers a query the default leaves out, such as another option of a `credential_sets` entry. `--disclose` replaces the default claims of its query outright: the paths given for a query are all it discloses (with, for an SD-JWT VC, the claims that cannot be hidden), so list every claim to disclose, the default ones included. A query the request does not have is a usage error (exit `2`); whether the choice is one the request accepts is checked before anything is sent, and a choice it does not accept fails with `PresentationError` (exit `1`), telling the verifier nothing.
+The flags build the choice through core's `buildPresentationChoice` (see `docs/architecture.md`, Presentation). Each `credential_sets` entry answers the option `--credential-set` picks; else, when a flag names one of its queries, the first option that can be answered and holds every query named; else, if the set is required, its first option that can be answered (the default), and if it is optional, nothing. A query answered takes its credentials from `--credential`, else its first candidate, and its claims from `--disclose`, else the claim set `--claim-set` picks, else the first claim set the credential satisfies, in the verifier's order. `--disclose` replaces the default claims of its query outright: the paths given for a query are all it discloses (with, for an SD-JWT VC, the claims that cannot be hidden), so list every claim to disclose, the default ones included. A query the request does not have, and a pick the request does not accept (a credential that is no candidate, several for a query without `multiple`, an option or claim set that cannot be answered, leaving a required set out), is a usage error (exit `2`): nothing is sent and the verifier is told nothing. A choice that needs a query no credential satisfies goes to `present` as core's default, which fails with `NoMatchingCredentialError` (exit `1`) and tells the verifier with `--notify-verifier`, as a decline would: `access_denied` with no `error_description`, so that a `values` mismatch looks like a refusal (§15.4.1).
+
+`present inspect` prints, after the findings, one stderr line per thing the request lets the user pick, with the flag that picks it: each credential set and its options (`, no credential` for one that cannot be answered, `(default)` for the one `present` answers without flags), each query with `multiple: true`, and each claim set of a query with the candidates that satisfy it:
+
+```text
+credential set 0 (required):
+  option 0: pid-mdoc, no credential  --credential-set 0=0
+  option 1: pid-sd-jwt (default)  --credential-set 0=1
+query pid-sd-jwt claim set 1: ["given","birth"], satisfied by <id>  --claim-set pid-sd-jwt=1
+```
+
+stdout's resolved request has the same: `credentialSets[].satisfiable`, and on each candidate of `matches` the `claimSets` it satisfies (`index`, `claimIds`, `disclosedPaths`).
 
 A claim path is the keys and array positions from the top of the SD-JWT VC payload, separated by `/`, a segment of digits being an array position: `given_name`, `address/street_address`, `nationalities/0`. An mdoc's is `<namespace>/<element>`, e.g. `eu.europa.ec.eudi.pid.1/family_name` (dots never separate). A key holding a `/` or made of digits goes as a JSON array of strings and non-negative integers: `--disclose 'pid=["a/b","0"]'`. A path discloses the claim and everything below it.
 
@@ -223,10 +242,12 @@ A claim path is the keys and array positions from the top of the SD-JWT VC paylo
 task run -- present inspect "$REQUEST"
 task run -- present "$REQUEST"
 task run -- present "$REQUEST" --credential pid=<id> --disclose pid=given_name --disclose pid=address/locality
+task run -- present "$REQUEST" --credential-set 0=1 --claim-set pid=1
+task run -- present "$REQUEST" --credential pid=<id-1> --credential pid=<id-2>   # a query with multiple: true
 task run -- present "$REQUEST" --decline --error access_denied --error-description 'not today'
 ```
 
-`--decline` always sends the error response: `access_denied` by default, or any of `invalid_request`, `invalid_request_object`, `invalid_client`, `access_denied`, `vp_formats_not_supported`, `invalid_request_uri_method`, `invalid_transaction_data`, `invalid_scope`, `unsupported_response_type` (another is a usage error). It is encrypted to the verifier's key for `direct_post.jwt`, and fails with `PresentationError` when it cannot be sent or the verifier answers non-2xx. `--credential` and `--disclose` do not go with it, nor `--error` and `--error-description` without it.
+`--decline` always sends the error response: `access_denied` by default, or any of `invalid_request`, `invalid_request_object`, `invalid_client`, `access_denied`, `vp_formats_not_supported`, `invalid_request_uri_method`, `invalid_transaction_data`, `invalid_scope`, `unsupported_response_type` (another is a usage error). It is encrypted to the verifier's key for `direct_post.jwt`, and fails with `PresentationError` when it cannot be sent or the verifier answers non-2xx. `--credential`, `--disclose`, `--credential-set` and `--claim-set` do not go with it, nor `--error` and `--error-description` without it.
 
 Without `--notify-verifier` a failure tells the verifier nothing: OpenID4VP 1.0 §15.1 has the wallet ask the user before answering with an error, and the flag is that consent. With it, a request that cannot be resolved but names a `response_uri`, a request nothing in the wallet satisfies (`access_denied`), or `transaction_data` medusa cannot sign (`invalid_transaction_data`) gets the error response, in the same exchange; it applies to `present inspect` too, for a failed resolution.
 

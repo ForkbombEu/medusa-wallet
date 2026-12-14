@@ -19,7 +19,10 @@ import {
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
  *   "strict": { "enabled": false, "areas": ["status"] },
- *   "presentation": { "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true } }
+ *   "presentation": {
+ *     "requestUriPost": { "walletMetadata": true, "walletNonce": true, "encryption": true },
+ *     "scopes": { "<scope>": { "credentials": [ … ] } }
+ *   }
  * }
  * ```
  *
@@ -54,6 +57,11 @@ export interface Config {
      * `wallet_metadata.jwks`. All on by default; off only for negative tests.
      */
     requestUriPost: { walletMetadata: boolean; walletNonce: boolean; encryption: boolean }
+    /**
+     * DCQL queries by OpenID4VP `scope` value (§5.5): a request that asks by scope is answered with the query its whole
+     * `scope` value maps to (core `ResolveRequestOptions.scopes`). Empty by default: such a request is `invalid_scope`.
+     */
+    scopes: Record<string, Record<string, unknown>>
   }
 }
 
@@ -119,7 +127,7 @@ const REQUEST_URI_POST_KEYS = ['walletMetadata', 'walletNonce', 'encryption'] as
 
 function presentationSection(value: unknown): Config['presentation'] {
   if (!isObject(value)) throw new ConfigError('"presentation" must be an object')
-  onlyKeys(value, ['requestUriPost'], '"presentation"')
+  onlyKeys(value, ['requestUriPost', 'scopes'], '"presentation"')
   const post = value.requestUriPost ?? {}
   if (!isObject(post)) throw new ConfigError('"presentation.requestUriPost" must be an object')
   onlyKeys(post, [...REQUEST_URI_POST_KEYS], '"presentation.requestUriPost"')
@@ -128,12 +136,20 @@ function presentationSection(value: unknown): Config['presentation'] {
       throw new ConfigError(`"presentation.requestUriPost.${key}" must be true or false`)
     }
   }
+  const { scopes = {} } = value
+  if (!isObject(scopes)) throw new ConfigError('"presentation.scopes" must map each scope to a DCQL query')
+  for (const [scope, query] of Object.entries(scopes)) {
+    if (!isObject(query) || !Array.isArray(query.credentials)) {
+      throw new ConfigError(`"presentation.scopes.${scope}" must be a DCQL query, an object with "credentials"`)
+    }
+  }
   return {
     requestUriPost: {
       walletMetadata: post.walletMetadata !== false,
       walletNonce: post.walletNonce !== false,
       encryption: post.encryption !== false,
     },
+    scopes: scopes as Config['presentation']['scopes'],
   }
 }
 
@@ -158,8 +174,11 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
   if (!web) throw new ConfigError('the config has no "web"')
   if (!findings) throw new ConfigError('the config has no "findings"')
   if (!strict) throw new ConfigError('the config has no "strict"')
-  const presentation = value.presentation === undefined ? base?.presentation : presentationSection(value.presentation)
-  if (!presentation) throw new ConfigError('the config has no "presentation"')
+  // Optional even without a base: configs written before it existed name no scope.
+  const presentation =
+    value.presentation === undefined
+      ? (base?.presentation ?? presentationSection({}))
+      : presentationSection(value.presentation)
   return { federation, web, findings, strict, presentation }
 }
 

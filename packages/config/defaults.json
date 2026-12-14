@@ -35,6 +35,7 @@
       "walletMetadata": true,
       "walletNonce": true,
       "encryption": true
-    }
+    },
+    "scopes": {}
   }
 }
