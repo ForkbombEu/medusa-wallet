@@ -153,6 +153,31 @@ export class PresentationRequestError extends MedusaError {
 }
 
 /**
+ * What an OpenID4VP request asks for that medusa refuses by design (`STANDARDS.md`, To confirm): `siopv2`, a
+ * `response_type` with `id_token` (Self-Issued OpenID Provider v2); `authorization_code`, `response_type` `code`;
+ * `multisigned_request`, a Request Object in the JWS JSON Serialization (the Digital Credentials API's
+ * `openid4vp-v1-multisigned`), which Credo 0.7.5 cannot parse.
+ */
+export type UnsupportedPresentationFeature = 'siopv2' | 'authorization_code' | 'multisigned_request'
+
+/**
+ * A PresentationRequestError for a request medusa refuses by design, named by `feature`, with the OpenID4VP 1.0 §8.5
+ * code it maps to (`unsupported_response_type`, `invalid_request_object`).
+ */
+export class UnsupportedPresentationRequestError extends PresentationRequestError {
+  override name = 'UnsupportedPresentationRequestError'
+
+  constructor(
+    readonly feature: UnsupportedPresentationFeature,
+    message: string,
+    errorCode: PresentationErrorCode,
+    options: PresentationFailureOptions & { response?: unknown } = {},
+  ) {
+    super(message, errorCode, options)
+  }
+}
+
+/**
  * Presenting or declining failed: the verifier refused the Authorization Response or Error Response (`response` holds
  * its HTTP status and body), it could not be built or sent, or the choice is not one the request accepts (`response`
  * undefined). `errorCode` is the OpenID4VP 1.0 §8.5 code a failure before anything was sent maps to (e.g.

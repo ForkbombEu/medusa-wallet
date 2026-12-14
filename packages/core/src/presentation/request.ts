@@ -15,6 +15,7 @@ import type {
   ResolvedPresentationRequest,
   VerifierClientIdPrefix,
 } from './types.js'
+import { responseTypeRefusal } from './unsupported.js'
 
 /** What core keeps of a resolved request, out of the frontends' sight. */
 export interface ResolvedRequestState {
@@ -89,12 +90,8 @@ export async function toResolvedRequest(
       'invalid_request',
     )
   }
-  if (payload.response_type !== 'vp_token') {
-    throw new PresentationRequestError(
-      `medusa answers response_type vp_token only, not ${String(payload.response_type)}`,
-      'unsupported_response_type',
-    )
-  }
+  const unsupported = responseTypeRefusal(payload.response_type)
+  if (unsupported) throw unsupported
   const responseMode = payload.response_mode
   if (!(RESPONSE_MODES as readonly unknown[]).includes(responseMode)) {
     throw new PresentationRequestError(

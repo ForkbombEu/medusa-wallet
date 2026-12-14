@@ -9,7 +9,9 @@ import { PRESENTED_FORMATS, type PresentationChoice, type ResolvedPresentationRe
  * can be answered, each unmatched query of its options), with `vp_formats_not_supported` when the request asks for no
  * format medusa presents. A request that needs nothing gives an empty choice, which `present` refuses.
  */
-export function defaultPresentationChoice(request: ResolvedPresentationRequest): PresentationChoice {
+export function defaultPresentationChoice(
+  request: Pick<ResolvedPresentationRequest, 'queries' | 'credentialSets' | 'matches'>,
+): PresentationChoice {
   const candidates = (queryId: string) => request.matches[queryId] ?? []
   const answerable = (queryId: string) => candidates(queryId).length > 0
   const needed: string[] = []

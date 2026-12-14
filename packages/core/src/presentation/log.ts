@@ -176,7 +176,7 @@ function decodePresentation(presentation: unknown, format: string | undefined): 
 
 /** `vp_token`, each presentation decoded by the format of its query. */
 export function decodeVpToken(
-  request: ResolvedPresentationRequest,
+  request: Pick<ResolvedPresentationRequest, 'queries'>,
   vpToken: unknown,
 ): Record<string, DecodedPresentation[]> {
   if (!isObject(vpToken)) return {}
@@ -194,7 +194,7 @@ export function decodeVpToken(
  * entries in the order of `transaction_data`.
  */
 export function transactionDataHashes(
-  request: ResolvedPresentationRequest,
+  request: Pick<ResolvedPresentationRequest, 'transactionData'>,
   carriers: Array<{ credentialId: string }> | undefined,
   choice: PresentationChoice,
   vpToken: Record<string, DecodedPresentation[]>,

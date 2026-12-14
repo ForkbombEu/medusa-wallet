@@ -44,7 +44,7 @@ const isAtOrBelow = (path: ClaimPath, prefix: ClaimPath) =>
 const show = (path: ClaimPath) => JSON.stringify(path)
 
 function disclosedPathsFor(
-  request: ResolvedPresentationRequest,
+  request: Pick<ResolvedPresentationRequest, 'matches'>,
   queryId: string,
   selection: PresentationSelection,
   candidate: CandidateRecord,
@@ -87,7 +87,10 @@ function mdocDisclosure(claims: Record<string, unknown>, paths: ClaimPath[]): Re
 }
 
 // Whether the queries the choice answers satisfy the request (OpenID4VP 1.0 §6.4: all of it, or nothing).
-function unsatisfied(request: ResolvedPresentationRequest, answered: Set<string>): string | undefined {
+function unsatisfied(
+  request: Pick<ResolvedPresentationRequest, 'queries' | 'credentialSets'>,
+  answered: Set<string>,
+): string | undefined {
   if (request.credentialSets === undefined) {
     const missing = request.queries.filter(({ id }) => !answered.has(id)).map(({ id }) => id)
     return missing.length > 0 ? `it does not answer the queries ${missing.join(', ')}` : undefined
@@ -103,7 +106,7 @@ function unsatisfied(request: ResolvedPresentationRequest, answered: Set<string>
  * the request does not accept, and with `invalid_transaction_data` for `transaction_data` it cannot carry.
  */
 export function planPresentation(
-  request: ResolvedPresentationRequest,
+  request: Pick<ResolvedPresentationRequest, 'queries' | 'credentialSets' | 'matches' | 'transactionData'>,
   state: ResolvedRequestState,
   choice: PresentationChoice,
 ): PresentationPlan {

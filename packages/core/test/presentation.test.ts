@@ -458,8 +458,9 @@ describe('presentation', () => {
       await expectRefused(`${uri}&request_uri_method=put`, 'invalid_request_uri_method')
     })
 
+    // SIOPv2 and code are refused named: unsupported-requests.test.ts.
     it('refuses a response_type other than vp_token as unsupported_response_type', async () => {
-      await expectRefused(await byValue({ response_type: 'vp_token id_token' }), 'unsupported_response_type')
+      await expectRefused(await byValue({ response_type: 'token' }), 'unsupported_response_type')
     })
 
     it('refuses a request with a scope and no DCQL query as invalid_scope', async () => {

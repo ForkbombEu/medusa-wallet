@@ -95,6 +95,13 @@ function issuerResponse(error: unknown): unknown {
   return candidate.response ?? candidate.body
 }
 
+/**
+ * The refusal of an authorization server that asks the wallet for an OpenID4VP presentation before it issues an
+ * authorization code, through `endpoint`: medusa does not present during issuance (`STANDARDS.md`, To confirm).
+ */
+const PRESENTATION_DURING_ISSUANCE = (endpoint: string) =>
+  `The authorization server asks for an OpenID4VP presentation before it issues an authorization code (presentation during issuance, through its ${endpoint}): medusa does not support presentation during issuance`
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export interface IssuanceExchanges {
@@ -418,15 +425,18 @@ export function createIssuance(
           }),
         )
       } catch (cause) {
+        // Credo 0.7.5 refuses interactive authorization itself (`STANDARDS.md`, To confirm).
+        if (/Interactive Authorization is not supported/.test(errorMessage(cause))) {
+          throw new IssuanceError(PRESENTATION_DURING_ISSUANCE('interactive authorization endpoint'), undefined, {
+            cause,
+          })
+        }
         throw new IssuanceError(`Authorization request failed: ${errorMessage(cause)}`, issuerResponse(cause), {
           cause,
         })
       }
       if (!('authorizationRequestUrl' in request)) {
-        throw new IssuanceError(
-          'The issuer asks for a presentation during issuance, which medusa does not support yet',
-          undefined,
-        )
+        throw new IssuanceError(PRESENTATION_DURING_ISSUANCE('authorization challenge endpoint'), undefined)
       }
       return {
         authorizationUrl: rewrite

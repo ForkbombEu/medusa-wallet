@@ -280,6 +280,57 @@ export class FakeVerifier {
     return { uri: `openid4vp://?${query}`, payload, requestObject }
   }
 
+  /**
+   * A request over the Digital Credentials API (OpenID4VP 1.0 Appendix A), as a page passes it in
+   * `navigator.credentials.get({ digital: { requests: [it] } })`: unsigned parameters (no `client_id`), or a Request
+   * Object signed under `clientIdPrefix` (default `x509_hash`) with `expected_origins` (default `[origin]`).
+   */
+  async dcApiRequest(options: {
+    dcqlQuery: Record<string, unknown>
+    origin: string
+    signed?: boolean
+    clientIdPrefix?: Exclude<FakeClientIdPrefix, 'redirect_uri'>
+    /** Default `dc_api`. */
+    responseMode?: 'dc_api' | 'dc_api.jwt'
+    /** Parameters added to, or replacing, the generated ones; `undefined` removes one. */
+    parameters?: Record<string, unknown>
+  }): Promise<{ protocol: string; data: Record<string, unknown>; payload: Record<string, unknown> }> {
+    const encrypted = options.responseMode === 'dc_api.jwt'
+    const prefix = options.clientIdPrefix ?? 'x509_hash'
+    const payload = defined({
+      ...(options.signed && { client_id: this.clientId(prefix), expected_origins: [options.origin] }),
+      response_type: 'vp_token',
+      response_mode: options.responseMode ?? 'dc_api',
+      nonce: crypto.randomUUID(),
+      dcql_query: options.dcqlQuery,
+      client_metadata: {
+        vp_formats_supported: {
+          'dc+sd-jwt': { 'sd-jwt_alg_values': ['ES256'], 'kb-jwt_alg_values': ['ES256'] },
+          mso_mdoc: { issuerauth_alg_values: [-7], deviceauth_alg_values: [-7] },
+        },
+        ...(encrypted && {
+          jwks: { keys: [this.encryptionJwk] },
+          encrypted_response_enc_values_supported: ['A128GCM', 'A256GCM'],
+        }),
+      },
+      ...options.parameters,
+    })
+    if (!options.signed) return { protocol: 'openid4vp-v1-unsigned', data: payload, payload }
+    const header = {
+      alg: 'ES256',
+      typ: 'oauth-authz-req+jwt',
+      ...(prefix === 'decentralized_identifier' ? { kid: `${this.did}#0` } : { x5c: [this.certificateBase64] }),
+    }
+    return { protocol: 'openid4vp-v1-signed', data: { request: await this.sign(header, payload) }, payload }
+  }
+
+  /** Decrypts a JWE encrypted to the verifier's response encryption key, e.g. a `dc_api.jwt` response. */
+  async decrypt(jwe: string): Promise<Record<string, unknown>> {
+    const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe)
+    if (!result.decrypted) throw new Error('the verifier could not decrypt the JWE')
+    return JSON.parse(result.payload) as Record<string, unknown>
+  }
+
   /** Makes the response endpoint refuse what it receives, as a verifier refuses a presentation it cannot verify. */
   refuse(status = 400, body: Record<string, unknown> = { error: 'invalid_request', error_description: 'refused' }) {
     this.answer = () => Response.json(body, { status })

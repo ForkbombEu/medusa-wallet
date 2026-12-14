@@ -13,6 +13,7 @@ import { createAuthorizationDetailsFetch } from './issuance/authorization-detail
 import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { createDeletionNotifier } from './issuance/notification.js'
+import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
 
 export interface WalletOptions extends AgentOptions {
@@ -39,6 +40,11 @@ export interface Wallet {
   readonly issuance: Issuance
   /** Answers verifiers' OpenID4VP requests: presents credentials, or declines. */
   readonly presentation: Presentation
+  /**
+   * Inspects OpenID4VP requests over the Digital Credentials API: builds the response a DC API wallet would return,
+   * without sending it (a web page cannot register as a DC API wallet).
+   */
+  readonly dcApi: DcApiInspector
   /** What the wallet exchanged with issuers and verifiers, per flow, kept even when the flow failed. */
   readonly exchanges: ExchangeLog
   close(): Promise<void>
@@ -96,6 +102,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       }),
     }),
     presentation: createPresentation(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
+    dcApi: createDcApiInspector(agent, { recorder, store, trust: options.trust ?? 'presented-chain', strict }),
     exchanges: {
       list: (filter) => store.list(filter),
       get: (id) => store.get(id),
