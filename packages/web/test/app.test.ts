@@ -6,6 +6,7 @@ import App from '../src/App.svelte'
 import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/authorization.js'
 import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
+import { selfSignedCertificate } from './certificate.js'
 import { credential, exchange, session, stubWallet } from './support.js'
 
 const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors
@@ -195,6 +196,7 @@ describe('Settings', () => {
       allowInsecureHttp: true,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      verifierTrustAnchors: [],
       findingsLevel: 'info',
       strict: true,
       // In the order of core's areas, whatever order they were chosen in.
@@ -325,6 +327,28 @@ describe('Settings', () => {
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
     expect(loadSettings().trustAnchors).toEqual([...DEFAULT_FEDERATION_TRUST_ANCHORS, anchor])
+  })
+
+  it('adds a verifier trust anchor in Settings, and the wallet opens with it', async () => {
+    location.hash = '#/settings'
+    const certificate = selfSignedCertificate('Verifier CA')
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('No verifier trust anchors')).toBeTruthy()
+    const field = screen.getByLabelText('Certificate') as HTMLTextAreaElement
+    await user.type(field, 'not a certificate!')
+    expect(screen.getByText('Paste a certificate, PEM or base64 DER.')).toBeTruthy()
+    await user.clear(field)
+    await user.click(field)
+    await user.paste(certificate)
+    const section = screen.getByRole('region', { name: 'Verifier trust' })
+    await user.click(within(section).getByRole('button', { name: 'Add certificate' }))
+    expect(within(section).getByText(/Verifier CA/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().verifierTrustAnchors).toEqual([certificate])
   })
 
   it('refuses an invalid proxy URL', async () => {

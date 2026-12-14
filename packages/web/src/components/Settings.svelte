@@ -27,6 +27,7 @@ import Alert from './Alert.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
 import TrustAnchorKeys from './TrustAnchorKeys.svelte'
+import VerifierTrustAnchors from './VerifierTrustAnchors.svelte'
 
 interface Props {
   settings: Settings
@@ -46,6 +47,8 @@ let allowInsecureHttp = $state(settings.allowInsecureHttp)
 let federation = $state(settings.federation)
 // svelte-ignore state_referenced_locally
 let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAnchors)
+// svelte-ignore state_referenced_locally
+let verifierTrustAnchors = $state.raw<readonly string[]>(settings.verifierTrustAnchors)
 // svelte-ignore state_referenced_locally
 let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
 // svelte-ignore state_referenced_locally
@@ -99,6 +102,7 @@ function save(event: SubmitEvent) {
     allowInsecureHttp,
     federation,
     trustAnchors,
+    verifierTrustAnchors,
     findingsLevel,
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
@@ -129,6 +133,7 @@ function restoreDefaults() {
   strictAreas = [...DEFAULT_SETTINGS.strictAreas]
   requestUriPost = { ...DEFAULT_SETTINGS.requestUriPost }
   scopes = scopesText(DEFAULT_SETTINGS.scopes)
+  verifierTrustAnchors = DEFAULT_SETTINGS.verifierTrustAnchors
   restoreFederation()
 }
 
@@ -445,6 +450,26 @@ function onAnchorIdKey(event: KeyboardEvent) {
           <span>wallet_nonce, checked when the Request Object comes back</span>
         </label>
       </div>
+    </div>
+  </section>
+
+  <section class="page-section page-section-white" aria-labelledby="verifier-trust-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="verifier-trust-title">Verifier trust</h2>
+          <span class="count-chip" aria-label="{verifierTrustAnchors.length} verifier trust {verifierTrustAnchors.length === 1 ? 'anchor' : 'anchors'}">{verifierTrustAnchors.length}</span>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            On every presentation request the wallet checks the certificate chain the request, or its verifier
+            attestation, is signed with against these anchors, apart from issuers, and reports what it finds. A verifier
+            in an OpenID Federation is checked against the federation's anchors above. It refuses a verifier only in
+            strict mode for trust.
+          </p>
+        </div>
+      </header>
+      <VerifierTrustAnchors bind:anchors={verifierTrustAnchors} onchange={edited} />
     </div>
   </section>
 

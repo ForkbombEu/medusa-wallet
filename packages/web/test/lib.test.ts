@@ -20,15 +20,19 @@ import {
   loadSettings,
   parseScopes,
   parseTrustAnchor,
+  parseVerifierTrustAnchor,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
   scopesProblem,
   scopesText,
   trustAnchorInputProblem,
+  verifierAnchorView,
+  verifierTrustAnchorInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
-import { trustView } from '../src/lib/trust.js'
+import { trustView, verifierTrustView } from '../src/lib/trust.js'
+import { selfSignedCertificate } from './certificate.js'
 import { offer, session } from './support.js'
 
 const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors
@@ -54,12 +58,14 @@ describe('settings', () => {
       allowInsecureHttp: false,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      verifierTrustAnchors: [],
       findingsLevel: 'warning',
       strict: false,
       strictAreas: ['status'],
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
       scopes: {},
     })
+    expect(DEFAULT_SETTINGS.verifierTrustAnchors).toEqual(defaults.verifier.trustAnchors)
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
     expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
@@ -78,6 +84,7 @@ describe('settings', () => {
       allowInsecureHttp: true,
       federation: false,
       trustAnchors: [anchor],
+      verifierTrustAnchors: [selfSignedCertificate()],
       findingsLevel: 'info' as const,
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
@@ -162,6 +169,24 @@ describe('settings', () => {
     expect(loadSettings(memoryStorage({ [SETTINGS_KEY]: stored }))).toEqual(DEFAULT_SETTINGS)
   })
 
+  it('reads verifier trust anchors PEM or base64 DER, refusing what is no certificate or already there', () => {
+    const der = selfSignedCertificate('CN check')
+    const pem = `-----BEGIN CERTIFICATE-----\n${der.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----`
+    expect(parseVerifierTrustAnchor(`  ${pem}\n`)).toBe(pem)
+    expect(parseVerifierTrustAnchor(der)).toBe(der)
+    expect(verifierAnchorView(pem).summary?.subject).toContain('CN check')
+    expect(verifierTrustAnchorInputProblem('')).toBe("Paste the anchor's certificate, PEM or base64 DER.")
+    expect(verifierTrustAnchorInputProblem('not a certificate!')).toBe('Paste a certificate, PEM or base64 DER.')
+    expect(verifierTrustAnchorInputProblem('AAAA')).toMatch(/^Not a PEM or base64 DER certificate/)
+    expect(verifierTrustAnchorInputProblem(pem, [der])).toBe('This certificate is a verifier trust anchor already.')
+    expect(verifierAnchorView('AAAA')).toEqual({ anchor: 'AAAA' })
+  })
+
+  it('falls back to no verifier trust anchors when a stored one is no certificate', () => {
+    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustAnchors: ['AAAA'] }) })
+    expect(loadSettings(storage).verifierTrustAnchors).toEqual([])
+  })
+
   it('ignores stored fields of the wrong type', () => {
     const storage = memoryStorage({
       [SETTINGS_KEY]: JSON.stringify({
@@ -169,6 +194,7 @@ describe('settings', () => {
         allowInsecureHttp: 'yes',
         federation: 'no',
         trustAnchors: {},
+        verifierTrustAnchors: 'none',
         findingsLevel: 'debug',
         strict: 'on',
         strictAreas: 'status',
@@ -571,6 +597,31 @@ describe('trustView', () => {
       title: 'Issuer trust chain invalid',
       detail:
         "The federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent. Without the metadata policy, the metadata the federation gives the issuer differs from the metadata the wallet used, in credential_endpoint. The wallet does not refuse an issuer for it: issuer trust is report only.",
+    })
+  })
+})
+
+describe('verifier trust view', () => {
+  const checkedAt = '2026-12-14T12:00:00.000Z'
+  it('names the anchor of a trusted verifier, and says why not otherwise, report only unless strict', () => {
+    expect(verifierTrustView({ status: 'trusted', anchor: 'CN=Root', checkedAt })).toMatchObject({
+      variant: 'success',
+      title: 'Verifier trusted via CN=Root',
+    })
+    expect(verifierTrustView({ status: 'unknown', reason: 'no verifier trust anchors configured', checkedAt })).toEqual(
+      {
+        variant: 'info',
+        title: 'Verifier not trusted',
+        detail:
+          'No verifier trust anchors configured. The wallet presents to the verifier either way, unless strict mode is on for trust: verifier trust is report only.',
+      },
+    )
+    expect(verifierTrustView({ status: 'unknown', reason: 'HTTP 503', unreachable: true, checkedAt }).title).toBe(
+      'Verifier trust unknown: federation unreachable',
+    )
+    expect(verifierTrustView({ status: 'invalid', reason: 'CN=Leaf expired', checkedAt })).toMatchObject({
+      variant: 'warning',
+      title: 'Verifier trust chain invalid',
     })
   })
 })

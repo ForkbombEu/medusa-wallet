@@ -25,6 +25,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   allowInsecureHttp: false,
   federation: true,
   trustAnchors: [anchor],
+  verifierTrustAnchors: [],
   findingsLevel: 'warning',
   strict: false,
   strictAreas: ['status'],
@@ -54,8 +55,15 @@ describe('createWalletSource', () => {
       platform: { platform: { proxyUrl: 'https://it.proxy.credimi.io/' }, dependencies: { fetch: platformFetch } },
       allowInsecureHttp: true,
       federationTrustAnchors: [anchor],
+      verifierTrustAnchors: [],
       strict: { enabled: false, areas: ['status'] },
     })
+  })
+
+  it('opens the wallet with the verifier trust anchors of the settings', async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    await createWalletSource(() => settings('', { verifierTrustAnchors: ['MIIB'] })).get()
+    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ verifierTrustAnchors: ['MIIB'] }))
   })
 
   it('opens the wallet in strict mode for the chosen areas when the setting is on', async () => {

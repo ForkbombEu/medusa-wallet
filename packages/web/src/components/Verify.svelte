@@ -378,6 +378,16 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
         {#if verifier.signer?.didUrl}
           <div><dt>DID URL</dt><dd class="data cell-wrap">{verifier.signer.didUrl}</dd></div>
         {/if}
+        {#if verifier.signer?.attestation}
+          <div><dt>Attested by</dt><dd class="data cell-wrap">{verifier.signer.attestation.iss ?? 'No iss'}</dd></div>
+          {#if verifier.signer.attestation.expiresAt}
+            <div><dt>Attestation expires</dt><dd class="data">{formatDate(new Date(verifier.signer.attestation.expiresAt))}</dd></div>
+          {/if}
+        {/if}
+        {#if verifier.signer?.entityId}
+          <div><dt>Federation entity</dt><dd class="data cell-wrap">{verifier.signer.entityId}</dd></div>
+          <div><dt>Key id</dt><dd class="data cell-wrap">{verifier.signer.kid}</dd></div>
+        {/if}
       </dl>
 
       {#if request.requestDelivery.type === 'by_reference' && request.requestDelivery.post}

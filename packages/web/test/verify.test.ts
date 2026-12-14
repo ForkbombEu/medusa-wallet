@@ -163,6 +163,42 @@ describe('Verify', () => {
     expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
   })
 
+  it('shows who attested the verifier, and its trust findings, area trust', async () => {
+    const base = presentationRequest()
+    setup(
+      presentationRequest({
+        verifier: {
+          clientIdPrefix: 'verifier_attestation',
+          clientId: 'verifier_attestation:verifier.example',
+          signer: {
+            method: 'verifier_attestation',
+            alg: 'ES256',
+            attestation: { iss: 'https://attester.example', expiresAt: '2027-01-01T00:00:00.000Z', jwt: 'a.b.c' },
+            thumbprint: 'thumb',
+          },
+          trust: {
+            status: 'invalid',
+            reason: 'the Verifier Attestation signature does not verify',
+            checkedAt: base.verifier.trust.checkedAt,
+          },
+        },
+        findings: [
+          finding({
+            code: 'trust.verifier_attestation.signature_invalid',
+            severity: 'error',
+            area: 'trust',
+            message: 'the Verifier Attestation signature does not verify',
+          }),
+        ],
+      }),
+    )
+    await resolve()
+    expect(screen.getByText('Verifier trust chain invalid')).toBeTruthy()
+    expect(screen.getByText('https://attester.example')).toBeTruthy()
+    const alert = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain('trust.verifier_attestation.signature_invalid')
+  })
+
   it('shares the default choice: the first candidate with the requested claims', async () => {
     const { stub, request } = setup()
     stub.present.mockResolvedValue(presentationResult({ redirectUri: 'https://verifier.example/done?session=1' }))

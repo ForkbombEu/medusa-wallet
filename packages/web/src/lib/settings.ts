@@ -9,7 +9,9 @@ import {
   type StrictArea,
   type StrictMode,
   trustAnchorProblem,
+  verifierTrustAnchorProblem,
 } from '@medusa-wallet/core'
+import { type CertificateSummary, summarizeCertificate } from './x509.js'
 
 export interface Settings {
   /** CORS proxy every cross-origin request goes through; empty sends requests directly. */
@@ -20,6 +22,11 @@ export interface Settings {
   federation: boolean
   /** The federation's trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
   trustAnchors: readonly FederationTrustAnchor[]
+  /**
+   * The certificates (PEM or base64 DER) verifiers are trusted through, apart from issuers (core
+   * `verifierTrustAnchors`): what a request's `x5c` chain, or its Verifier Attestation's, must reach. Report only.
+   */
+  verifierTrustAnchors: readonly string[]
   /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
   findingsLevel: FindingSeverity
   /** Strict mode (core `strict`): refuse a flow for an error finding of one of `strictAreas`. Off, only report. */
@@ -46,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInsecureHttp: false,
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
+  verifierTrustAnchors: defaults.verifier.trustAnchors as string[],
   findingsLevel: defaults.findings.level as FindingSeverity,
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
@@ -149,18 +157,34 @@ function storedAnchors(value: unknown, allowInsecureHttp: boolean): FederationTr
   return valid ? (value as FederationTrustAnchor[]) : undefined
 }
 
+/** Stored verifier trust anchors, when every one is still a certificate; otherwise none of them. */
+function storedVerifierAnchors(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const valid = value.every((anchor) => typeof anchor === 'string' && verifierTrustAnchorProblem(anchor) === undefined)
+  return valid ? (value as string[]) : undefined
+}
+
 export function loadSettings(storage: Storage | undefined = defaultStorage()): Settings {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel, requestUriPost, scopes } =
-      stored as Record<string, unknown>
+    const {
+      proxyUrl,
+      allowInsecureHttp,
+      federation,
+      trustAnchors,
+      verifierTrustAnchors,
+      findingsLevel,
+      requestUriPost,
+      scopes,
+    } = stored as Record<string, unknown>
     const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
       allowInsecureHttp: insecure,
       federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
+      verifierTrustAnchors: storedVerifierAnchors(verifierTrustAnchors) ?? DEFAULT_SETTINGS.verifierTrustAnchors,
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
       requestUriPost: storedRequestUriPost(requestUriPost),
@@ -244,4 +268,58 @@ export function trustAnchorInputProblem(
 /** Whether `anchors` are the default federation's, keys included. */
 export function isDefaultFederation(anchors: readonly FederationTrustAnchor[]): boolean {
   return JSON.stringify(anchors) === JSON.stringify(DEFAULT_SETTINGS.trustAnchors)
+}
+
+/** The DER of a certificate given as PEM or base64 DER; throws when it is neither. */
+function certificateDer(text: string): Uint8Array {
+  const body = text.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '')
+  if (!/^[A-Za-z0-9+/]+=*$/.test(body)) throw new Error('Paste a certificate, PEM or base64 DER.')
+  return Uint8Array.from(atob(body), (char) => char.charCodeAt(0))
+}
+
+/** A verifier trust anchor as the Settings list shows it: the certificate as given, and what it names. */
+export interface VerifierAnchorView {
+  anchor: string
+  summary?: CertificateSummary
+}
+
+/** What a stored verifier trust anchor names, for the Settings list; no summary when it cannot be read. */
+export function verifierAnchorView(anchor: string): VerifierAnchorView {
+  try {
+    return { anchor, summary: summarizeCertificate(certificateDer(anchor)) }
+  } catch {
+    return { anchor }
+  }
+}
+
+/**
+ * The verifier trust anchor the Settings add form holds: a certificate, PEM or base64 DER, trimmed. Throws with the
+ * reason when it is not one, or when `anchors` already holds that certificate.
+ */
+export function parseVerifierTrustAnchor(text: string, anchors: readonly string[] = []): string {
+  const anchor = text.trim()
+  if (anchor === '') throw new Error("Paste the anchor's certificate, PEM or base64 DER.")
+  const der = certificateDer(anchor)
+  const problem = verifierTrustAnchorProblem(anchor)
+  if (problem) throw new Error(sentence(problem))
+  const same = (other: string) => {
+    try {
+      const otherDer = certificateDer(other)
+      return otherDer.length === der.length && otherDer.every((byte, index) => byte === der[index])
+    } catch {
+      return false
+    }
+  }
+  if (anchors.some(same)) throw new Error('This certificate is a verifier trust anchor already.')
+  return anchor
+}
+
+/** Why the add form does not hold a new verifier trust anchor, or undefined when it does. */
+export function verifierTrustAnchorInputProblem(text: string, anchors: readonly string[] = []): string | undefined {
+  try {
+    parseVerifierTrustAnchor(text, anchors)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
 }
