@@ -80,7 +80,12 @@ $effect(() => {
       onredirecthandled={() => (redirectUrl = undefined)}
     />
   {:else if route.name === 'verify'}
-    <Verify getWallet={wallet.get} proxyUrl={settings.proxyUrl} findingsLevel={settings.findingsLevel} />
+    <Verify
+      getWallet={wallet.get}
+      proxyUrl={settings.proxyUrl}
+      findingsLevel={settings.findingsLevel}
+      requestUriPost={settings.requestUriPost}
+    />
   {:else if route.name === 'credential'}
     <CredentialDetail
       id={route.id}

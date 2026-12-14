@@ -462,6 +462,35 @@ describe('ExchangeLog', () => {
     expect(within(alert).getByRole('group', { name: 'Verifier response' }).textContent).toContain('invalid_request')
   })
 
+  it('decodes a request_uri_method=post: what was sent, the encrypted answer and the wallet_nonce check', async () => {
+    const log = verificationLog()
+    log.request.requestUriPost = {
+      sent: { walletMetadata: { jwks: { keys: [{ kid: 'medusa-request-1' }] } }, walletNonce: 'wn-1' },
+      answer: { encrypted: true, jweHeader: { alg: 'ECDH-ES', enc: 'A256GCM', kid: 'medusa-request-1' } },
+      walletNonce: { check: 'mismatch', received: 'wn-0' },
+      clientId: { request: 'x509_hash:other', requestObject: 'x509_hash:verifier-hash', match: false },
+    }
+    setup(verification({ verification: log }))
+    const user = userEvent.setup()
+
+    const decoded = await screen.findByRole('group', { name: 'Decoded request' })
+    const summary = within(decoded).getByText('Request URI POST', { selector: '.log-facet' })
+    expect(summary.closest('details')?.textContent).toContain('wallet_nonce: mismatch')
+    await user.click(summary)
+    const table = within(decoded).getByRole('table', { name: 'Request URI POST' })
+    for (const name of [
+      /Encryption key offered medusa-request-1/,
+      /wallet_nonce sent wn-1/,
+      /wallet_nonce check Came back as another value/,
+      /wallet_nonce received wn-0/,
+      /Request Object Encrypted, ECDH-ES A256GCM/,
+      /client_id of the request x509_hash:other/,
+      /client_ids match No/,
+    ]) {
+      expect(within(table).getByRole('row', { name })).toBeTruthy()
+    }
+  })
+
   it('decodes the request: the Request Object, the verifier and its certificates, client_metadata, DCQL and matching', async () => {
     setup(verification({ verification: verificationLog() }))
     const user = userEvent.setup()

@@ -4,6 +4,7 @@ import { certificateFacts, prettyJson, requestFacts, signerChain } from '../lib/
 import JsonView from './JsonView.svelte'
 import LogFacts from './LogFacts.svelte'
 import LogPanel from './LogPanel.svelte'
+import RequestUriPost from './RequestUriPost.svelte'
 
 /** The authorization request as the verification log decoded it (`Exchange.verification.request`). */
 let { request }: { request: VerificationRequestLog } = $props()
@@ -21,6 +22,14 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
       <JsonView text={prettyJson(request.parameters)} label="URI parameters" />
     </div>
   </LogPanel>
+
+  {#if request.requestUriPost}
+    <LogPanel title="Request URI POST" summary={`wallet_nonce: ${request.requestUriPost.walletNonce.check.replace('_', ' ')}`}>
+      <div class="log-part">
+        <RequestUriPost post={request.requestUriPost} />
+      </div>
+    </LogPanel>
+  {/if}
 
   {#if request.requestObject}
     <LogPanel title="Request Object" summary={String(request.requestObject.header.typ ?? 'JWT')}>

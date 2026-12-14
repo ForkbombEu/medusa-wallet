@@ -9,6 +9,7 @@ import {
   type PresentationErrorCode,
   type PresentationQuery,
   type PresentationResult,
+  type RequestUriPostOptions,
   type ResolvedPresentationRequest,
   type VerifierResponse,
 } from '@medusa-wallet/core'
@@ -34,6 +35,7 @@ import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
 import JsonView from './JsonView.svelte'
 import PageHero from './PageHero.svelte'
+import RequestUriPost from './RequestUriPost.svelte'
 import Spinner from './Spinner.svelte'
 import VerifierTrust from './VerifierTrust.svelte'
 
@@ -42,9 +44,11 @@ interface Props {
   proxyUrl: string
   /** The least severe finding shown (Settings). */
   findingsLevel?: FindingSeverity
+  /** What `request_uri_method=post` sends the verifier (Settings); core's default, everything, when absent. */
+  requestUriPost?: RequestUriPostOptions
 }
 
-let { getWallet, proxyUrl, findingsLevel = 'warning' }: Props = $props()
+let { getWallet, proxyUrl, findingsLevel = 'warning', requestUriPost }: Props = $props()
 
 let requestText = $state('')
 /** Send the verifier an Error Response when resolving or presenting fails (OpenID4VP 1.0 §15.1: ask first). */
@@ -90,6 +94,7 @@ async function resolve(event: SubmitEvent) {
     const wallet = await getWallet()
     const resolved = await wallet.presentation.resolveRequest(requestText.trim(), {
       ...(notifyVerifier && { notifyVerifier: true }),
+      ...(requestUriPost && { requestUriPost }),
     })
     try {
       held = new Map((await wallet.credentials.list()).map((credential) => [credential.id, credential]))
@@ -126,6 +131,7 @@ async function share() {
     presented = await (await getWallet()).presentation.present(request, {
       ...(choice && { choice }),
       ...(notifyVerifier && { notifyVerifier: true }),
+      ...(requestUriPost && { requestUriPost }),
     })
   } catch (cause) {
     error = cause
@@ -310,6 +316,14 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
           <div><dt>DID URL</dt><dd class="data cell-wrap">{verifier.signer.didUrl}</dd></div>
         {/if}
       </dl>
+
+      {#if request.requestDelivery.type === 'by_reference' && request.requestDelivery.post}
+        <div class="stack-tight">
+          <h3 class="subsection-heading">Request URI POST</h3>
+          <p class="muted">What the wallet sent the request_uri, and what came of the wallet_nonce (OpenID4VP 1.0 §5.10.1).</p>
+          <RequestUriPost post={request.requestDelivery.post} />
+        </div>
+      {/if}
 
       {#if verifier.signer?.chain && verifier.signer.chain.length > 0}
         <div class="stack-tight">

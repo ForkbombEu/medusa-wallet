@@ -4,6 +4,7 @@ import {
   type FindingSeverity,
   isFindingSeverity,
   isStrictArea,
+  type RequestUriPostOptions,
   STRICT_AREAS,
   type StrictArea,
   type StrictMode,
@@ -25,6 +26,11 @@ export interface Settings {
   strict: boolean
   /** The areas strict mode applies to, when it is on. */
   strictAreas: readonly StrictArea[]
+  /**
+   * What `request_uri_method=post` sends the verifier (core `ResolveRequestOptions.requestUriPost`, OpenID4VP 1.0
+   * §5.10.1): `wallet_metadata`, a `wallet_nonce`, an encryption key. All on by default; off only for negative tests.
+   */
+  requestUriPost: Required<RequestUriPostOptions>
 }
 
 // First-run values and Restore defaults come from `@medusa-wallet/config`, the defaults the CLI starts from too.
@@ -38,6 +44,15 @@ export const DEFAULT_SETTINGS: Settings = {
   findingsLevel: defaults.findings.level as FindingSeverity,
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
+  requestUriPost: { ...defaults.presentation.requestUriPost },
+}
+
+/** Stored request_uri POST switches; a switch not stored as true or false keeps its default. */
+function storedRequestUriPost(value: unknown): Settings['requestUriPost'] {
+  const stored = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  const pick = (key: keyof Settings['requestUriPost']) =>
+    typeof stored[key] === 'boolean' ? stored[key] : DEFAULT_SETTINGS.requestUriPost[key]
+  return { walletMetadata: pick('walletMetadata'), walletNonce: pick('walletNonce'), encryption: pick('encryption') }
 }
 
 /** The strict mode core opens the wallet with. */
@@ -85,7 +100,10 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULT_SETTINGS }
-    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel } = stored as Record<string, unknown>
+    const { proxyUrl, allowInsecureHttp, federation, trustAnchors, findingsLevel, requestUriPost } = stored as Record<
+      string,
+      unknown
+    >
     const insecure = typeof allowInsecureHttp === 'boolean' ? allowInsecureHttp : DEFAULT_SETTINGS.allowInsecureHttp
     return {
       proxyUrl: typeof proxyUrl === 'string' ? proxyUrl : DEFAULT_SETTINGS.proxyUrl,
@@ -94,6 +112,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
+      requestUriPost: storedRequestUriPost(requestUriPost),
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

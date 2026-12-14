@@ -4,6 +4,7 @@ import type {
   ExchangeRequest,
   ExchangeResponse,
   ExchangeStepName,
+  RequestUriPostLog,
   ResponseEncryptionLog,
   SignerCertificate,
   VerificationErrorResponseLog,
@@ -155,6 +156,38 @@ export function requestFacts(log: VerificationRequestLog): LogFact[] {
     ['Request Object typ', log.requestObject?.header.typ],
     ['Request Object alg', log.requestObject?.header.alg],
     ['Request Object kid', log.requestObject?.header.kid],
+  ])
+}
+
+const NONCE_CHECKS = {
+  match: 'Came back',
+  missing: 'Missing from the Request Object',
+  mismatch: 'Came back as another value',
+  not_sent: 'Not sent',
+}
+
+/**
+ * What medusa POSTed to `request_uri` for `request_uri_method=post` (OpenID4VP 1.0 §5.10.1) and what came of it: the
+ * encryption key offered, the `wallet_nonce` sent and its check, how the Request Object came back, the client ids.
+ */
+export function requestUriPostFacts(post: RequestUriPostLog): LogFact[] {
+  const keys = (post.sent.walletMetadata?.jwks as { keys?: Array<{ kid?: unknown }> } | undefined)?.keys ?? []
+  const header = post.answer?.jweHeader
+  return facts([
+    ['wallet_metadata', post.sent.walletMetadata ? 'Sent' : 'Not sent'],
+    ['Encryption key offered', post.sent.walletMetadata ? (keys[0]?.kid ?? 'None') : undefined],
+    ['wallet_nonce sent', post.sent.walletNonce ?? 'None'],
+    ['wallet_nonce check', NONCE_CHECKS[post.walletNonce.check]],
+    ['wallet_nonce received', post.walletNonce.received],
+    [
+      'Request Object',
+      post.answer &&
+        (post.answer.encrypted ? `Encrypted, ${String(header?.alg)} ${String(header?.enc)}` : 'Signed, not encrypted'),
+    ],
+    ['JWE kid', header?.kid],
+    ['client_id of the request', post.clientId?.request],
+    ['client_id of the Request Object', post.clientId?.requestObject],
+    ['client_ids match', post.clientId && (post.clientId.match ? 'Yes' : 'No')],
   ])
 }
 

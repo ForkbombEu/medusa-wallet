@@ -49,6 +49,8 @@ let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
 let strict = $state(settings.strict)
 // svelte-ignore state_referenced_locally
 let strictAreas = $state<StrictArea[]>([...settings.strictAreas])
+// svelte-ignore state_referenced_locally
+let requestUriPost = $state({ ...settings.requestUriPost })
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 // The add form: an entity identifier and its JWKS, pasted or fetched.
@@ -94,6 +96,7 @@ function save(event: SubmitEvent) {
     findingsLevel,
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
+    requestUriPost: { ...requestUriPost },
   })
     ? 'saved'
     : 'unsaved'
@@ -117,6 +120,7 @@ function restoreDefaults() {
   findingsLevel = DEFAULT_SETTINGS.findingsLevel
   strict = DEFAULT_SETTINGS.strict
   strictAreas = [...DEFAULT_SETTINGS.strictAreas]
+  requestUriPost = { ...DEFAULT_SETTINGS.requestUriPost }
   restoreFederation()
 }
 
@@ -398,6 +402,41 @@ function onAnchorIdKey(event: KeyboardEvent) {
         </div>
       </div>
       <p class="muted" id="findings-level-help">{LEVEL_HINTS[findingsLevel]}</p>
+    </div>
+  </section>
+
+  <section class="page-section page-section-white" aria-labelledby="request-uri-post-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="request-uri-post-title">Request URI POST</h2>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            What the wallet sends a verifier that asks for its request with <span class="data">request_uri_method=post</span>
+            (OpenID4VP 1.0 §5.10.1). Keep everything on; turn a part off only to test how a verifier copes without it.
+          </p>
+        </div>
+      </header>
+
+      <div class="form-field" role="group" aria-labelledby="request-uri-post-label">
+        <span class="subsection-heading" id="request-uri-post-label">Send</span>
+        <label class="switch">
+          <input type="checkbox" role="switch" name="walletMetadata" bind:checked={requestUriPost.walletMetadata} onchange={edited} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span>wallet_metadata: the formats and algorithms the wallet supports</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" role="switch" name="encryption" bind:checked={requestUriPost.encryption} disabled={!requestUriPost.walletMetadata} onchange={edited} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span>An encryption key in wallet_metadata, for an encrypted Request Object</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" role="switch" name="walletNonce" bind:checked={requestUriPost.walletNonce} onchange={edited} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span>wallet_nonce, checked when the Request Object comes back</span>
+        </label>
+      </div>
     </div>
   </section>
 
