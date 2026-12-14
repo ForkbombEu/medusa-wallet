@@ -289,7 +289,7 @@ describe('presentation', () => {
       ])
     })
 
-    it('marks the queries a required credential set needs, and warns about request_uri_method=post', async () => {
+    it('marks the queries a required credential set needs, over request_uri_method=post', async () => {
       const { request } = await resolve({
         dcqlQuery: {
           credentials: [...FAKE_SD_JWT_PID_QUERY.credentials, ...FAKE_MDOC_PID_QUERY.credentials],
@@ -308,14 +308,7 @@ describe('presentation', () => {
       ])
       expect(request.requestDelivery).toMatchObject({ type: 'by_reference', requestUriMethod: 'post' })
       expect(request.findings).toEqual([
-        expect.objectContaining({
-          code: 'vp.request.request_uri_post',
-          severity: 'warning',
-          spec: 'OpenID4VP 1.0 §5.10',
-          step: 'request',
-          area: 'presentation',
-          message: expect.stringContaining('request_uri_method=post'),
-        }),
+        expect.objectContaining({ code: 'vp.request_object.not_encrypted', severity: 'info' }),
         expect.objectContaining({ code: 'vp.response.unencrypted' }),
       ])
     })
@@ -751,7 +744,7 @@ describe('presentation', () => {
         expect(exchange.steps.map(({ name }) => name)).toEqual(['request', 'presentation'])
         // Each starts from the findings of the request; only the presentation was answered without redirect_uri.
         expect(exchange.findings.map(({ code }) => code)).toEqual([
-          'vp.request.request_uri_post',
+          'vp.request_object.not_encrypted',
           'vp.response.unencrypted',
           ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
         ])

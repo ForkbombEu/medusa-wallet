@@ -13,6 +13,7 @@ import {
   type SentErrorResponse,
   StrictModeError,
   type Wallet,
+  type WalletNonceCheck,
 } from '../src/index.js'
 import {
   captureWalletUrl,
@@ -302,16 +303,41 @@ const REPORTED: Reported[] = [
 ]
 
 /**
- * `request_uri_method=post`: medusa fetches the Request Object with an empty POST, no `wallet_nonce` and no
- * `wallet_metadata`, so how the verifier answers a `wallet_nonce` (echo, mismatch, omit) or a request for encryption
- * (`request_object_encryption: none`) cannot change what medusa gets: each presents as the plain POST does.
+ * `request_uri_method=post`: medusa POSTs `wallet_metadata`, with a key to encrypt the Request Object to, and a
+ * `wallet_nonce` (`request-uri-post.ts`). How the verifier answers the nonce (echo, mismatch, omit) or skips the
+ * encryption is what medusa reports: the nonce check, whether the Request Object came encrypted, and the finding.
+ * capture-wallet validates each presentation all the same.
  */
-const POST_BEHAVIORS: Array<[string, PresentationSessionOptions['request_behavior']]> = [
-  ['no behavior', undefined],
-  ['wallet_nonce echo', { wallet_nonce: 'echo' }],
-  ['wallet_nonce mismatch', { wallet_nonce: 'mismatch' }],
-  ['wallet_nonce omit', { wallet_nonce: 'omit' }],
-  ['request_object_encryption none', { request_object_encryption: 'none' }],
+const POST_BEHAVIORS: Array<{
+  name: string
+  behavior?: PresentationSessionOptions['request_behavior']
+  walletNonce: WalletNonceCheck
+  encrypted: boolean
+  finding?: { code: string; severity: FindingSeverity }
+}> = [
+  { name: 'no behavior', walletNonce: 'match', encrypted: true },
+  { name: 'wallet_nonce echo', behavior: { wallet_nonce: 'echo' }, walletNonce: 'match', encrypted: true },
+  {
+    name: 'wallet_nonce mismatch',
+    behavior: { wallet_nonce: 'mismatch' },
+    walletNonce: 'mismatch',
+    encrypted: true,
+    finding: { code: 'vp.request_object.wallet_nonce_mismatch', severity: 'error' },
+  },
+  {
+    name: 'wallet_nonce omit',
+    behavior: { wallet_nonce: 'omit' },
+    walletNonce: 'missing',
+    encrypted: true,
+    finding: { code: 'vp.request_object.wallet_nonce_missing', severity: 'error' },
+  },
+  {
+    name: 'request_object_encryption none',
+    behavior: { request_object_encryption: 'none' },
+    walletNonce: 'match',
+    encrypted: false,
+    finding: { code: 'vp.request_object.not_encrypted', severity: 'info' },
+  },
 ]
 
 describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
@@ -494,8 +520,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     })
 
     describe('request_uri_method post', () => {
-      for (const [name, behavior] of POST_BEHAVIORS) {
-        it(`presents after an empty POST to the request_uri (${name})`, async (context) => {
+      for (const { name, behavior, walletNonce, encrypted, finding } of POST_BEHAVIORS) {
+        it(`posts wallet_metadata and a wallet_nonce to the request_uri and reports the answer (${name})`, async (context) => {
           const options: Partial<PresentationSessionOptions> = {
             request_uri_method: 'post',
             ...(behavior && { request_behavior: behavior }),
@@ -503,21 +529,21 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           const created = await session(context, options)
 
           const request = await wallet.presentation.resolveRequest(created.deeplink)
-          expect(request.requestDelivery).toEqual({
+          expect(request.requestDelivery).toMatchObject({
             type: 'by_reference',
             requestUri: created.request_uri,
             requestUriMethod: 'post',
+            post: { answer: { encrypted }, walletNonce: { check: walletNonce }, clientId: { match: true } },
           })
-          expect(request.findings).toContainEqual(
-            expect.objectContaining({ code: 'vp.request.request_uri_post', severity: 'warning' }),
-          )
+          const findings = request.findings.filter(({ code }) => code.startsWith('vp.request_object.'))
+          expect(findings.map(({ code, severity }) => ({ code, severity }))).toEqual(finding ? [finding] : [])
           const result = await wallet.presentation.present(request)
 
           expect(result).toMatchObject({ ok: true, presentedCredentialIds: [pid.id] })
           await expectApplied(created.session_id, options)
           const events = await getPresentationEvents(created.session_id)
           const retrieved = events.find(({ type }) => type === 'vp_request_retrieved')
-          expect(retrieved?.detail).toMatchObject({ wallet_nonce_present: false, wallet_nonce_returned: null })
+          expect(retrieved?.detail).toMatchObject({ wallet_nonce_present: true })
           expect((await getPresentationSession(created.session_id)).status).toBe('presentation_validated')
         })
       }

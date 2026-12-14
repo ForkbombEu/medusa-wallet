@@ -29,8 +29,8 @@ function base64UrlJson(segment: string | undefined): unknown {
   }
 }
 
-// The payload of a compact JWS, unverified; undefined for anything else (a JWE included).
-function jwtPayload(jwt: string): Record<string, unknown> | undefined {
+/** The payload of a compact JWS, unverified; undefined for anything else (a JWE included). */
+export function jwtPayload(jwt: string): Record<string, unknown> | undefined {
   const parts = jwt.trim().split('.')
   if (parts.length !== 3) return undefined
   const payload = base64UrlJson(parts[1])
@@ -51,7 +51,8 @@ function fetchedRequestObject(exchange: Exchange, requestUri: string): string | 
   for (const step of exchange.steps) {
     for (const message of step.messages) {
       if (message.request.url === requestUri && message.response && message.response.encoding === undefined) {
-        return message.response.body
+        // A Request Object that came encrypted, as medusa decrypted it.
+        return message.response.plaintext ?? message.response.body
       }
     }
   }

@@ -93,6 +93,11 @@ export type {
   PresentOptions,
   ResolveRequestOptions,
 } from './presentation/presentation.js'
+export type {
+  RequestUriPostLog,
+  RequestUriPostOptions,
+  WalletNonceCheck,
+} from './presentation/request-uri-post.js'
 export {
   type ClaimPath,
   type ClaimsPathPointer,
