@@ -11,6 +11,7 @@ import {
   type PresentOptions,
   type ResolvedPresentationRequest,
   type ResolveRequestOptions,
+  StrictModeError,
 } from '@medusa-wallet/core'
 import { describe, expect, it } from 'vitest'
 import {
@@ -287,6 +288,31 @@ describe('present output', () => {
         presentationFailureDetail(new PresentationRequestError('gone', 'invalid_request', { response: 'no' })),
       ),
     ).toEqual({ errorCode: 'invalid_request', response: 'no' })
+  })
+
+  it('prints the code and the error response sent of a request strict mode refused, and nothing for status', () => {
+    const finding = {
+      code: 'vp.request_object.aud_mismatch',
+      severity: 'error' as const,
+      message: 'bad aud',
+      area: 'presentation' as const,
+    }
+    const sentErrorResponse = { error: 'invalid_request_object' as const, verifierResponse: { status: 200, body: {} } }
+    const refused = new StrictModeError([finding], {
+      exchangeId: 'vp-4',
+      errorCode: 'invalid_request_object',
+      sentErrorResponse,
+    })
+    expect(errorLine(refused)).toBe(
+      'error: StrictModeError [invalid_request_object]: Strict mode (presentation) refuses it: bad aud [vp.request_object.aud_mismatch] (exchanges show vp-4)\n',
+    )
+    expect(JSON.parse(presentationFailureDetail(refused))).toEqual({
+      errorCode: 'invalid_request_object',
+      sentErrorResponse,
+    })
+    const status = new StrictModeError([{ ...finding, code: 'status.not_valid', area: 'status' }])
+    expect(errorLine(status)).toMatch(/^error: StrictModeError: /)
+    expect(presentationFailureDetail(status)).toBe('')
   })
 
   it('prints nothing more for a failure with nothing more, or another error', () => {

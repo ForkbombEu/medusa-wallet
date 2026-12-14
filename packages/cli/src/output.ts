@@ -60,6 +60,8 @@ export function loggedExchange(error: Error): string | undefined {
  */
 export function errorCode(error: Error): string | undefined {
   if (error instanceof PresentationRequestError || error instanceof NoMatchingCredentialError) return error.errorCode
+  // A request strict mode refused: the code it maps to (`strictErrorCode`); none for a status refusal.
+  if (error instanceof StrictModeError) return error.errorCode
   if (!(error instanceof PresentationError)) return undefined
   if (error.errorCode) return error.errorCode
   const body = error.response?.body
@@ -74,8 +76,8 @@ export function errorLine(error: Error): string {
 }
 
 /**
- * What a presentation failure carries beyond its message, as JSON for stderr: the OpenID4VP 1.0 §8.5 `errorCode` it
- * maps to, the answer it got (`response`: the verifier's, or the `request_uri` fetch's), and the Error Response sent
+ * What a presentation failure carries beyond its message, as JSON for stderr (a request strict mode refused
+ * included): the OpenID4VP 1.0 §8.5 `errorCode` it maps to, the answer it got (`response`: the verifier's, or the `request_uri` fetch's), and the Error Response sent
  * to the verifier with `--notify-verifier` (`sentErrorResponse`). Empty for any other error, or when there is none.
  */
 export function presentationFailureDetail(error: Error): string {
@@ -83,12 +85,14 @@ export function presentationFailureDetail(error: Error): string {
     !(
       error instanceof PresentationRequestError ||
       error instanceof PresentationError ||
-      error instanceof NoMatchingCredentialError
+      error instanceof NoMatchingCredentialError ||
+      error instanceof StrictModeError
     )
   ) {
     return ''
   }
-  const response = error instanceof NoMatchingCredentialError ? undefined : error.response
+  const response =
+    error instanceof NoMatchingCredentialError || error instanceof StrictModeError ? undefined : error.response
   const detail = {
     ...(error.errorCode && { errorCode: error.errorCode }),
     ...(response !== undefined && { response }),
