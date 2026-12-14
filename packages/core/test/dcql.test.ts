@@ -20,6 +20,9 @@ import { PID_DOCTYPE, PID_VCT, TestIssuer } from './support/test-issuer.js'
  * refuses outright. Against the FakeVerifier, with credentials from a FakeIssuer.
  */
 
+// Each test opens a wallet and a verifier of its own and receives its credentials, which takes seconds under load.
+vi.setConfig({ testTimeout: 30_000 })
+
 let testIssuer: TestIssuer
 beforeAll(async () => {
   testIssuer = await TestIssuer.create()
