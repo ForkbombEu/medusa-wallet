@@ -1,15 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DeclineResult, Exchange, PresentationResult } from '@medusa-wallet/core'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   captureWalletUrl,
   createIssuanceSession,
   createPresentationSession,
+  fcafScenariosDisabled,
   getPresentationSession,
   MDOC_PID_DCQL,
   SD_JWT_PID_DCQL,
+  walletError,
 } from '../../core/test/support/capture-wallet.js'
 import { runCli } from './support/run-cli.js'
 
@@ -22,6 +24,12 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
   let dir: string
   let env: Record<string, string>
   const httpFlags = captureWalletUrl?.startsWith('http://') ? ['--insecure-http'] : []
+  // Why capture-wallet's test-only (FCAF) verifier scenarios cannot run, or undefined when they can.
+  let fcafDisabled: string | undefined
+
+  beforeAll(async () => {
+    fcafDisabled = await fcafScenariosDisabled()
+  })
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-e2e-'))
@@ -150,5 +158,49 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
       credentialIds: [],
       verification: { errorResponse: { error: 'access_denied', payload: { error: 'access_denied' } } },
     })
+  })
+  it('refuses a request whose signature does not verify, and tells the verifier with --notify-verifier', async (context) => {
+    context.skip(fcafDisabled !== undefined, fcafDisabled)
+    const session = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      request_behavior: { signature: 'corrupt' },
+    })
+
+    const presented = await runCli([...httpFlags, 'present', session.deeplink, '--notify-verifier'], env)
+
+    expect(presented.code).toBe(1)
+    expect(presented.stdout).toBe('')
+    const [line, ...detail] = presented.stderr.split('\n')
+    expect(line).toMatch(/^error: PresentationRequestError \[invalid_request_object\]: .* \(exchanges show [\w-]+\)$/)
+    expect(JSON.parse(detail.join('\n'))).toMatchObject({
+      errorCode: 'invalid_request_object',
+      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 200 } },
+    })
+    expect(walletError(await getPresentationSession(session.session_id))).toBe('invalid_request_object')
+  })
+
+  it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
+    context.skip(fcafDisabled !== undefined, fcafDisabled)
+    // `--strict` turns strict mode on; the areas it covers come from the config only.
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ strict: { enabled: false, areas: ['presentation'] } }))
+    const session = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      request_mutation: { request_object: { set: { '/aud': 'https://verifier.invalid' } } },
+    })
+
+    const presented = await runCli([...httpFlags, '--strict', 'present', session.deeplink, '--notify-verifier'], env)
+
+    expect(presented.code).toBe(1)
+    expect(presented.stdout).toBe('')
+    const [line, finding, ...detail] = presented.stderr.split('\n')
+    expect(line).toMatch(
+      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(presentation\) refuses it: .*\[vp\.request_object\.aud_mismatch\] \(exchanges show [\w-]+\)$/,
+    )
+    expect(finding).toMatch(/^error: presentation: .*\[vp\.request_object\.aud_mismatch\] \(OpenID4VP 1\.0 §5\.8\)$/)
+    expect(JSON.parse(detail.join('\n'))).toMatchObject({
+      errorCode: 'invalid_request_object',
+      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 200 } },
+    })
+    expect(walletError(await getPresentationSession(session.session_id))).toBe('invalid_request_object')
   })
 })

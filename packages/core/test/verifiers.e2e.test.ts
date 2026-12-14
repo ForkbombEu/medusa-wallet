@@ -152,6 +152,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           dcql_query: QUERIES[format],
           response_mode: responseMode,
           request_delivery: delivery,
+          // By reference, the request is fetched with GET (the verifier's default, asked for explicitly).
+          ...(delivery === 'by_reference' && { request_uri_method: 'get' }),
           client_id_scheme: scheme,
         }
         const failure = KNOWN_VERIFIER_FAILURES[scheme]
@@ -162,26 +164,82 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           continue
         }
         it(name, async () => {
-          const { session } = await presents(options, format)
+          const { session, request } = await presents(options, format)
+          expect(request.requestDelivery).toEqual(
+            delivery === 'by_reference'
+              ? { type: 'by_reference', requestUri: session.request_uri, requestUriMethod: 'get' }
+              : { type: delivery },
+          )
           allChecksPass(await getPresentationSession(session.session_id), false)
         })
       }
     })
   })
 
-  it('signs transaction_data into the SD-JWT VC key binding', async () => {
-    const { session, request } = await presents(
-      {
-        dcql_query: SD_JWT_PID_DCQL,
-        response_mode: 'direct_post.jwt',
-        request_delivery: 'by_reference',
-        client_id_scheme: 'x509_hash',
-        transaction_data: [{ type: 'medusa_e2e_payment', credential_ids: ['pid-sd-jwt'], amount: '42.00 EUR' }],
-      },
-      'dc+sd-jwt',
-    )
-    expect(request.transactionData).toMatchObject([{ type: 'medusa_e2e_payment', matchedQueryIds: ['pid-sd-jwt'] }])
-    allChecksPass(await getPresentationSession(session.session_id), true)
+  it.each(['direct_post', 'direct_post.jwt'] as ResponseMode[])(
+    'signs transaction_data into the SD-JWT VC key binding, by %s',
+    async (responseMode) => {
+      const { session, request } = await presents(
+        {
+          dcql_query: SD_JWT_PID_DCQL,
+          response_mode: responseMode,
+          request_delivery: 'by_reference',
+          client_id_scheme: 'x509_hash',
+          transaction_data: [{ type: 'medusa_e2e_payment', credential_ids: ['pid-sd-jwt'], amount: '42.00 EUR' }],
+        },
+        'dc+sd-jwt',
+      )
+      expect(request.transactionData).toMatchObject([{ type: 'medusa_e2e_payment', matchedQueryIds: ['pid-sd-jwt'] }])
+      allChecksPass(await getPresentationSession(session.session_id), true)
+    },
+  )
+
+  // medusa hands the verifier's redirect_uri back without following it (`PresentationResult.redirectUri`); the test
+  // follows it, as the user agent would, and capture-wallet's redirect page records the visit.
+  it.each(['direct_post', 'direct_post.jwt'] as ResponseMode[])(
+    'hands back the redirect_uri of an accepted presentation by %s, which the user agent follows',
+    async (responseMode) => {
+      const { session, result } = await presents(
+        {
+          dcql_query: SD_JWT_PID_DCQL,
+          response_mode: responseMode,
+          request_delivery: 'by_reference',
+          client_id_scheme: 'x509_hash',
+          redirect_uri: '{{base_url}}/openid4vp/redirect',
+        },
+        'dc+sd-jwt',
+      )
+      expect(session.redirect_uri).toMatch(/\/openid4vp\/redirect\?response_code=/)
+      expect(result.redirectUri).toBe(session.redirect_uri)
+      expect(result.verifierResponse.body).toEqual({ redirect_uri: session.redirect_uri })
+      // The redirect_uri answers the info finding a presentation without one gets.
+      expect(result.findings.map(({ code }) => code)).not.toContain('vp.response.no_redirect_uri')
+      const exchange = await wallet.exchanges.get(result.exchangeId)
+      expect(exchange?.verification?.redirectUri).toBe(session.redirect_uri)
+
+      const visit = await fetch(result.redirectUri as string)
+      expect(visit.status).toBe(200)
+      const recorded = await getPresentationSession(session.session_id)
+      allChecksPass(recorded, false)
+      expect(recorded.redirect_uri_visit_count).toBe(1)
+    },
+  )
+
+  it('gets no redirect_uri for a declined request, even when the verifier has one', async () => {
+    const session = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      response_mode: 'direct_post.jwt',
+      request_delivery: 'by_reference',
+      client_id_scheme: 'x509_hash',
+      redirect_uri: '{{base_url}}/openid4vp/redirect',
+    })
+    const request = await wallet.presentation.resolveRequest(session.deeplink)
+
+    const result = await wallet.presentation.decline(request)
+
+    // OpenID4VP 1.0 §8.2: an error response is acknowledged with 200 and an empty object.
+    expect(result).toMatchObject({ error: 'access_denied', verifierResponse: { status: 200, body: {} } })
+    expect(result.redirectUri).toBeUndefined()
   })
 
   it.each(['direct_post', 'direct_post.jwt'] as ResponseMode[])(
