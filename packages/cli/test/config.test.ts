@@ -25,17 +25,29 @@ describe('config', () => {
     // Warnings and errors are shown; strict mode is off, and covers status once turned on.
     expect(DEFAULT_CONFIG.findings).toEqual({ level: 'warning' })
     expect(DEFAULT_CONFIG.strict).toEqual({ enabled: false, areas: ['status'] })
-    // request_uri_method=post sends everything OpenID4VP 1.0 §5.10.1 has the wallet send.
+    // request_uri_method=post sends everything OpenID4VP 1.0 §5.10.1 has the wallet send, and no scope maps to a DCQL
+    // query: a request by scope is invalid_scope.
     expect(DEFAULT_CONFIG.presentation).toEqual({
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+      scopes: {},
     })
   })
 
   it('reads what request_uri_method=post sends, each part on unless set to false', () => {
     expect(
       parseConfig({ presentation: { requestUriPost: { walletNonce: false } } }, DEFAULT_CONFIG).presentation,
-    ).toEqual({ requestUriPost: { walletMetadata: true, walletNonce: false, encryption: true } })
+    ).toEqual({ requestUriPost: { walletMetadata: true, walletNonce: false, encryption: true }, scopes: {} })
     expect(parseConfig({ presentation: {} }, DEFAULT_CONFIG).presentation).toEqual(DEFAULT_CONFIG.presentation)
+  })
+
+  it('maps OpenID4VP scopes to DCQL queries, and reads a config without them', () => {
+    const query = { credentials: [{ id: 'pid', format: 'dc+sd-jwt', meta: { vct_values: ['urn:eudi:pid:1'] } }] }
+    expect(parseConfig({ presentation: { scopes: { pid: query } } }, DEFAULT_CONFIG).presentation).toEqual({
+      requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
+      scopes: { pid: query },
+    })
+    const { presentation: _, ...older } = DEFAULT_CONFIG
+    expect(parseConfig(older, undefined).presentation).toEqual(DEFAULT_CONFIG.presentation)
   })
 
   it('keeps the default of each section a file leaves out, and replaces a section it gives as a whole', () => {
@@ -73,6 +85,9 @@ describe('config', () => {
       '"federation.trustAnchors[0]": http://anchor.example is not an https URL',
     ],
     [{ web: { proxyUrl: 1 } }, '"web.proxyUrl" must be a string'],
+    [{ presentation: { scopes: [] } }, '"presentation.scopes" must map each scope to a DCQL query'],
+    [{ presentation: { scopes: { pid: {} } } }, '"presentation.scopes.pid" must be a DCQL query'],
+    [{ presentation: { queries: {} } }, '"presentation" has an unknown setting "queries"'],
     [{ findings: 'warning' }, '"findings" must be an object'],
     [{ findings: {} }, '"findings.level" must be one of "info", "warning", "error"'],
     [{ findings: { level: 'debug' } }, '"findings.level" must be one of "info", "warning", "error"'],

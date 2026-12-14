@@ -141,6 +141,61 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(Object.keys(request.requestDelivery.post.sent)).toEqual(['walletMetadata'])
   })
 
+  it('presents two SD-JWT PIDs for a multiple query, the option and the claim set picked with flags', async () => {
+    const first = await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    const second = await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    const [sdJwt] = SD_JWT_PID_DCQL.credentials
+    const [mdoc] = MDOC_PID_DCQL.credentials
+    const session = await createPresentationSession({
+      dcql_query: {
+        credentials: [
+          {
+            ...sdJwt,
+            multiple: true,
+            claims: [
+              { id: 'given', path: ['given_name'] },
+              { id: 'family', path: ['family_name'] },
+              { id: 'birth', path: ['birthdate'] },
+            ],
+            claim_sets: [
+              ['given', 'family'],
+              ['given', 'birth'],
+            ],
+          },
+          mdoc,
+        ],
+        credential_sets: [{ options: [['pid-mdoc'], ['pid-sd-jwt']] }],
+      },
+    })
+
+    const inspected = await runCli([...httpFlags, 'present', 'inspect', session.deeplink], env)
+    expect(inspected.code).toBe(0)
+    expect(inspected.stderr).toContain('option 0: pid-mdoc, no credential  --credential-set 0=0')
+    expect(inspected.stderr).toContain('option 1: pid-sd-jwt (default)  --credential-set 0=1')
+    expect(inspected.stderr).toContain('--claim-set pid-sd-jwt=1')
+
+    const presented = await runCli(
+      [
+        ...httpFlags,
+        'present',
+        session.deeplink,
+        '--credential-set',
+        '0=1',
+        '--credential',
+        `pid-sd-jwt=${first}`,
+        '--credential',
+        `pid-sd-jwt=${second}`,
+        '--claim-set',
+        'pid-sd-jwt=1',
+      ],
+      env,
+    )
+    expect(presented.code).toBe(0)
+    const result = JSON.parse(presented.stdout) as PresentationResult
+    expect(result.presentedCredentialIds).toEqual([first, second])
+    await expectValidated(session.session_id)
+  })
+
   it('presents an mdoc PID in clear, choosing the credential and the claims', async () => {
     const credentialId = await receivePid('urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof')
     const session = await createPresentationSession({ dcql_query: MDOC_PID_DCQL, response_mode: 'direct_post' })

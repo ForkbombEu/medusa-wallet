@@ -32,6 +32,8 @@ export interface WalletRun {
   level: FindingSeverity
   /** The config's `presentation.requestUriPost`: what `request_uri_method=post` sends. */
   requestUriPost: RequestUriPostOptions
+  /** The config's `presentation.scopes`: the DCQL query each OpenID4VP `scope` value maps to. */
+  scopes: Record<string, Record<string, unknown>>
 }
 
 /**
@@ -177,7 +179,8 @@ export async function withWallet<T>(
     strict: strictModeFrom(flags, config),
   })
   try {
-    return await use(wallet, { level: config.findings.level, requestUriPost: config.presentation.requestUriPost })
+    const { requestUriPost, scopes } = config.presentation
+    return await use(wallet, { level: config.findings.level, requestUriPost, scopes })
   } finally {
     await wallet.close()
   }

@@ -6,6 +6,7 @@ import {
   NoMatchingCredentialError,
   type Presentation,
   PresentationError,
+  type PresentationQuery,
   PresentationRequestError,
   type PresentationResult,
   type PresentOptions,
@@ -17,6 +18,7 @@ import { describe, expect, it } from 'vitest'
 import {
   answerRequest,
   buildChoice,
+  choiceNote,
   inspectRequest,
   type PresentFlags,
   parseAssignment,
@@ -82,8 +84,14 @@ function request(overrides: Partial<ResolvedPresentationRequest> = {}): Resolved
   }
 }
 
+/** The request without credential_sets: every query is needed. */
+function withoutSets(overrides: Partial<ResolvedPresentationRequest> = {}): ResolvedPresentationRequest {
+  const { credentialSets: _, ...rest } = request(overrides)
+  return rest
+}
+
 const overrides = (credentials: Array<[string, string]> = [], disclose: Array<[string, string[][]]> = []) => ({
-  credentials: new Map(credentials),
+  credentials: new Map(credentials.map(([queryId, credentialId]) => [queryId, [credentialId]])),
   disclose: new Map(disclose),
 })
 
@@ -129,13 +137,32 @@ describe('present arguments', () => {
       presentAction({ credential: ['pid=sd-old'], disclose: ['pid=given_name', 'pid=address/street_address'] }),
     ).toEqual({
       action: 'present',
-      credentials: new Map([['pid', 'sd-old']]),
+      credentials: new Map([['pid', ['sd-old']]]),
       disclose: new Map([['pid', [['given_name'], ['address', 'street_address']]]]),
     })
     expect(presentAction({ notifyVerifier: true })).toEqual({
       action: 'present',
       credentials: new Map(),
       disclose: new Map(),
+    })
+  })
+
+  it('collects several credentials for one query, and the credential and claim sets picked', () => {
+    expect(
+      presentAction({
+        credential: ['pid=sd-new', 'pid=sd-old'],
+        credentialSet: ['0=1', '1=none'],
+        claimSet: ['pid=2'],
+      }),
+    ).toEqual({
+      action: 'present',
+      credentials: new Map([['pid', ['sd-new', 'sd-old']]]),
+      disclose: new Map(),
+      credentialSets: new Map([
+        [0, 1],
+        [1, null],
+      ]),
+      claimSets: new Map([['pid', 2]]),
     })
   })
 
@@ -153,7 +180,13 @@ describe('present arguments', () => {
     ['--decline with --disclose', { decline: true, disclose: ['pid=given_name'] }, /--decline sends no credential/],
     ['--error without --decline', { error: 'access_denied' }, /go with --decline/],
     ['--error-description without --decline', { errorDescription: 'no' }, /go with --decline/],
-    ['one query given two credentials', { credential: ['pid=sd-new', 'pid=sd-old'] }, /names the query pid twice/],
+    ['--decline with --credential-set', { decline: true, credentialSet: ['0=1'] }, /--decline sends no credential/],
+    ['--decline with --claim-set', { decline: true, claimSet: ['pid=0'] }, /--decline sends no credential/],
+    ['a set that is no position', { credentialSet: ['first=1'] }, /positions from 0/],
+    ['an option that is no position', { credentialSet: ['0=last'] }, /positions from 0/],
+    ['one set given twice', { credentialSet: ['0=1', '0=none'] }, /names the set 0 twice/],
+    ['a claim set that is no position', { claimSet: ['pid=x'] }, /a position from 0/],
+    ['one query given two claim sets', { claimSet: ['pid=0', 'pid=1'] }, /names the query pid twice/],
   ])('refuses %s as a usage error', (_name, flags, message) => {
     expect(() => presentAction(flags)).toThrow(UsageError)
     expect(() => presentAction(flags)).toThrow(message)
@@ -171,13 +204,47 @@ describe('present choice', () => {
     })
   })
 
-  it('answers a query the default leaves out, e.g. another option of a credential set', () => {
-    expect(buildChoice(request(), overrides([['mdoc', 'mdoc-1']]))).toEqual({
-      credentials: {
-        pid: { credentialId: 'sd-new', disclosedPaths: [['given_name']] },
-        mdoc: { credentialId: 'mdoc-1', disclosedPaths: [[MDOC_NAMESPACE, 'family_name']] },
+  it('answers the option of a credential set that holds the query named, and only that option', () => {
+    const mdocOnly = {
+      credentials: { mdoc: { credentialId: 'mdoc-1', disclosedPaths: [[MDOC_NAMESPACE, 'family_name']] } },
+    }
+    expect(buildChoice(request(), overrides([['mdoc', 'mdoc-1']]))).toEqual(mdocOnly)
+    expect(buildChoice(request(), { ...overrides(), credentialSets: new Map([[0, 1]]) })).toEqual(mdocOnly)
+  })
+
+  it('presents several credentials for a query with multiple: true, and refuses them for another', () => {
+    const multiple = request({
+      queries: request().queries.map((query) => (query.id === 'pid' ? { ...query, multiple: true } : query)),
+    })
+    const both = { ...overrides(), credentials: new Map([['pid', ['sd-old', 'sd-new']]]) }
+    expect(buildChoice(multiple, both)).toEqual({
+      credentials: { pid: { credentialId: 'sd-old', disclosedPaths: [['given_name'], ['vct']] } },
+      additional: { pid: [{ credentialId: 'sd-new', disclosedPaths: [['given_name']] }] },
+    })
+    expect(() => buildChoice(request(), both)).toThrow(UsageError)
+    expect(() => buildChoice(request(), both)).toThrow(/does not allow multiple credentials/)
+  })
+
+  it('discloses the claim set picked', () => {
+    const claimSets = withoutSets({
+      queries: [{ ...(request().queries[0] as PresentationQuery), claimSets: [['a'], ['b']] }],
+      matches: {
+        pid: [
+          {
+            credentialId: 'sd-new',
+            disclosedPaths: [['given_name']],
+            claimSets: [
+              { index: 0, claimIds: ['a'], disclosedPaths: [['given_name']] },
+              { index: 1, claimIds: ['b'], disclosedPaths: [['family_name']] },
+            ],
+          },
+        ],
       },
     })
+    expect(buildChoice(claimSets, { ...overrides(), claimSets: new Map([['pid', 1]]) })).toEqual({
+      credentials: { pid: { credentialId: 'sd-new', disclosedPaths: [['family_name']] } },
+    })
+    expect(() => buildChoice(claimSets, { ...overrides(), claimSets: new Map([['pid', 5]]) })).toThrow(UsageError)
   })
 
   it('replaces the disclosure of the default credential with the paths given', () => {
@@ -185,26 +252,20 @@ describe('present choice', () => {
     expect(buildChoice(request(), overrides([], [['pid', paths]]))).toEqual({
       credentials: { pid: { credentialId: 'sd-new', disclosedPaths: paths } },
     })
-    // A query the default does not answer takes its first candidate.
+    // A query of another option takes its first candidate, in that option.
     expect(buildChoice(request(), overrides([], [['mdoc', [[MDOC_NAMESPACE, 'birth_date']]]]))).toEqual({
-      credentials: {
-        pid: { credentialId: 'sd-new', disclosedPaths: [['given_name']] },
-        mdoc: { credentialId: 'mdoc-1', disclosedPaths: [[MDOC_NAMESPACE, 'birth_date']] },
-      },
+      credentials: { mdoc: { credentialId: 'mdoc-1', disclosedPaths: [[MDOC_NAMESPACE, 'birth_date']] } },
     })
   })
 
-  it('passes a credential that is no candidate on, for core to refuse', () => {
-    expect(buildChoice(request(), overrides([['pid', 'elsewhere']]))).toEqual({
-      credentials: { pid: { credentialId: 'elsewhere' } },
-    })
+  it('refuses a credential that is no candidate before anything is sent', () => {
+    expect(() => buildChoice(request(), overrides([['pid', 'elsewhere']]))).toThrow(UsageError)
+    expect(() => buildChoice(request(), overrides([['pid', 'elsewhere']]))).toThrow(/does not satisfy query pid/)
   })
 
-  it('overrides even when the default finds nothing to present', () => {
-    const unmatched = request({ matches: { pid: [], mdoc: [] }, unmatched: [] })
-    expect(buildChoice(unmatched, overrides([['pid', 'imported']]))).toEqual({
-      credentials: { pid: { credentialId: 'imported' } },
-    })
+  it('leaves a request nothing satisfies to core, which reports it and tells the verifier when asked', () => {
+    const unmatched = withoutSets({ matches: { pid: [], mdoc: [] }, unmatched: [] })
+    expect(buildChoice(unmatched, overrides([], [['pid', [['given_name']]]]))).toBeUndefined()
   })
 
   it('refuses a query the request does not have, or one with no credential to disclose from', () => {
@@ -213,7 +274,7 @@ describe('present choice', () => {
     )
     const noMdoc = request({ matches: { pid: [], mdoc: [] } })
     expect(() => buildChoice(noMdoc, overrides([], [['mdoc', [['x']]]]))).toThrow(UsageError)
-    expect(() => buildChoice(noMdoc, overrides([], [['mdoc', [['x']]]]))).toThrow(/satisfies the query mdoc/)
+    expect(() => buildChoice(noMdoc, overrides([], [['mdoc', [['x']]]]))).toThrow(/answers mdoc/)
   })
 })
 
@@ -473,6 +534,62 @@ describe('present against core', () => {
     expect(await inspectRequest(io, presentation, uri, true)).toEqual(request())
     expect(calls).toEqual([['resolveRequest', { uri, options: { notifyVerifier: true } }]])
     expect(io.err).toMatch(/^verifier: /)
+    expect(io.err).toContain(choiceNote(request()))
+  })
+
+  it('passes the scopes of the config on, only when it maps any', async () => {
+    const scopes = { pid: { credentials: [] } }
+    const { presentation, calls } = fakePresentation()
+    await inspectRequest(capturingIo(), presentation, uri, false, 'warning', undefined, scopes)
+    await answerRequest(capturingIo(), presentation, uri, presentAction({}), false, 'warning', undefined, scopes)
+    await inspectRequest(capturingIo(), presentation, uri, false, 'warning', undefined, {})
+    expect(calls.filter(([name]) => name === 'resolveRequest')).toEqual([
+      ['resolveRequest', { uri, options: { notifyVerifier: false, scopes } }],
+      ['resolveRequest', { uri, options: { notifyVerifier: false, scopes } }],
+      ['resolveRequest', { uri, options: { notifyVerifier: false } }],
+    ])
+  })
+})
+
+describe('present inspect, what to pick', () => {
+  it('lists the options of each credential set, the default, and the flag that picks each', () => {
+    expect(
+      choiceNote(
+        request({ credentialSets: [{ options: [['pid'], ['mdoc']], required: true, satisfiable: [true, true] }] }),
+      ),
+    ).toBe(
+      'credential set 0 (required):\n' +
+        '  option 0: pid (default)  --credential-set 0=0\n' +
+        '  option 1: mdoc  --credential-set 0=1\n',
+    )
+    const optional = request({
+      credentialSets: [{ options: [['pid', 'mdoc']], required: false, satisfiable: [false] }],
+    })
+    expect(choiceNote(optional)).toBe(
+      'credential set 0 (optional, left out by default):\n  option 0: pid + mdoc, no credential  --credential-set 0=0\n',
+    )
+  })
+
+  it('names each query that takes several credentials, and each claim set with the candidates that satisfy it', () => {
+    const [pid] = request().queries
+    const picked = withoutSets({
+      queries: [{ ...(pid as PresentationQuery), multiple: true, claimSets: [['a'], ['b']] }],
+      matches: {
+        pid: [
+          {
+            credentialId: 'sd-new',
+            disclosedPaths: [],
+            claimSets: [{ index: 1, claimIds: ['b'], disclosedPaths: [] }],
+          },
+        ],
+      },
+    })
+    expect(choiceNote(picked)).toBe(
+      'query pid: multiple allowed, 1 candidates  --credential pid=<id> (repeat)\n' +
+        'query pid claim set 0: ["a"], no credential  --claim-set pid=0\n' +
+        'query pid claim set 1: ["b"], satisfied by sd-new  --claim-set pid=1\n',
+    )
+    expect(choiceNote(withoutSets())).toBe('')
   })
 })
 
