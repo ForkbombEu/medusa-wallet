@@ -54,10 +54,13 @@ describe('settings', () => {
       findingsLevel: 'warning',
       strict: false,
       strictAreas: ['status'],
+      requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
     })
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
     expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
+    expect(DEFAULT_SETTINGS.requestUriPost).toEqual({ walletMetadata: true, walletNonce: true, encryption: true })
+    expect(DEFAULT_SETTINGS.requestUriPost).toEqual(defaults.presentation.requestUriPost)
     expect(DEFAULT_PROXY_URL).toBe('https://it.proxy.credimi.io/')
     expect(DEFAULT_PROXY_URL).toBe(defaults.web.proxyUrl)
     expect(DEFAULT_FEDERATION_TRUST_ANCHORS.map((anchor) => anchor.entityId)).toEqual(['https://federation.credimi.io'])
@@ -74,6 +77,7 @@ describe('settings', () => {
       findingsLevel: 'info' as const,
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
+      requestUriPost: { walletMetadata: true, walletNonce: false, encryption: false },
     }
     expect(saveSettings(settings, storage)).toBe(true)
     expect(loadSettings(storage)).toEqual(settings)
@@ -92,6 +96,17 @@ describe('settings', () => {
     expect(stored({ strictAreas: ['presentation', 'status', 'nope'] })).toMatchObject({ strictAreas: ['status'] })
     expect(stored({ strictAreas: ['presentation', 'status'] })).toMatchObject({
       strictAreas: ['status', 'presentation'],
+    })
+  })
+
+  it('reads the request_uri POST switches, each kept at its default unless stored as true or false', () => {
+    const stored = (value: unknown) =>
+      loadSettings(memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ proxyUrl: '', requestUriPost: value }) }))
+    expect(stored(undefined).requestUriPost).toEqual(DEFAULT_SETTINGS.requestUriPost)
+    expect(stored({ walletNonce: false, encryption: 'no' }).requestUriPost).toEqual({
+      walletMetadata: true,
+      walletNonce: false,
+      encryption: true,
     })
   })
 

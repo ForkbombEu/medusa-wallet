@@ -167,6 +167,7 @@ A run's wall time is set by the slowest files and the four-worker cap. Running i
 | `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`                    | `x509_hash`, with `redirect_uri`     | declined: the verifier answers `{}`, no `redirect_uri` (OpenID4VP 1.0 §8.2)                                                 |
 | `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`                    | `x509_hash`, declined                | pass: the verifier answers 200, records `presentation_invalid` and `access_denied` in `raw.presentation_response_decrypted` |
 | `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`                    | `x509_hash`, no match                | pass: with `notifyVerifier`, the verifier records `access_denied`                                                           |
+| `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`, `post`            | `x509_hash`                          | pass (2026-12-14): the Request Object carries back the `wallet_nonce`, client ids match                                     |
 
 A cell `by_reference` asks for `request_uri_method: get` explicitly and checks medusa read it (`requestDelivery`). medusa does not follow a `redirect_uri` itself: it hands it back for the user agent, so the test fetches it, as a browser would, and the session's `redirect_uri_visit_count` reads `1`. `request_uri_method: post` is run in the misbehaving verifier file below, with the behaviours that only apply to it.
 

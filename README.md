@@ -90,6 +90,8 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 **Findings**: **Strict mode**, off by default, the areas it applies to (**Credential status** by default, **Issuer trust**, **Issuance**, **Presentation**), and **Findings shown** (Info, Warning by default, or Error). Off, every finding is reported and the flow goes on; on, an error finding of a chosen area refuses the flow (a credential whose status is not Valid is not stored, a verifier's request breaking a MUST is not answered). Every page that shows findings (receive, verification, credential status, exchange log) lists them with their code and the spec they cite, from the level chosen.
 
+**Request URI POST**: what the wallet sends a verifier that asks for `request_uri_method=post`: `wallet_metadata`, an encryption key in it, and a `wallet_nonce`, all on by default. Turn one off to test how a verifier copes without it. The Verification page and the exchange log show what was sent and whether the `wallet_nonce` came back.
+
 **Federation**: your OpenID Federation. **Check issuer trust** turns the report on or off; **Trust anchors** lists the anchors with their pinned keys and thumbprints, by default `https://federation.credimi.io`. Remove an anchor, add one by its entity identifier and JWKS (pasted, or fetched with **Fetch keys** for you to check), or **Restore default**. **Save** stores it all in this browser.
 
 ## CLI examples

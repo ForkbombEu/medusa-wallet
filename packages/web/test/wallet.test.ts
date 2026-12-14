@@ -28,6 +28,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   findingsLevel: 'warning',
   strict: false,
   strictAreas: ['status'],
+  requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
   ...more,
 })
 

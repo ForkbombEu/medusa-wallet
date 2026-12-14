@@ -3,6 +3,7 @@ import {
   NoMatchingCredentialError,
   PresentationError,
   PresentationRequestError,
+  type RequestUriPostOptions,
   type ResolvedPresentationRequest,
 } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
@@ -17,11 +18,12 @@ const REQUEST_URI =
 function setup(
   request: ResolvedPresentationRequest = presentationRequest(),
   proxyUrl = 'https://it.proxy.credimi.io/',
+  requestUriPost?: RequestUriPostOptions,
 ) {
   const wallet = stubWallet()
   wallet.stub.resolveRequest.mockResolvedValue(request)
   wallet.stub.list.mockResolvedValue([credential()])
-  render(Verify, { getWallet: wallet.getWallet, proxyUrl })
+  render(Verify, { getWallet: wallet.getWallet, proxyUrl, ...(requestUriPost && { requestUriPost }) })
   return { ...wallet, request }
 }
 
@@ -105,6 +107,48 @@ describe('Verify', () => {
     const extra = within(rows[1] as HTMLElement).getByRole('switch', { name: 'Disclose address for pid' })
     expect((extra as HTMLInputElement).checked).toBe(false)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows what a request_uri_method=post sent and the wallet_nonce check, with the settings passed to core', async () => {
+    const settings = { walletMetadata: true, walletNonce: true, encryption: false }
+    const { stub } = setup(
+      presentationRequest({
+        requestDelivery: {
+          type: 'by_reference',
+          requestUri: 'https://verifier.example/request/1',
+          requestUriMethod: 'post',
+          post: {
+            sent: { walletMetadata: { vp_formats_supported: {} }, walletNonce: 'wn-1' },
+            answer: { encrypted: false },
+            walletNonce: { check: 'missing' },
+            clientId: { request: 'x509_hash:verifier-hash', requestObject: 'x509_hash:verifier-hash', match: true },
+          },
+        },
+      }),
+      undefined,
+      settings,
+    )
+    await resolve()
+
+    expect(stub.resolveRequest).toHaveBeenCalledWith(REQUEST_URI, { requestUriPost: settings })
+    expect(kv('Delivery')).toBe('By reference, POST')
+    const table = screen.getByRole('table', { name: 'Request URI POST' })
+    const row = (label: string) => within(table).getByText(label, { selector: 'th' }).nextElementSibling?.textContent
+    expect(row('wallet_metadata')).toBe('Sent')
+    expect(row('Encryption key offered')).toBe('None')
+    expect(row('wallet_nonce sent')).toBe('wn-1')
+    expect(row('wallet_nonce check')).toBe('Missing from the Request Object')
+    expect(row('Request Object')).toBe('Signed, not encrypted')
+    expect(row('client_ids match')).toBe('Yes')
+    expect(screen.getByRole('group', { name: 'wallet_metadata, as sent' }).textContent).toContain(
+      'vp_formats_supported',
+    )
+  })
+
+  it('shows no request_uri POST for a request fetched with GET', async () => {
+    setup()
+    await resolve()
+    expect(screen.queryByRole('table', { name: 'Request URI POST' })).toBeNull()
   })
 
   it('shows what the request was found with, from the level up, with code and spec', async () => {

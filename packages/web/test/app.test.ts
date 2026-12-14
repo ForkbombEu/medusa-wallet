@@ -199,6 +199,7 @@ describe('Settings', () => {
       strict: true,
       // In the order of core's areas, whatever order they were chosen in.
       strictAreas: ['status', 'trust', 'presentation'],
+      requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
     }
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')).toEqual(saved)
     expect(close).toHaveBeenCalledTimes(1)
@@ -347,6 +348,28 @@ describe('Settings', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Settings saved')).toBeTruthy()
     expect(loadSettings().proxyUrl).toBe('')
+  })
+
+  it('turns parts of the request_uri POST off for negative tests, and restores them', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    const section = await screen.findByRole('region', { name: 'Request URI POST' })
+    const sent = within(section).getByRole('group', { name: 'Send' })
+    const [metadata, encryption, nonce] = within(sent).getAllByRole('switch') as HTMLInputElement[]
+    expect([metadata, encryption, nonce].map((item) => item?.checked)).toEqual([true, true, true])
+    await user.click(nonce as HTMLInputElement)
+    await user.click(metadata as HTMLInputElement)
+    // No wallet_metadata, nowhere to put a key.
+    expect(encryption?.disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '').requestUriPost).toEqual({
+      walletMetadata: false,
+      walletNonce: false,
+      encryption: true,
+    })
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect([metadata, encryption, nonce].map((item) => item?.checked)).toEqual([true, true, true])
   })
 
   it('restores the defaults without saving them', async () => {
