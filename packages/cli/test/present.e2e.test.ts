@@ -19,6 +19,12 @@ const MDOC_NAMESPACE = 'eu.europa.ec.eudi.pid.1'
 
 // stderr holds the verifier line alone: no warning, no error.
 const ONLY_VERIFIER_NOTE = /^verifier: x509_hash:\S+ \(x509_hash\): [^\n]+\n$/
+// An encrypted answer to capture-wallet: the verifier line, then the HAIP 1.0 report, every rule that applies met: 13
+// for a presentation, 12 for an Error Response, which leaves out holder binding.
+const verifierNoteHaipMet = (rules: number) =>
+  new RegExp(
+    `^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\nprofile: HAIP 1\\.0: met \\(${rules}/${rules}\\)\\n$`,
+  )
 
 describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet', () => {
   let dir: string
@@ -83,13 +89,16 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     })
 
     const presented = await runCli([...httpFlags, 'present', session.deeplink], env)
-    expect(presented.stderr).toMatch(ONLY_VERIFIER_NOTE)
+    expect(presented.stderr).toMatch(verifierNoteHaipMet(13))
     expect(presented.code).toBe(0)
     const result = JSON.parse(presented.stdout) as PresentationResult
     expect(result).toMatchObject({
       ok: true,
       presentedCredentialIds: [credentialId],
       verifierResponse: { status: 200 },
+      profiles: {
+        haip: { met: true, items: expect.arrayContaining([expect.objectContaining({ rule: 'response_mode' })]) },
+      },
     })
     await expectValidated(session.session_id)
 
@@ -157,6 +166,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
       expect.stringMatching(
         /^warning: presentation: HAIP 1\.0: response_mode direct_post, .+ \[haip\.response_mode\] /,
       ),
+      'profile: HAIP 1.0: not met (9/10): response_mode',
     ])
     expect(presented.code).toBe(0)
     expect(JSON.parse(presented.stdout)).toMatchObject({
@@ -172,7 +182,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     const session = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL })
 
     const declined = await runCli([...httpFlags, 'present', session.deeplink, '--decline'], env)
-    expect(declined.stderr).toMatch(ONLY_VERIFIER_NOTE)
+    expect(declined.stderr).toMatch(verifierNoteHaipMet(12))
     expect(declined.code).toBe(0)
     const result = JSON.parse(declined.stdout) as DeclineResult
     expect(result).toMatchObject({ error: 'access_denied', verifierResponse: { status: 200 } })
@@ -222,8 +232,11 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(presented.code).toBe(1)
     expect(presented.stdout).toBe('')
-    const [config, line, finding, ...detail] = presented.stderr.split('\n')
+    const [config, profile, line, finding, ...detail] = presented.stderr.split('\n')
     expect(config).toBe(`config: ${join(dir, 'config.json')}`)
+    // The refusal was told to the verifier, so the exchange has its HAIP 1.0 report, printed before the error: an Error
+    // Response, so no holder binding, and no redirect_uri answered.
+    expect(profile).toBe('profile: HAIP 1.0: met (12/12)')
     expect(line).toMatch(
       /^error: StrictModeError \[invalid_request_object\]: Strict mode \(presentation\) refuses it: .*\[vp\.request_object\.aud_mismatch\] \(exchanges show [\w-]+\)$/,
     )
