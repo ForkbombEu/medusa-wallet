@@ -150,7 +150,14 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
       ],
       env,
     )
-    expect(presented.stderr).toMatch(ONLY_VERIFIER_NOTE)
+    // In clear, the answer breaks one of HAIP 1.0's rules, its encryption rules left out: a warning, and nothing else.
+    const [verifierLine, ...found] = presented.stderr.trimEnd().split('\n')
+    expect(verifierLine).toMatch(/^verifier: x509_hash:\S+ \(x509_hash\): /)
+    expect(found).toEqual([
+      expect.stringMatching(
+        /^warning: presentation: HAIP 1\.0: response_mode direct_post, .+ \[haip\.response_mode\] /,
+      ),
+    ])
     expect(presented.code).toBe(0)
     expect(JSON.parse(presented.stdout)).toMatchObject({
       ok: true,
