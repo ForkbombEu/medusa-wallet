@@ -234,8 +234,8 @@ export interface PresentationSessionOptions {
   response_mode?: 'direct_post' | 'direct_post.jwt' | 'dc_api' | 'dc_api.jwt'
   /** Default `by_reference`. */
   request_delivery?: 'by_reference' | 'by_value' | 'plain'
-  /** Only with `by_reference`; default `get`. */
-  request_uri_method?: 'get' | 'post'
+  /** Only with `by_reference`; default `get`. Any string is delivered as given, for a wallet to refuse. */
+  request_uri_method?: string
   /** Default `x509_hash`. `redirect_uri` requires `plain`; `x509_san_dns` needs a DNS name in the hosted certificate. */
   client_id_scheme?: 'x509_hash' | 'x509_san_dns' | 'decentralized_identifier' | 'verifier_attestation' | 'redirect_uri'
   /** Entries as objects, sent base64url-encoded, or as strings sent as they are. */
@@ -244,6 +244,34 @@ export interface PresentationSessionOptions {
   redirect_uri?: string
   /** The deeplink scheme, default `openid4vp://`. */
   scheme?: string
+  /** Test-only (FCAF): RFC 6901 JSON Pointer edits to the request as delivered; the verifier checks the original. */
+  request_mutation?: {
+    request_object?: JsonPointerEdits
+    request_object_header?: JsonPointerEdits
+    outer_request?: JsonPointerEdits
+    verification_applies?: boolean
+  }
+  /** Test-only (FCAF): how the request is delivered, beyond its payload. */
+  request_behavior?: {
+    signature?: 'corrupt'
+    signing_key?: 'unrelated'
+    certificate_chain?: 'unrelated_self_signed' | 'untrusted_root' | 'incomplete_chain' | 'with_trust_anchor'
+    wallet_nonce?: 'echo' | 'mismatch' | 'omit'
+    request_uri_response?: { status?: number; content_type?: string; body?: string }
+    request_object_encryption?: 'none'
+  }
+  /** Test-only (FCAF): replaces the verifier's answer to the wallet's response; its own verdict is unaffected. */
+  response_scenario?: {
+    status?: number
+    content_type?: string
+    body?: string
+    extra_parameters?: Record<string, unknown>
+  }
+}
+
+export interface JsonPointerEdits {
+  set?: Record<string, unknown>
+  unset?: string[]
 }
 
 export interface PresentationSession {
@@ -276,6 +304,8 @@ export interface PresentationSession {
   observed?: { wallet_response?: { value?: Record<string, unknown> } }
   /** What the verifier captured, e.g. `presentation_response_decrypted`: a `direct_post.jwt` response decrypted. */
   raw?: Record<string, unknown>
+  /** How many times the `redirect_uri` capture page was visited with the session's `response_code`. */
+  redirect_uri_visit_count?: number
 }
 
 /** capture-wallet's browser page for a presentation session. */
@@ -319,4 +349,33 @@ export async function getPresentationEvents(sessionId: string): Promise<CaptureE
 /** The client id the verifier presents under each prefix it supports, e.g. `{ x509_hash: 'x509_hash:...' }`. */
 export async function listClientIdentifiers(): Promise<Record<string, string>> {
   return json(await fetch(`${baseUrl()}/openid4vp/client-identifiers`))
+}
+
+/**
+ * The OpenID4VP 1.0 §8.5 `error` the wallet sent the verifier, as the session recorded it: decrypted from a
+ * `direct_post.jwt` response, or as posted for `direct_post`. Undefined when the wallet sent none.
+ */
+export function walletError(session: PresentationSession): unknown {
+  const decrypted = session.raw?.presentation_response_decrypted
+  if (typeof decrypted === 'object' && decrypted !== null && 'error' in decrypted) return decrypted.error
+  return session.observed?.wallet_response?.value?.error
+}
+
+/**
+ * Why capture-wallet refuses its test-only (FCAF) verifier scenarios, or undefined when it runs them: the deployment
+ * must set `FCAF_SCENARIOS_ENABLED`, else `request_mutation`, `request_behavior` and `response_scenario` are answered
+ * 400 `..._not_enabled`. Asks once, with a session that changes nothing the wallet sees.
+ */
+export async function fcafScenariosDisabled(): Promise<string | undefined> {
+  const response = await fetch(`${baseUrl()}/openid4vp/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ dcql_query: SD_JWT_PID_DCQL, response_scenario: { extra_parameters: {} } }),
+  })
+  if (response.ok) return undefined
+  const body = await response.text()
+  if (response.status === 400 && body.includes('_not_enabled')) {
+    return `capture-wallet at ${baseUrl()} has FCAF scenarios disabled (FCAF_SCENARIOS_ENABLED unset): ${body}`
+  }
+  throw new Error(`capture-wallet ${response.url}: HTTP ${response.status} ${body}`)
 }

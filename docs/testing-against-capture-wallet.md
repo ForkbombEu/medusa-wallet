@@ -145,6 +145,8 @@ The suite is split into files so Vitest runs them in parallel, one process each 
 | `issuers-encryption.e2e.test.ts`             | encryption                                                                                     |
 | `issuers-credential-identifiers.e2e.test.ts` | credential identifiers                                                                         |
 | `issuers-misbehaving-issuer.e2e.test.ts`     | misbehaving issuer                                                                             |
+| `verifiers.e2e.test.ts`                      | verifier: the happy-path matrix, transaction data, redirect, decline, browser platform         |
+| `verifiers-misbehaving-verifier.e2e.test.ts` | verifier: FCAF scenarios, refused and reported requests, strict mode, the verifier's answer    |
 
 A run's wall time is set by the slowest files and the four-worker cap. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Uncapped, the worker count follows the machine's cores: on a many-core machine every e2e file hit capture-wallet at once, and it answered with 502 or `server_error` on credential requests, federation results of `invalid` instead of `trusted`, and failed status-list fetches, each test passing alone. Do not raise the cap without several clean full runs. Put a new block in its own file when it would make an existing one the slowest.
 
@@ -152,17 +154,21 @@ A run's wall time is set by the slowest files and the four-worker cap. Running i
 
 `packages/core/test/verifiers.e2e.test.ts` presents to capture-wallet's OpenID4VP verifier. It opens one wallet for the file, receives a PID from the `eu-pid-jwt-proof-only` issuer in both formats (`urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof` as `dc+sd-jwt`, `urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof` as `mso_mdoc`), then creates one presentation session per cell, asking for the PID's names and birth date (`SD_JWT_PID_DCQL`, `MDOC_PID_DCQL`), and presents with the default choice. A cell passes when medusa's presentation is accepted (HTTP 200, a succeeded `verification` exchange) and the session reads `status: presentation_validated` with every check `true` (`transaction_data_verified` `null` when the request had none) and no error. Its tests run one at a time.
 
-| Format      | Response mode                    | Delivery                   | Client id prefix                     | Result (hosted, 2026-12-15)                                                                                                 |
-| ----------- | -------------------------------- | -------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| both        | `direct_post`, `direct_post.jwt` | `by_value`                 | `x509_hash`                          | pass                                                                                                                        |
-| both        | `direct_post`, `direct_post.jwt` | `by_value`                 | `decentralized_identifier`           | pass                                                                                                                        |
-| both        | `direct_post`, `direct_post.jwt` | `by_reference`             | `x509_hash`                          | pass                                                                                                                        |
-| both        | `direct_post`, `direct_post.jwt` | `by_reference`             | `decentralized_identifier`           | pass                                                                                                                        |
-| both        | `direct_post`, `direct_post.jwt` | `by_value`, `by_reference` | `x509_san_dns`                       | fails on the verifier's side: creating the session answers HTTP 500, the hosted certificate has no dNSName SAN              |
-| both        | `direct_post`, `direct_post.jwt` | `plain`                    | `redirect_uri`                       | pass                                                                                                                        |
-| `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`             | `x509_hash`, with `transaction_data` | pass, `transaction_data_verified: true`                                                                                     |
-| `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`             | `x509_hash`, declined                | pass: the verifier answers 200, records `presentation_invalid` and `access_denied` in `raw.presentation_response_decrypted` |
-| `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`             | `x509_hash`, no match                | pass: with `notifyVerifier`, the verifier records `access_denied`                                                           |
+| Format      | Response mode                    | Delivery                          | Client id prefix                     | Result (hosted, 2026-12-15)                                                                                                 |
+| ----------- | -------------------------------- | --------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| both        | `direct_post`, `direct_post.jwt` | `by_value`                        | `x509_hash`                          | pass                                                                                                                        |
+| both        | `direct_post`, `direct_post.jwt` | `by_value`                        | `decentralized_identifier`           | pass                                                                                                                        |
+| both        | `direct_post`, `direct_post.jwt` | `by_reference`, `get`             | `x509_hash`                          | pass                                                                                                                        |
+| both        | `direct_post`, `direct_post.jwt` | `by_reference`, `get`             | `decentralized_identifier`           | pass                                                                                                                        |
+| both        | `direct_post`, `direct_post.jwt` | `by_value`, `by_reference`, `get` | `x509_san_dns`                       | fails on the verifier's side: creating the session answers HTTP 500, the hosted certificate has no dNSName SAN              |
+| both        | `direct_post`, `direct_post.jwt` | `plain`                           | `redirect_uri`                       | pass                                                                                                                        |
+| `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`                    | `x509_hash`, with `transaction_data` | pass, `transaction_data_verified: true`                                                                                     |
+| `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`                    | `x509_hash`, with `redirect_uri`     | pass: `PresentationResult.redirectUri` is the session's; the test follows it and the session counts one visit               |
+| `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`                    | `x509_hash`, with `redirect_uri`     | declined: the verifier answers `{}`, no `redirect_uri` (OpenID4VP 1.0 §8.2)                                                 |
+| `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`                    | `x509_hash`, declined                | pass: the verifier answers 200, records `presentation_invalid` and `access_denied` in `raw.presentation_response_decrypted` |
+| `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`                    | `x509_hash`, no match                | pass: with `notifyVerifier`, the verifier records `access_denied`                                                           |
+
+A cell `by_reference` asks for `request_uri_method: get` explicitly and checks medusa read it (`requestDelivery`). medusa does not follow a `redirect_uri` itself: it hands it back for the user agent, so the test fetches it, as a browser would, and the session's `redirect_uri_visit_count` reads `1`. `request_uri_method: post` is run in the misbehaving verifier file below, with the behaviours that only apply to it.
 
 On the browser platform (WebCrypto keys, `browserPlatform` over fake-indexeddb, no proxy), the file presents an SD-JWT VC and an mdoc and declines by `direct_post.jwt`, `by_reference`, `x509_hash`: all pass.
 
@@ -171,6 +177,54 @@ The verifier-side failure is a test of its own that asserts exactly how the veri
 - `x509_san_dns`: Credo's verifier refuses to sign a request whose client id is not a dNSName SAN of the certificate: `POST /openid4vp/sessions` answers `HTTP 500 {"error":"internal_error","message":"... there are no SAN-DNS names"}`. Against the fake verifier, whose certificate has one, medusa presents under `x509_san_dns` (`packages/core/test/presentation.test.ts`).
 
 Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered the request with a nonce of its own while the Credo verification session behind an unsigned request kept the nonce Credo generated, so the session's `checks.errors` read `Verify Error: Invalid Nonce` (SD-JWT VC) and `Unable to verify deviceAuth signature` (mdoc).
+
+### Misbehaving verifier
+
+`packages/core/test/verifiers-misbehaving-verifier.e2e.test.ts` runs every test-only (FCAF) verifier scenario capture-wallet exposes against medusa. `request_mutation` edits the delivered request with JSON Pointers (`request_object`, `request_object_header`, `outer_request`), `request_behavior` changes how it is delivered (signature, signing key, certificate chain, `wallet_nonce`, the `request_uri` answer, Request Object encryption), and `response_scenario` replaces the verifier's answer to the wallet's response; the verifier keeps checking against the request it generated. They need `FCAF_SCENARIOS_ENABLED` on the deployment: the file asks once (`fcafScenariosDisabled`, a session with an empty `response_scenario`) and, when the deployment answers `..._not_enabled`, skips each case that uses a scenario with that answer as the reason, printed in the run's output. The hosted instance enables them. Each case also checks capture-wallet logged the scenario (`vp_request_mutation_applied`, `vp_request_behavior_applied`, `vp_response_scenario_selected`), so a case cannot pass on an unchanged request. Defaults: SD-JWT VC PID, `direct_post.jwt`, `by_reference` (`get`), `x509_hash`. One wallet holds the PID, a second runs strict mode for `presentation`, a third pins the verifier's real root (read from a normal request's `x5c`).
+
+**Refused**: `resolveRequest(uri, { notifyVerifier: true })` fails with `PresentationRequestError` and the code; the exchange is `failed` with that `code`. Told: the error response reached the verifier (200), the session is `presentation_invalid` and its decrypted response carries the code (`walletError`). Not told: no `response_uri` could be read, `sentErrorResponse.failure` says so and the session holds no wallet response.
+
+| Scenario                                                                                        | Code                         | Told |
+| ----------------------------------------------------------------------------------------------- | ---------------------------- | ---- |
+| `request_behavior.signature: corrupt`, by reference, by value, under `decentralized_identifier` | `invalid_request_object`     | yes  |
+| `request_behavior.signing_key: unrelated`, under `x509_hash` and `decentralized_identifier`     | `invalid_request_object`     | yes  |
+| `request_behavior.request_uri_response.status: 500`                                             | `invalid_request`            | no   |
+| `request_behavior.request_uri_response.body`: not a JWT                                         | `invalid_request_object`     | no   |
+| `request_uri_method: PUT` (no FCAF: any string is delivered)                                    | `invalid_request_uri_method` | no   |
+| `request_object_header` `/typ: jwt`                                                             | `invalid_request_object`     | yes  |
+| `request_object` `/exp` in the past                                                             | `invalid_request_object`     | yes  |
+| `request_object` without `/response_uri`                                                        | `invalid_request`            | no   |
+| `request_object` `/response_type: code`                                                         | `unsupported_response_type`  | yes  |
+| `request_object` without `/dcql_query`                                                          | `invalid_request`            | yes  |
+| `request_object` `/scope` and no `/dcql_query`                                                  | `invalid_scope`              | yes  |
+| `/client_id` (both) an `x509_hash` that is not the certificate's                                | `invalid_client`             | yes  |
+| `outer_request` `/client_id` other than the Request Object's                                    | `invalid_request`            | yes  |
+| `/client_id` (both) `verifier_attestation:`, a prefix medusa does not answer                    | `invalid_request`            | yes  |
+| `request_object` without `/client_metadata/jwks` (`direct_post.jwt`)                            | `invalid_client`             | no   |
+| `request_object` `/transaction_data` not base64url JSON                                         | `invalid_transaction_data`   | yes  |
+| `transaction_data` whose `credential_ids` name no query (no FCAF)                               | `invalid_transaction_data`   | yes  |
+| `transaction_data` on an mdoc (no FCAF; `present`, `PresentationError`)                         | `invalid_transaction_data`   | yes  |
+
+**Reported**: `resolveRequest` reports the finding (area `presentation`, step `request`) and `present` sends the presentation all the same; the session reads what the verifier made of it. For an `error` finding, the strict wallet refuses with `StrictModeError`, the code `strictErrorCode` maps it to, and tells the verifier.
+
+| Scenario                                                              | Finding (severity)                                  | Verifier                 | Strict code                |
+| --------------------------------------------------------------------- | --------------------------------------------------- | ------------------------ | -------------------------- |
+| `request_object` `/aud: https://verifier.invalid`                     | `vp.request_object.aud_mismatch` (error)            | `presentation_validated` | `invalid_request_object`   |
+| `request_object` without `/aud`                                       | `vp.request_object.aud_missing` (warning)           | `presentation_validated` |                            |
+| `request_object` without `/iat`                                       | `vp.request_object.iat_missing` (warning)           | `presentation_validated` |                            |
+| `request_object` `/iat` in 2100                                       | `vp.request_object.iat_future` (warning)            | `presentation_validated` |                            |
+| `request_behavior.request_uri_response.content_type: application/jwt` | `vp.request_object.content_type` (error)            | `presentation_validated` | `invalid_request_object`   |
+| `request_object` `/state: not url safe!`                              | `vp.request.state_not_url_safe` (error)             | `presentation_invalid`   | `invalid_request`          |
+| `request_object` `/redirect_uri` beside `response_uri`                | `vp.request.redirect_uri_with_response_uri` (error) | `presentation_validated` | `invalid_request`          |
+| `request_object` `meta.doctype_value` on an SD-JWT VC query           | `vp.dcql.meta_not_applicable` (error)               | `presentation_validated` | `invalid_request`          |
+| `request_object` response encryption key without `/alg`               | `vp.client_metadata.jwk_alg_missing` (error)        | `presentation_validated` | `invalid_client`           |
+| `transaction_data` of an unknown type (no FCAF)                       | `vp.transaction_data.unknown_type` (error)          | `presentation_validated` | `invalid_transaction_data` |
+
+**`request_uri_method: post`**: plain, and with `request_behavior.wallet_nonce` `echo`, `mismatch`, `omit` and `request_object_encryption: none`. medusa POSTs an empty body (no `wallet_nonce`, no `wallet_metadata`), so none of the behaviours can change what it gets: each reports `vp.request.request_uri_post` (warning), presents and is validated, and capture-wallet's `vp_request_retrieved` reads `wallet_nonce_present: false`.
+
+**Another certificate chain**: `request_behavior.certificate_chain` `unrelated_self_signed`, `untrusted_root`, `incomplete_chain` re-sign the request under a generated chain and recompute the `x509_hash` client id from its leaf. medusa verifies a Request Object's chain against its own root whatever the trust policy (`agent.ts`) and reports trust, never refuses for it: each request resolves, reported `unknown` (`does not verify up to a pinned certificate`) by the wallet that pins the verifier's real root, which reports the verifier's own chain `trusted`. FCAF expects a wallet with a trust list to refuse them; medusa leaves it to the user. `with_trust_anchor` (x5c carrying the CA) needs the operator's CA on the deployment, and is skipped with capture-wallet's `verifier_ca_certificate_not_configured` when it has none; where it runs, medusa resolves it: it has no check for a trust anchor inside `x5c`.
+
+**The verifier's answer** (`response_scenario`): a 400 with an OAuth error body, and a 500, fail `present` with `PresentationError` carrying the answer (`code` the body's `error`), while the session still reads `presentation_validated`; a 200 that is not JSON is accepted with `body: {}` (Credo reads a 2xx body as JSON only); an unknown parameter is kept in `verifierResponse.body`, with `vp.response.no_redirect_uri` (info); a `redirect_uri` the answer adds is handed back; a 400 to a decline fails `decline` with `PresentationError`, the verifier having recorded `access_denied`.
 
 ## Writing an e2e test
 
