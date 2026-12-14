@@ -133,6 +133,7 @@ There is no wallet key: the store is in clear, since this is a test wallet. The 
 | Present credentials (OpenID4VP)        | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`     |
 | Decline a presentation request         | `task run -- present 'openid4vp://…' --decline --error access_denied`                     |
 | Inspect a DC API request (not sent)    | `task run -- present dc-api request.json --origin https://verifier.example`               |
+| See the HAIP 1.0 report of an answer   | `task run -- present 'openid4vp://…'` (stderr `profile: HAIP 1.0: …`, stdout `profiles`)  |
 | Fetch a federation anchor's keys       | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                |
 | Use another federation                 | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`          |
 | Skip the issuer trust check            | `task run -- --no-federation receive '…'`                                                 |

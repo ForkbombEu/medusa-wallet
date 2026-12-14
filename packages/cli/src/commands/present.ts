@@ -3,6 +3,8 @@ import {
   type DeclineResult,
   defaultPresentationChoice,
   describeVerifierTrust,
+  type ExchangeLog,
+  type ExchangeProfiles,
   type FindingSeverity,
   NoMatchingCredentialError,
   PRESENTATION_ERROR_CODES,
@@ -15,7 +17,8 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { findingLines, toJson } from '../output.js'
+import { findingLines, loggedExchange, toJson } from '../output.js'
+import { exchangeProfiles, profileNote } from '../profiles.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 import { registerDcApi } from './dc-api.js'
 
@@ -211,6 +214,32 @@ export async function answerRequest(
   return result
 }
 
+/**
+ * `present`: answerRequest, then the profiles the exchange was checked against (HAIP 1.0, report only): a summary line
+ * on stderr, and `profiles` in the result. A failure that logged an exchange prints its line too, before the error's.
+ */
+export async function answerAndProfile(
+  io: Io,
+  wallet: { presentation: Presentation; exchanges: ExchangeLog },
+  uri: string,
+  action: PresentAction,
+  notifyVerifier: boolean,
+  level: FindingSeverity = 'warning',
+  requestUriPost?: RequestUriPostOptions,
+): Promise<(PresentationResult | DeclineResult) & { profiles?: ExchangeProfiles }> {
+  let answered: PresentationResult | DeclineResult
+  try {
+    answered = await answerRequest(io, wallet.presentation, uri, action, notifyVerifier, level, requestUriPost)
+  } catch (error) {
+    const logged = error instanceof Error ? loggedExchange(error) : undefined
+    io.stderr(profileNote(await exchangeProfiles(wallet.exchanges, logged)))
+    throw error
+  }
+  const profiles = await exchangeProfiles(wallet.exchanges, answered.exchangeId)
+  io.stderr(profileNote(profiles))
+  return { ...answered, ...(profiles && { profiles }) }
+}
+
 /** `present inspect`: resolves the request and reports its verifier, without answering it. */
 export async function inspectRequest(
   io: Io,
@@ -254,7 +283,7 @@ export function registerPresent(program: Command, io: Io): void {
     .action(async (uri: string, flags: PresentFlags) => {
       const action = presentAction(flags)
       const result = await withWallet(io, program.opts<WalletFlags>(), (wallet, { level, requestUriPost }) =>
-        answerRequest(io, wallet.presentation, uri, action, Boolean(flags.notifyVerifier), level, requestUriPost),
+        answerAndProfile(io, wallet, uri, action, Boolean(flags.notifyVerifier), level, requestUriPost),
       )
       io.stdout(toJson(result))
     })
