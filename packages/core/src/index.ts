@@ -107,6 +107,7 @@ export {
   type ProfileItem,
   type ProfileReport,
 } from './presentation/haip.js'
+export { buildPresentationChoice, type PresentationPreferences } from './presentation/preferences.js'
 export type {
   DeclineOptions,
   Presentation,
@@ -120,6 +121,7 @@ export type {
 } from './presentation/request-uri-post.js'
 export type { UserAgentControl } from './presentation/transport.js'
 export {
+  type CandidateClaimSet,
   type ClaimPath,
   type ClaimsPathPointer,
   type DeclineResult,

@@ -197,6 +197,22 @@ export interface PresentationCredentialSet {
   required: boolean
   /** `purpose`, as sent. */
   purpose?: string | number | Record<string, unknown>
+  /**
+   * For each option, in order: whether the wallet holds a candidate for every query it names, so that the option can
+   * be answered (absent on a request not resolved by medusa). `buildPresentationChoice` answers the first satisfiable
+   * option of each required set by default.
+   */
+  satisfiable?: boolean[]
+}
+
+/** A claim set of a query (`claim_sets`, OpenID4VP 1.0 §6.4.1) that a candidate satisfies. */
+export interface CandidateClaimSet {
+  /** Its position in the query's `claim_sets`: the verifier's preference, first preferred. */
+  index: number
+  /** The claim ids it names. */
+  claimIds: string[]
+  /** What presenting the candidate with this claim set discloses, the minimum (as `PresentationCandidate`). */
+  disclosedPaths: ClaimPath[]
 }
 
 /** A credential the wallet holds that satisfies a query. */
@@ -208,6 +224,11 @@ export interface PresentationCandidate {
    * For an SD-JWT VC they include the claims that are not selectively disclosable, which it always discloses.
    */
   disclosedPaths: ClaimPath[]
+  /**
+   * For a query with `claim_sets`: the claim sets the credential satisfies, in the verifier's order. `disclosedPaths`
+   * is the first one's.
+   */
+  claimSets?: CandidateClaimSet[]
 }
 
 /** A query no credential in the wallet satisfies. Reported, not an error: presenting fails only if it is needed. */
@@ -256,6 +277,11 @@ export interface ResolvedPresentationRequest {
   /** `dcql_query.credential_sets`, when given. */
   credentialSets?: PresentationCredentialSet[]
   /**
+   * `scope`, when the request asked by scope (OpenID4VP 1.0 §5.5) and the caller's settings map it to the DCQL query
+   * `queries` comes from (`ResolveRequestOptions.scopes`). `raw` keeps the request as sent, without that query.
+   */
+  scope?: string
+  /**
    * For every query id, the credentials in the wallet that satisfy it, most recently stored first, so the default is
    * the credential received last; empty for an unmatched query.
    */
@@ -293,6 +319,11 @@ export interface PresentationSelection {
 export interface PresentationChoice {
   /** By query id. */
   credentials: Record<string, PresentationSelection>
+  /**
+   * By query id, the credentials presented for it after the one in `credentials`, in order: only for a query with
+   * `multiple: true` (OpenID4VP 1.0 §6.1), each a different candidate.
+   */
+  additional?: Record<string, PresentationSelection[]>
 }
 
 /** The verifier's HTTP answer to an Authorization Response or Error Response: its JSON object, or text. */

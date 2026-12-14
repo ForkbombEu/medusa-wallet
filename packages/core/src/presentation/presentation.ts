@@ -5,6 +5,7 @@ import { NoMatchingCredentialError, PresentationError, PresentationRequestError,
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
 import type { ExchangeStore } from '../exchanges/store.js'
 import type { Exchange } from '../exchanges/types.js'
+import type { FederationTrustAnchor } from '../federation/types.js'
 import { type Finding, type StrictMode, strictRefusals } from '../findings.js'
 import {
   keyReused,
@@ -14,6 +15,7 @@ import {
   responseEncryptionKeys,
 } from './checks.js'
 import { defaultPresentationChoice } from './choice.js'
+import { answeredPayload, dcqlShapeFindings, requestDcql, valuesFindings } from './dcql.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
 import { haipRequestFindings, isHaipRequestUri, profileExchange } from './haip.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
@@ -66,6 +68,12 @@ export interface ResolveRequestOptions {
    * Turning parts off is for negative tests.
    */
   requestUriPost?: RequestUriPostOptions
+  /**
+   * DCQL queries by `scope` value (OpenID4VP 1.0 §5.5), from the frontends' settings: a request that asks by a scope
+   * is answered with the query mapped to its whole `scope` value. None by default, so such a request fails with
+   * PresentationRequestError (`invalid_scope`).
+   */
+  scopes?: Readonly<Record<string, unknown>>
 }
 
 export interface PresentOptions {
@@ -130,6 +138,9 @@ export interface PresentationExchanges {
   transport?: VerifierTransport
   /** What the platform lets the wallet do with `User-Agent`; `runtime` adds `vp.transport.browser_headers`. */
   userAgent?: UserAgentControl
+  /** The trust anchors an `openid_federation` trusted authority of a DCQL query is checked with; none by default. */
+  federationTrustAnchors?: readonly FederationTrustAnchor[]
+  allowInsecureHttp?: boolean
 }
 
 /**
@@ -153,6 +164,13 @@ function requestUriOf(uri: string): string | undefined {
   }
 }
 
+/** Whether resolving failed because Credo's `dcql` refused the query's shape (a valibot or DCQL parse error). */
+const refusedByDcql = (error: unknown): boolean =>
+  error instanceof Error &&
+  (/^(ValiError|DcqlError|DcqlParseError)$/.test(error.name) ||
+    /^(ValiError|DcqlError|DcqlParseError)$/.test(error.constructor.name) ||
+    refusedByDcql(error.cause))
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
@@ -161,7 +179,16 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  */
 export function createPresentation(
   agent: MedusaAgent,
-  { recorder, store, trust, strict, transport, userAgent = 'runtime' }: PresentationExchanges,
+  {
+    recorder,
+    store,
+    trust,
+    strict,
+    transport,
+    userAgent = 'runtime',
+    federationTrustAnchors = [],
+    allowInsecureHttp = false,
+  }: PresentationExchanges,
 ): Presentation {
   const holder = agent.openid4vc.holder
   const verifierKeys = createVerifierKeyStore(agent)
@@ -175,6 +202,12 @@ export function createPresentation(
     } catch {
       // The flow's own result or error wins.
     }
+  }
+
+  // The credential issuer a credential came from: the counterparty of the issuance that stored it.
+  async function issuedBy(credentialId: string): Promise<string | undefined> {
+    const issuances = await store.list({ kind: 'issuance' })
+    return issuances.find((exchange) => exchange.credentialIds.includes(credentialId))?.counterparty
   }
 
   /** The HAIP 1.0 report of what was sent for `request`, kept on the exchange and reported; report only. */
@@ -287,12 +320,11 @@ export function createPresentation(
     exchange: Exchange,
     request: Record<string, unknown> | undefined,
     error: PresentationErrorCode,
-    description: string,
+    description: string | undefined,
   ): Promise<SentErrorResponse> {
     if (!request) return Promise.resolve({ error, failure: 'the request could not be read: no response_uri known' })
-    return recorder.step('presentation', () =>
-      sendErrorResponse(agent, { request, error, errorDescription: asErrorDescription(description), exchange }),
-    )
+    const errorDescription = description === undefined ? undefined : asErrorDescription(description)
+    return recorder.step('presentation', () => sendErrorResponse(agent, { request, error, errorDescription, exchange }))
   }
 
   /** The failure of a resolution, as PresentationRequestError naming its exchange, once the verifier was told. */
@@ -309,11 +341,19 @@ export function createPresentation(
     }
     // A request medusa refuses by design is named, whatever the libraries made of it.
     const named = error instanceof PresentationRequestError ? undefined : responseTypeRefusal(request?.response_type)
-    const failure =
-      error instanceof PresentationRequestError
-        ? error
-        : named
-          ? withExchange(named, { response: requestUriErrorBody(uri, exchange), cause: error })
+    // A query Credo refuses outright: say which rule it breaks, rather than the validator's message.
+    const shape = refusedByDcql(error) ? dcqlShapeFindings(request) : []
+    recorder.report(...shape)
+    const failure = named
+      ? withExchange(named, { response: requestUriErrorBody(uri, exchange), cause: error })
+      : shape.length > 0
+        ? new PresentationRequestError(
+            `The DCQL query breaks ${shape.map(({ spec }) => spec).join(', ')}: ${shape.map(({ message }) => message).join('; ')}`,
+            'invalid_request',
+            { cause: error },
+          )
+        : error instanceof PresentationRequestError
+          ? error
           : new PresentationRequestError(
               `Could not resolve the authorization request: ${describeRequestFailure(error)}`,
               requestErrorCode(error, request),
@@ -358,8 +398,15 @@ export function createPresentation(
     notifyVerifier: boolean,
   ): Promise<unknown> {
     if (error instanceof NoMatchingCredentialError) {
+      // As a decline sends it, so that the verifier cannot tell a credential whose `values` differ, or none at all,
+      // from a user who refused (OpenID4VP 1.0 §15.4.1): access_denied with no description.
       const sentErrorResponse = notifyVerifier
-        ? await notify(exchange, request, error.errorCode, error.message)
+        ? await notify(
+            exchange,
+            request,
+            error.errorCode,
+            error.errorCode === 'access_denied' ? undefined : error.message,
+          )
         : undefined
       return new NoMatchingCredentialError(error.queryIds, {
         exchangeId: exchange.id,
@@ -404,7 +451,22 @@ export function createPresentation(
             } else {
               credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
             }
-            const request = await toResolvedRequest(agent.context, trust, uri, credo, post?.log)
+            const dcql = await requestDcql(agent.context, credo, options.scopes, {
+              fetch: agent.config.agentDependencies.fetch,
+              anchors: federationTrustAnchors,
+              allowInsecureHttp,
+              issuedBy,
+            })
+            const request = await toResolvedRequest(
+              agent.context,
+              trust,
+              uri,
+              answeredPayload(credo, dcql),
+              post?.log,
+              dcql,
+            )
+            // As sent: a request by scope carries no dcql_query.
+            request.raw = JSON.parse(JSON.stringify(credo.authorizationRequestPayload)) as Record<string, unknown>
             request.findings.unshift(...(post?.findings ?? []))
             markEndpoints(request)
             // Credo resolves it and fails only when presenting: no response could reach the verifier (§8.3).
@@ -415,7 +477,11 @@ export function createPresentation(
                 'invalid_client',
               )
             }
-            request.findings.push(...(await checkRequest(request, credo, exchange)))
+            request.findings.push(
+              ...(dcql?.findings ?? []),
+              ...valuesFindings(request.queries),
+              ...(await checkRequest(request, credo, exchange)),
+            )
             if (isHaipRequestUri(uri)) request.findings.push(...haipRequestFindings(request))
             if (userAgent === 'runtime') request.findings.push(browserHeadersFinding())
             recorder.report(...request.findings)

@@ -312,8 +312,8 @@ describe('presentation', () => {
       })
 
       expect(request.credentialSets).toEqual([
-        { options: [['pid-sd-jwt'], ['pid-mdoc']], required: true },
-        { options: [['pid-mdoc']], required: false },
+        { options: [['pid-sd-jwt'], ['pid-mdoc']], required: true, satisfiable: [true, true] },
+        { options: [['pid-mdoc']], required: false, satisfiable: [true] },
       ])
       expect(request.queries.map(({ id, required }) => [id, required])).toEqual([
         ['pid-sd-jwt', false],
@@ -796,18 +796,14 @@ describe('presentation', () => {
             .catch((caught: unknown) => caught)) as NoMatchingCredentialError
 
           expect(error).toBeInstanceOf(NoMatchingCredentialError)
+          // As a decline: the verifier cannot tell that the wallet holds nothing that matches (§15.4.1).
           expect(error.sentErrorResponse).toEqual({
             error: 'access_denied',
-            errorDescription: 'No credential in the wallet satisfies the query diploma',
             verifierResponse: { status: 200, body: {} },
           })
           expect(verifier.responses.map(({ payload: sent, encrypted }) => ({ sent, encrypted }))).toEqual([
             {
-              sent: {
-                error: 'access_denied',
-                error_description: 'No credential in the wallet satisfies the query diploma',
-                state: payload.state,
-              },
+              sent: { error: 'access_denied', state: payload.state },
               encrypted: responseMode === 'direct_post.jwt',
             },
           ])
