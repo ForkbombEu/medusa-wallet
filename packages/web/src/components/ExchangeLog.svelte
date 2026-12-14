@@ -9,6 +9,7 @@ import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
+import HaipReport from './HaipReport.svelte'
 import IssuerTrust from './IssuerTrust.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
@@ -172,6 +173,9 @@ function download() {
           <VerifierTrust trust={exchange.verifierTrust} />
         {/if}
         <Findings findings={findingsOf(exchange, index)} level={findingsLevel} />
+        {#if step.name === 'presentation' && exchange.profiles?.haip && index === exchange.steps.findIndex((candidate) => candidate.name === 'presentation')}
+          <HaipReport report={exchange.profiles.haip} />
+        {/if}
 
         {#if exchange.verification && (step.name === 'request' || step.name === 'presentation')}
           <p class="log-label">Decoded</p>

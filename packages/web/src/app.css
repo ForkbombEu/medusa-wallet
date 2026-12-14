@@ -280,6 +280,29 @@
   white-space: nowrap;
 }
 
+/* --- Profile report (HAIP 1.0): a rule met in the colours of a pass, one not met in those of a warning --- */
+.status-met {
+  background: var(--success-bg);
+  color: var(--success-border);
+}
+.status-met::before {
+  background: var(--success);
+}
+.status-not-met {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+.status-not-met::before {
+  background: var(--warning);
+}
+/* On a narrow screen the table scrolls sideways in its wrap rather than crushing the detail. */
+.profile-table {
+  min-width: 760px;
+}
+.profile-table td.profile-spec {
+  width: 14rem;
+}
+
 /* --- Issuances table: short columns fit their content, type and issuer share the rest --- */
 .test-table td.cell-fit {
   width: 1%;

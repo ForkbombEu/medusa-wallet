@@ -9,6 +9,7 @@ import {
   type PresentationErrorCode,
   type PresentationQuery,
   type PresentationResult,
+  type ProfileReport,
   type RequestUriPostOptions,
   type ResolvedPresentationRequest,
   type VerifierResponse,
@@ -34,6 +35,7 @@ import ClaimValue from './ClaimValue.svelte'
 import DcApiInspect from './DcApiInspect.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
+import HaipReport from './HaipReport.svelte'
 import JsonView from './JsonView.svelte'
 import PageHero from './PageHero.svelte'
 import RequestUriPost from './RequestUriPost.svelte'
@@ -72,6 +74,29 @@ const answered = $derived(presented !== undefined || declined !== undefined)
 const failedLog = $derived.by(() => {
   const exchangeId = presentationFailure(error)?.exchangeId
   return exchangeId ? links.log('verification', exchangeId) : undefined
+})
+/** The exchange of the answer, or of a failure that logged one: its HAIP 1.0 report, once read from the log. */
+const answeredExchange = $derived(
+  presented?.exchangeId ?? declined?.exchangeId ?? presentationFailure(error)?.exchangeId,
+)
+let haip = $state.raw<ProfileReport | undefined>()
+
+$effect(() => {
+  const exchangeId = answeredExchange
+  let current = true
+  haip = undefined
+  if (!exchangeId) return
+  getWallet()
+    .then((wallet) => wallet.exchanges.get(exchangeId))
+    .then((exchange) => {
+      if (current) haip = exchange?.profiles?.haip
+    })
+    .catch(() => {
+      // The report is extra: a log that cannot be read leaves the answer as it is.
+    })
+  return () => {
+    current = false
+  }
 })
 
 function reset() {
@@ -568,6 +593,10 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
           </p>
           {@render answer(declined.verifierResponse, declined.redirectUri, declined.exchangeId)}
         </Alert>
+      {/if}
+
+      {#if haip}
+        <HaipReport report={haip} />
       {/if}
     </div>
   </section>
