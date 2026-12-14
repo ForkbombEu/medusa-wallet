@@ -330,6 +330,14 @@ export function createPresentation(
           const resolved = await recorder.step('request', async () => {
             const credo = await holder.resolveOpenId4VpAuthorizationRequest(uri)
             const request = await toResolvedRequest(agent.context, trust, uri, credo)
+            // Credo resolves it and fails only when presenting: no response could reach the verifier (§8.3).
+            const clientMetadata = (credo.authorizationRequestPayload as Record<string, unknown>).client_metadata
+            if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, clientMetadata)) {
+              throw new PresentationRequestError(
+                'The request gives no key to encrypt a direct_post.jwt response to: client_metadata.jwks has no ECDH-ES key',
+                'invalid_client',
+              )
+            }
             request.findings.push(...(await checkRequest(request, credo, exchange)))
             recorder.report(...request.findings)
             return request

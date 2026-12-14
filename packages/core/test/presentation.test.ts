@@ -425,6 +425,23 @@ describe('presentation', () => {
       await expectRefused(await byValue({ client_id: 'x509_hash:not-the-hash' }), 'invalid_client')
     })
 
+    it('refuses a direct_post.jwt request whose client_metadata gives no key to encrypt to as invalid_client', async () => {
+      const { uri, payload } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'by_value',
+        responseMode: 'direct_post.jwt',
+      })
+      const { jwks: _, ...withoutKeys } = payload.client_metadata as Record<string, unknown>
+      const { uri: bare } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'by_value',
+        responseMode: 'direct_post.jwt',
+        parameters: { client_metadata: withoutKeys },
+      })
+      expect(uri).not.toBe(bare)
+      await expectRefused(bare, 'invalid_client', /no key to encrypt a direct_post\.jwt response to/)
+    })
+
     it('refuses a redirect_uri client id that is not the response_uri as invalid_client', async () => {
       const { uri } = await verifier.request({
         dcqlQuery: FAKE_SD_JWT_PID_QUERY,
