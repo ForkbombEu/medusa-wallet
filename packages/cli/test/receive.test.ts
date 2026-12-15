@@ -259,7 +259,6 @@ describe('--trust-anchor', () => {
     await writeFile(jwksFile, JSON.stringify({ keys: [{ kty: 'EC', kid: 'k', crv: 'P-256', x: 'x', y: 'y', d: 'd' }] }))
     const result = await runCli(['--trust-anchor', `https://anchor.medusa.test=${jwksFile}`, 'credentials', 'list'], {
       MEDUSA_WALLET_DIR: dir,
-      MEDUSA_WALLET_KEY: 'secret',
     })
     expect(result.code).toBe(2)
     expect(result.stderr).toBe(
@@ -270,7 +269,6 @@ describe('--trust-anchor', () => {
   it('opens the wallet with a configured anchor', async () => {
     const result = await runCli(['--trust-anchor', `https://anchor.medusa.test=${jwksFile}`, 'credentials', 'list'], {
       MEDUSA_WALLET_DIR: dir,
-      MEDUSA_WALLET_KEY: 'secret',
     })
     expect(result).toEqual({ code: 0, stdout: '[]\n', stderr: '' })
   })
@@ -291,7 +289,7 @@ describe('pending authorization', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-pending-test-'))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    env = { MEDUSA_WALLET_DIR: dir }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })

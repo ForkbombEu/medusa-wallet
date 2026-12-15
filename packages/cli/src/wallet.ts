@@ -166,8 +166,6 @@ export async function withWallet<T>(
   flags: WalletFlags,
   use: (wallet: Wallet, run: WalletRun) => Promise<T>,
 ): Promise<T> {
-  const key = io.env.MEDUSA_WALLET_KEY
-  if (!key) throw new UsageError('MEDUSA_WALLET_KEY must be set to the wallet encryption key')
   const allowInsecureHttp = flags.insecureHttp ?? false
   const { config, file } = await loadConfig(io, flags, { allowInsecureHttp })
   if (file !== undefined) io.stderr(configNote(file))

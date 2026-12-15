@@ -21,7 +21,7 @@ describe('cli commands', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-test-'))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    env = { MEDUSA_WALLET_DIR: dir }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -31,11 +31,12 @@ describe('cli commands', () => {
     expect(await runCli(['credentials', 'list'], env)).toEqual({ code: 0, stdout: '[]\n', stderr: '' })
   })
 
-  it('requires the wallet key from the environment', async () => {
-    const result = await runCli(['credentials', 'list'], { MEDUSA_WALLET_DIR: dir })
-
-    expect(result.code).toBe(2)
-    expect(result.stderr).toContain('MEDUSA_WALLET_KEY')
+  it('needs no wallet key: the store is in clear, and a leftover MEDUSA_WALLET_KEY is ignored', async () => {
+    expect(await runCli(['credentials', 'list'], { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'old' })).toEqual({
+      code: 0,
+      stdout: '[]\n',
+      stderr: '',
+    })
   })
 
   it('reports an unresolvable offer as an operation failure', async () => {

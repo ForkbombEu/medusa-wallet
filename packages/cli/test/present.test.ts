@@ -477,7 +477,7 @@ describe('present against core', () => {
 })
 
 describe('present command line', () => {
-  // Usage errors stop before the wallet opens: no MEDUSA_WALLET_KEY needed.
+  // Usage errors stop before the wallet opens: no wallet directory needed.
   const env = {}
 
   it.each<[string, string[], RegExp]>([

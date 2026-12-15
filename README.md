@@ -96,7 +96,7 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 ## CLI examples
 
-Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` unless `MEDUSA_WALLET_DIR` or `--wallet-dir` says otherwise. Full reference: [docs/cli.md](docs/cli.md).
+There is no wallet key: the store is in clear, since this is a test wallet. The wallet lives in `~/.medusa-wallet/wallet.db` unless `MEDUSA_WALLET_DIR` or `--wallet-dir` says otherwise. Full reference: [docs/cli.md](docs/cli.md).
 
 | Function                               | Example                                                                                   |
 | -------------------------------------- | ----------------------------------------------------------------------------------------- |
