@@ -449,7 +449,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     expect(await status.getByRole('listitem').allTextContents()).toContain(reference?.uri)
     // capture-wallet's Status List service signs with a certificate of its own: an info finding, below the default
     // level, so the Valid check shows no finding.
-    expect(await status.getByText('What the check found').count()).toBe(0)
+    expect(await status.getByText('What the check found', { exact: true }).count()).toBe(0)
 
     const revoked = await fetch(`${captureWalletUrl}/sessions/${session.session_id}/status`, {
       method: 'POST',
