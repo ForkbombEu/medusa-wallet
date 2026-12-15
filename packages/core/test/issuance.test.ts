@@ -40,7 +40,7 @@ describe('issuance', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-issuance-test-'))
-    wallet = await openWallet({ platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' }) })
+    wallet = await openWallet({ platform: nodePlatform({ path: join(dir, 'wallet.db') }) })
   })
   afterEach(async () => {
     await wallet.close()

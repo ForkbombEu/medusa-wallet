@@ -9,7 +9,7 @@ packages/cli  ──depends on──▶  packages/core  ──wraps──▶  Cr
  commander adapter               domain + flows             protocol
       │
       └──depends on──▶  packages/node
-                         WalletPlatform: Askar SQLite storage + keys
+                         WalletPlatform: node:sqlite storage + node:crypto keys
 
 packages/web  ──depends on──▶  packages/core
  Svelte + Vite, static      └──depends on──▶  packages/browser
@@ -17,7 +17,7 @@ packages/web  ──depends on──▶  packages/core
 ```
 
 - **core** owns wallet state (keys, credentials), the protocol flows, and the domain types frontends see. It takes configuration as arguments, returns data, and throws typed errors. It reads no environment, prints nothing, and does no argument parsing.
-- **node** builds the Node.js `WalletPlatform`: `nodePlatform({ path, key })` gives an encrypted Askar SQLite store holding records and keys, plus `@credo-ts/node`'s runtime dependencies. It depends on Credo only, not on core.
+- **node** builds the Node.js `WalletPlatform`: `nodePlatform({ path })` gives one SQLite file, opened with Node.js's built-in `node:sqlite` (no native addon), holding records and private keys in clear: a `records` table (type, id, the record as Credo serialises it, its tags as JSON) queried by matching tags in JavaScript, as the browser platform does, and a `keys` table of private JWKs that `@credo-ts/node`'s `NodeKeyManagementService` signs, verifies and agrees keys with through `node:crypto` (P-256 ES256 and ECDH-ES included). A file Askar made, which medusa used before, is refused with a message to use a new wallet directory: it is not migrated. It also gives `@credo-ts/node`'s runtime dependencies. It depends on Credo only, not on core.
 - **browser** builds the browser `WalletPlatform`: `browserPlatform({ name?, proxyUrl? })` gives an IndexedDB store holding records (in clear) and P-256 WebCrypto keys kept as non-extractable ECDSA and ECDH handles (ES256 signatures, and the ECDH-ES with AES-GCM Credo encrypts a `direct_post.jwt` response with; each key is generated extractable, read once into both handles, and only those are kept, since WebCrypto binds a key to one algorithm and Credo does not say what a key is for; a deliberate trade-off of a test wallet, needed for `direct_post.jwt` in the browser, see `SPECS.md`), plus a `fetch` that routes cross-origin http(s) requests through a CORS proxy when `proxyUrl` is set. It depends on Credo only, not on core, and imports no `node:*` module (Biome enforces it).
 - **web** is the client-only frontend for browsers: Svelte 5 screens (home with issuances and verifications, receive, verify, credential, issuance, exchange log, settings) over `openWallet({ platform: browserPlatform({ proxyUrl }) })`. It imports only core and browser (Biome enforces it), reaches the wallet through a `GetWallet` function that tests stub, and has no backend: every issuer request goes from the page, through the configured CORS proxy; only the login of the authorization code flow is a top-level navigation to the issuer, which returns to the app's `callback` page. See `docs/web.md`.
 - **cli** turns argv and environment into core calls and renders the results: JSON on stdout, diagnostics on stderr, non-zero exit codes on failure.
@@ -141,7 +141,7 @@ OpenID4VP 1.0 with DCQL, `wallet.presentation` (`presentation/presentation.ts`, 
 - **Storage.** Exchanges are Credo generic records tagged `medusa: exchange` and `kind`, so they live in whatever store the platform provides, with no platform code. A failure to store the log never replaces the flow's own result or error.
 - **Deletion.** Deleting a credential (`credentials.delete`) also deletes the log of every issuance that stored it; `credentials.deleteAll` deletes every credential and every issuance log, those that stored no credential included. Both keep `notification` exchanges, the logs of telling issuers about the deletion, `status` exchanges, the logs of status checks, and `verification` exchanges, the logs of presentations. Deleting an exchange (`exchanges.delete`, `exchanges.deleteAll`) leaves its credentials in place. The CLI and the web app both delete through these, so they follow one rule.
 - **Encrypted messages.** A credential request or response encrypted as a JWE (see Credential request and response encryption), or a `direct_post.jwt` Authorization Response, is kept as sent, with the JSON medusa encrypted or decrypted in `plaintext` beside its `body`.
-- **In clear.** medusa is a test wallet: the log keeps every header and body verbatim, `Authorization` and `DPoP` headers, access tokens, authorization codes, PKCE verifiers and the credentials themselves. It is as protected as the wallet store (encrypted with the wallet key on Node.js) and readable by anyone holding the wallet; delete exchanges you do not want to keep.
+- **In clear.** medusa is a test wallet: the log keeps every header and body verbatim, `Authorization` and `DPoP` headers, access tokens, authorization codes, PKCE verifiers and the credentials themselves. It is as protected as the wallet store, which is in clear on both platforms, and readable by anyone holding the wallet; delete exchanges you do not want to keep.
 
 ## Findings and strict mode
 

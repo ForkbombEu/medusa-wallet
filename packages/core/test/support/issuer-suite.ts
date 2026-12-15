@@ -72,7 +72,7 @@ export function useNodeWallet(): () => Wallet {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-e2e-'))
     wallet = await openWallet({
-      platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
+      platform: nodePlatform({ path: join(dir, 'wallet.db') }),
       allowInsecureHttp,
       federationTrustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
     })
