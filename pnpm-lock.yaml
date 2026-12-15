@@ -57,6 +57,10 @@ importers:
       commander:
         specifier: 15.1.0
         version: 15.1.0
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   packages/config: {}
 

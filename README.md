@@ -26,13 +26,27 @@ Main functionalities:
   - `@medusa-wallet/web`: the web wallet, a static Svelte 5 + Vite app over core and the browser platform, with no backend.
 - **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management; core also uses **`@openid4vc/openid4vp`** 0.6.0, the library under Credo's OpenID4VP holder, for the Authorization Error Responses Credo does not send. On Node.js, storage is `node:sqlite` and keys go through `@credo-ts/node`'s `node:crypto` key management; IndexedDB and WebCrypto do in browsers.
 - **Svelte 5** and **Vite** for the web wallet, **Shiki** (JSON only, lazy) for its JSON view, **Testing Library** + jsdom for its component tests, **svelte-check** and stylelint for its lint;
-- **commander** for the CLI, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
+- **commander** for the CLI, **esbuild** and Node.js single executable applications (SEA) to ship it as one file, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
 
 See [SPECS.md](SPECS.md) for the full specification, [STANDARDS.md](STANDARDS.md) for the standards targeted, and [docs/](docs/) for architecture and testing guides.
 
 ## How to run
 
-Requires [mise](https://mise.jdx.dev), which installs Node.js, pnpm and Task.
+### Install the CLI
+
+Each release on GitHub ([Releases](https://github.com/ForkbombEu/medusa-wallet/releases)) carries the CLI as one self-contained executable for Linux, `medusa-wallet-linux-x64` and `medusa-wallet-linux-arm64` (Node.js is inside; nothing else to install), with `SHA256SUMS`:
+
+```sh
+curl -LO https://github.com/ForkbombEu/medusa-wallet/releases/latest/download/medusa-wallet-linux-x64
+chmod +x medusa-wallet-linux-x64
+./medusa-wallet-linux-x64 --help
+```
+
+Cutting a release: [docs/release.md](docs/release.md).
+
+### From source
+
+Requires [mise](https://mise.jdx.dev), which installs Node.js, pnpm, Task and the GitHub CLI.
 
 ```sh
 mise install
@@ -41,6 +55,7 @@ task run -- --help        # run the CLI from source
 task lint && task test    # validate
 task build                # emit packages/*/dist and the static web app
 task web                  # web wallet dev server on http://localhost:5173
+task sea                  # the CLI as one executable, packages/cli/dist/sea/medusa-wallet-<os>-<arch>
 ```
 
 E2E tests run against capture-wallet; the per-issuer suite tests every issuer × configuration × flow it publishes:
@@ -58,7 +73,7 @@ docker run --rm -p 8080:8080 medusa-web   # http://localhost:8080
 
 Deploying it on Coolify, and the redirect URI and CORS proxy it depends on: [docs/deploy-coolify.md](docs/deploy-coolify.md).
 
-GitHub Actions (`.github/workflows/ci.yml`) runs lint, the build, unit tests and e2e on every pull request and on every push to `main`.
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, the build, unit tests and e2e on every pull request and on every push to `main`. `.github/workflows/release.yml` builds and publishes the CLI executables when a `vX.Y.Z` tag is pushed (`task release VERSION=x.y.z`), and dry-runs the build on pull requests that touch it.
 
 ## Quick GUI guide
 

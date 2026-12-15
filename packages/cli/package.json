@@ -17,10 +17,16 @@
   "files": [
     "dist"
   ],
+  "scripts": {
+    "sea": "tsx scripts/sea.ts"
+  },
   "dependencies": {
     "@medusa-wallet/config": "workspace:*",
     "@medusa-wallet/core": "workspace:*",
     "@medusa-wallet/node": "workspace:*",
     "commander": "15.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
