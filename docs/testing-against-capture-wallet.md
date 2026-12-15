@@ -1,14 +1,14 @@
 # Testing against capture-wallet
 
-[capture-wallet](https://capture-wallet.credimi.io) ([source](https://github.com/ForkbombEu/credimi-capture-wallet)) is medusa's reference counterparty. Despite the name it is **not a wallet**: it is a stateful OpenID4VCI 1.0 issuer and OpenID4VP 1.0 verifier that records what the wallet sent, for conformance testing. No PID is needed beforehand; it issues the Credimi Demo PID itself.
+[capture-wallet](https://test-issuer-verifier.credimi.io) ([source](https://github.com/ForkbombEu/credimi-capture-wallet)) is medusa's reference counterparty. Despite the name it is **not a wallet**: it is a stateful OpenID4VCI 1.0 issuer and OpenID4VP 1.0 verifier that records what the wallet sent, for conformance testing. No PID is needed beforehand; it issues the Credimi Demo PID itself.
 
 ## Pointing medusa at it
 
-E2E tests read `CAPTURE_WALLET_URL` and are skipped when it is unset. CI sets it to the hosted instance, so every pull request and every push to `main` runs the e2e suite against `https://capture-wallet.credimi.io`.
+E2E tests read `CAPTURE_WALLET_URL` and are skipped when it is unset. CI sets it to the hosted instance, so every pull request and every push to `main` runs the e2e suite against `https://test-issuer-verifier.credimi.io`.
 
 ```sh
 # hosted
-CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm test:e2e
+CAPTURE_WALLET_URL=https://test-issuer-verifier.credimi.io pnpm test:e2e
 
 # local (in a credimi-capture-wallet checkout)
 pnpm install && cp env.example .env
@@ -35,7 +35,7 @@ curl -s "$CAPTURE_WALLET_URL/sessions/<session_id>/events"   # what medusa sent
 - List the credential configuration IDs from `$CAPTURE_WALLET_URL/.well-known/openid-credential-issuer/issuers/<issuer_configuration_id>`. A configuration must belong to the selected issuer.
 - `flow` defaults to `authorization_code`. It requires PAR, PKCE S256 and DPoP. Its authorization server **auto-approves** valid requests: the authorization URL redirects through a chained fake OAuth server and back to the wallet's `redirect_uri` with a code, setting no cookies, so medusa completes it headless (`issuance.receiveWithAuthorization`). Any `client_id` and `redirect_uri` are accepted; medusa defaults to `medusa-wallet` and `https://medusa-wallet.invalid/callback`.
 - `credential_offer_mode: "credential_offer_uri"` makes the deeplink carry a URI to fetch instead of the embedded offer. Test both modes.
-- Presentation sessions: `POST /openid4vp/sessions` with `dcql_query` (always send one: the default asks for an SD-JWT VC and an mdoc PID together), `response_mode` (`direct_post`, `direct_post.jwt` by default), `request_delivery` (`by_reference` by default, `by_value`, `plain`), `request_uri_method` (`get`, `post`), `client_id_scheme` (`x509_hash` by default, `x509_san_dns`, `decentralized_identifier`, `verifier_attestation`, `redirect_uri` with `plain` only) and `transaction_data`; hand its `deeplink` to medusa. `GET /openid4vp/sessions/<id>` then has `status` (`presentation_validated` or `presentation_invalid`) and `checks` (`presentation_valid`, `vp_token_format_valid`, `nonce_verified`, `holder_binding_verified`, `dcql_query_matched`, `transaction_data_verified`, `errors`), `observed.wallet_response` the form medusa POSTed (decrypted in `raw.presentation_response_decrypted` for `direct_post.jwt`), and `/openid4vp/sessions/<id>/events` the evidence; `GET /openid4vp/client-identifiers` lists the verifier's client id under each prefix. The hosted certificate has no DNS name, so it lists no `x509_san_dns` (2026-12-11). In tests: `createPresentationSession`, `getPresentationSession`, `getPresentationEvents`, `listClientIdentifiers`, and the PID queries `SD_JWT_PID_DCQL` and `MDOC_PID_DCQL` (`packages/core/test/support/capture-wallet.ts`); offline, `FakeVerifier` (`packages/core/test/support/fake-verifier.ts`).
+- Presentation sessions: `POST /openid4vp/sessions` with `dcql_query` (always send one: the default asks for an SD-JWT VC and an mdoc PID together), `response_mode` (`direct_post`, `direct_post.jwt` by default), `request_delivery` (`by_reference` by default, `by_value`, `plain`), `request_uri_method` (`get`, `post`), `client_id_scheme` (`x509_hash` by default, `x509_san_dns`, `decentralized_identifier`, `verifier_attestation`, `redirect_uri` with `plain` only) and `transaction_data`; hand its `deeplink` to medusa. `GET /openid4vp/sessions/<id>` then has `status` (`presentation_validated` or `presentation_invalid`) and `checks` (`presentation_valid`, `vp_token_format_valid`, `nonce_verified`, `holder_binding_verified`, `dcql_query_matched`, `transaction_data_verified`, `errors`), `observed.wallet_response` the form medusa POSTed (decrypted in `raw.presentation_response_decrypted` for `direct_post.jwt`), and `/openid4vp/sessions/<id>/events` the evidence; `GET /openid4vp/client-identifiers` lists the verifier's client id under each prefix. The hosted certificate has no DNS name, so it lists no `x509_san_dns` (2026-12-15). In tests: `createPresentationSession`, `getPresentationSession`, `getPresentationEvents`, `listClientIdentifiers`, and the PID queries `SD_JWT_PID_DCQL` and `MDOC_PID_DCQL` (`packages/core/test/support/capture-wallet.ts`); offline, `FakeVerifier` (`packages/core/test/support/fake-verifier.ts`).
 - The full API reference is at `$CAPTURE_WALLET_URL/docs`.
 
 ## Issuers and what they demand
@@ -70,7 +70,7 @@ On each representative configuration (see Session options), on the Node.js and t
 `unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name. The skip list doubles as the backlog:
 
 ```sh
-CAPTURE_WALLET_URL=https://capture-wallet.credimi.io pnpm vitest run --project e2e --reporter=verbose packages/core
+CAPTURE_WALLET_URL=https://test-issuer-verifier.credimi.io pnpm vitest run --project e2e --reporter=verbose packages/core
 # ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via pre_authorized_code
 # ✓ … urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required via authorization_code
 ```
@@ -152,24 +152,25 @@ A run's wall time is set by the slowest files and the four-worker cap. Running i
 
 `packages/core/test/verifiers.e2e.test.ts` presents to capture-wallet's OpenID4VP verifier. It opens one wallet for the file, receives a PID from the `eu-pid-jwt-proof-only` issuer in both formats (`urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof` as `dc+sd-jwt`, `urn:eu.europa.ec.eudi:pid:1.mdoc.jwt-proof` as `mso_mdoc`), then creates one presentation session per cell, asking for the PID's names and birth date (`SD_JWT_PID_DCQL`, `MDOC_PID_DCQL`), and presents with the default choice. A cell passes when medusa's presentation is accepted (HTTP 200, a succeeded `verification` exchange) and the session reads `status: presentation_validated` with every check `true` (`transaction_data_verified` `null` when the request had none) and no error. Its tests run one at a time.
 
-| Format      | Response mode                    | Delivery                   | Client id prefix                     | Result (hosted, 2026-12-11)                                                                                                 |
+| Format      | Response mode                    | Delivery                   | Client id prefix                     | Result (hosted, 2026-12-15)                                                                                                 |
 | ----------- | -------------------------------- | -------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | both        | `direct_post`, `direct_post.jwt` | `by_value`                 | `x509_hash`                          | pass                                                                                                                        |
 | both        | `direct_post`, `direct_post.jwt` | `by_value`                 | `decentralized_identifier`           | pass                                                                                                                        |
 | both        | `direct_post`, `direct_post.jwt` | `by_reference`             | `x509_hash`                          | pass                                                                                                                        |
 | both        | `direct_post`, `direct_post.jwt` | `by_reference`             | `decentralized_identifier`           | pass                                                                                                                        |
 | both        | `direct_post`, `direct_post.jwt` | `by_value`, `by_reference` | `x509_san_dns`                       | fails on the verifier's side: creating the session answers HTTP 500, the hosted certificate has no dNSName SAN              |
-| both        | `direct_post`, `direct_post.jwt` | `plain`                    | `redirect_uri`                       | fails on the verifier's side: it checks the presentation against a nonce it did not deliver (below)                         |
+| both        | `direct_post`, `direct_post.jwt` | `plain`                    | `redirect_uri`                       | pass                                                                                                                        |
 | `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`             | `x509_hash`, with `transaction_data` | pass, `transaction_data_verified: true`                                                                                     |
 | `dc+sd-jwt` | `direct_post`, `direct_post.jwt` | `by_reference`             | `x509_hash`, declined                | pass: the verifier answers 200, records `presentation_invalid` and `access_denied` in `raw.presentation_response_decrypted` |
 | `dc+sd-jwt` | `direct_post.jwt`                | `by_reference`             | `x509_hash`, no match                | pass: with `notifyVerifier`, the verifier records `access_denied`                                                           |
 
 On the browser platform (WebCrypto keys, `browserPlatform` over fake-indexeddb, no proxy), the file presents an SD-JWT VC and an mdoc and declines by `direct_post.jwt`, `by_reference`, `x509_hash`: all pass.
 
-The two verifier-side failures are tests of their own that assert exactly how the verifier fails, so they turn red the day capture-wallet is fixed; then move them back to the passing cells.
+The verifier-side failure is a test of its own that asserts exactly how the verifier fails, so it turns red the day capture-wallet is fixed; then move it back to the passing cells.
 
 - `x509_san_dns`: Credo's verifier refuses to sign a request whose client id is not a dNSName SAN of the certificate: `POST /openid4vp/sessions` answers `HTTP 500 {"error":"internal_error","message":"... there are no SAN-DNS names"}`. Against the fake verifier, whose certificate has one, medusa presents under `x509_san_dns` (`packages/core/test/presentation.test.ts`).
-- Plain `redirect_uri`: capture-wallet delivers the request with a nonce of its own (a UUID, `src/openid4vp/authorization-request.ts`, put in by `src/openid4vp/request-construction.ts`), while the Credo verification session behind an unsigned request keeps the nonce Credo generated; signed requests are not affected, since Credo verifies against the Request Object capture-wallet signs. medusa's KB-JWT carries the delivered nonce, and the session's `checks.errors` read `Verify Error: Invalid Nonce` for the SD-JWT VC, `Unable to verify deviceAuth signature` for the mdoc, whose SessionTranscript holds the nonce.
+
+Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered the request with a nonce of its own while the Credo verification session behind an unsigned request kept the nonce Credo generated, so the session's `checks.errors` read `Verify Error: Invalid Nonce` (SD-JWT VC) and `Unable to verify deviceAuth signature` (mdoc).
 
 ## Writing an e2e test
 

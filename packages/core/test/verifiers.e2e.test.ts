@@ -58,11 +58,6 @@ const KNOWN_VERIFIER_FAILURES: Partial<Record<Scheme, string>> = {
   // The hosted verifier certificate has a URI SAN and no dNSName SAN (`/openid4vp/client-identifiers` lists no
   // x509_san_dns): creating the session fails in Credo's verifier, `HTTP 500 ... there are no SAN-DNS names`.
   x509_san_dns: 'the hosted verifier certificate has no dNSName SAN',
-  // An unsigned request is delivered with the nonce capture-wallet sets (`authorization-request.ts`,
-  // `request-construction.ts`), while the Credo verification session behind it keeps the nonce Credo generated:
-  // the verifier checks the presentation against a nonce it never sent ("Invalid Nonce" for SD-JWT VC, a device
-  // signature that does not verify for mdoc, whose SessionTranscript holds the nonce).
-  redirect_uri: 'the verifier checks an unsigned request against a nonce it did not deliver',
 }
 
 const allChecksPass = (session: PresentationSession, transactionData: boolean) => {
@@ -163,27 +158,6 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         if (scheme === 'x509_san_dns') {
           it(`${name}: fails on the verifier's side, ${failure}`, async () => {
             await expect(createPresentationSession(options)).rejects.toThrow(/HTTP 500 .*no SAN-DNS names/)
-          })
-          continue
-        }
-        if (scheme === 'redirect_uri') {
-          it(`${name}: fails on the verifier's side, ${failure}`, async () => {
-            const session = await createPresentationSession(options)
-            const request = await wallet.presentation.resolveRequest(session.deeplink)
-            // medusa answers the nonce the verifier delivered...
-            expect(request.nonce).toBe(session.authorization_request?.nonce)
-            const error = await wallet.presentation.present(request).catch((caught: unknown) => caught)
-            // ...and the verifier checks it against another one.
-            expect(error).toBeInstanceOf(PresentationError)
-            expect((error as PresentationError).response).toMatchObject({
-              status: 400,
-              body: { error: 'invalid_presentation' },
-            })
-            const recorded = await getPresentationSession(session.session_id)
-            expect(recorded.status).toBe('presentation_invalid')
-            expect(recorded.checks?.errors).toEqual([
-              expect.stringMatching(format === 'dc+sd-jwt' ? /Invalid Nonce/ : /Unable to verify deviceAuth signature/),
-            ])
           })
           continue
         }
