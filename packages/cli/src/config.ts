@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'
+import defaults from '@medusa-wallet/config/defaults.json' with { type: 'json' }
 import {
   type FederationTrustAnchor,
   FINDING_SEVERITIES,
@@ -163,7 +163,5 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
   return { federation, web, findings, strict, presentation }
 }
 
-const require = createRequire(import.meta.url)
-
 /** The defaults, from `@medusa-wallet/config`: the Credimi test federation, checked. */
-export const DEFAULT_CONFIG: Config = parseConfig(require('@medusa-wallet/config/defaults.json'), undefined)
+export const DEFAULT_CONFIG: Config = parseConfig(defaults, undefined)

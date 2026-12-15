@@ -132,7 +132,7 @@ describe('config file', () => {
     file = join(dir, 'user.json')
     jwksFile = join(dir, 'jwks.json')
     await writeFile(jwksFile, JSON.stringify(other.jwks))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    env = { MEDUSA_WALLET_DIR: dir }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })

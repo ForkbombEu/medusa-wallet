@@ -43,7 +43,7 @@ describe('federation anchors from the flags', () => {
   })
 
   it('opens the wallet with --no-federation, and refuses it with --trust-anchor as a usage error', async () => {
-    const env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    const env = { MEDUSA_WALLET_DIR: dir }
     expect(await runCli(['--no-federation', 'credentials', 'list'], env)).toEqual({
       code: 0,
       stdout: '[]\n',

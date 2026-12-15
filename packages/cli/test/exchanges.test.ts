@@ -28,7 +28,7 @@ describe('exchanges', { timeout: 20_000 }, () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-exchanges-'))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    env = { MEDUSA_WALLET_DIR: dir }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })

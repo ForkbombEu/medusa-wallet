@@ -1,6 +1,7 @@
-import { createRequire } from 'node:module'
 import { formatFinding, IssuanceError, MedusaError, StatusCheckError, StrictModeError } from '@medusa-wallet/core'
+import corePkg from '@medusa-wallet/core/package.json' with { type: 'json' }
 import { Command, CommanderError } from 'commander'
+import pkg from '../package.json' with { type: 'json' }
 import { banner } from './banner.js'
 import { registerCredentials } from './commands/credentials.js'
 import { registerExchanges } from './commands/exchanges.js'
@@ -12,10 +13,6 @@ import { DEFAULT_CONFIG } from './config.js'
 import { type Io, processIo } from './io.js'
 import { errorLine, presentationFailureDetail, toJson } from './output.js'
 import { UsageError } from './wallet.js'
-
-const require = createRequire(import.meta.url)
-const pkg = require('../package.json') as { version: string }
-const corePkg = require('@medusa-wallet/core/package.json') as { version: string }
 
 export function createProgram(io: Io = processIo): Command {
   const program = new Command()

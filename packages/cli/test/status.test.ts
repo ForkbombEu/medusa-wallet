@@ -58,7 +58,7 @@ describe('credentials status', { timeout: 20_000 }, () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-status-test-'))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'secret' }
+    env = { MEDUSA_WALLET_DIR: dir }
     server = createServer((request, response) => {
       if (request.url === '/aggregation') {
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status_lists: [uri] }))

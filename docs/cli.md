@@ -7,13 +7,12 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 - Results go to **stdout** as JSON (`credentials show --raw` prints the raw credential). mdoc byte values are rendered as base64url.
 - Errors go to **stderr** as `error: <ErrorName>: <message>`, followed by `(exchanges show <id>)` when an exchange logged the failure; a presentation failure puts its OpenID4VP 1.0 §8.5 error code after the name, `error: <ErrorName> [<code>]: <message>`. Issuer error bodies follow as JSON under `response`; presentation failures add a JSON object with `errorCode`, `response` and `sentErrorResponse` (see Presenting).
 - Findings (what medusa noticed about an issuer, a verifier or a status list; see `STANDARDS.md`, Findings and strict mode) go to **stderr**, one line each, `<severity>: <area>: <message> [<code>] (<spec>)`, e.g. `error: status: the Status List Token expired at … [status.list_expired] (draft-ietf-oauth-status-list-16 §8.3)`, for those from the config's `findings.level` up (default `warning`: warnings and errors). A finding line never changes the exit code by itself: without strict mode an `error` finding is a report, and the exit code stays `0`. Every finding is in the exchange log whatever the level (`exchanges show <id>`, `findings`).
-- Exit codes: `0` success, `1` the operation failed (issuer or verifier rejected, credential not found, ...), `2` usage error (bad arguments, missing `MEDUSA_WALLET_KEY`).
+- Exit codes: `0` success, `1` the operation failed (issuer or verifier rejected, credential not found, ...), `2` usage error (bad arguments, an unreadable config or trust anchor file).
 
 ## Configuration
 
 | Setting            | Source                                                                                 | Default                                 |
 | ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------- |
-| Wallet key         | `MEDUSA_WALLET_KEY` (environment only)                                                 | required                                |
 | Wallet directory   | `--wallet-dir <dir>` or `MEDUSA_WALLET_DIR`                                            | `~/.medusa-wallet`                      |
 | Plain-http issuers | `--insecure-http`                                                                      | off                                     |
 | Config file        | `--config-file <file>`, `MEDUSA_WALLET_CONFIG` or `<wallet-dir>/config.json`           | none: `packages/config/defaults.json`   |
@@ -24,7 +23,7 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Strict areas       | config `strict.areas` (`status`, `trust`, `issuance`, `presentation`)                  | `status`                                |
 | `request_uri` POST | config `presentation.requestUriPost` (`walletMetadata`, `walletNonce`, `encryption`)   | all sent                                |
 
-The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
+The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on first use, in clear: there is no wallet key (`MEDUSA_WALLET_KEY` is no longer read). A `wallet.db` made by an earlier medusa, which encrypted it with Askar, is refused with a message to use a new wallet directory; it is not migrated. `--version` prints the CLI's version and core's, read at build time. Issuer X.509 chains are trusted as presented (see `docs/architecture.md`, Trust).
 
 ### Config file
 

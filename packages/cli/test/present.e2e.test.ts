@@ -33,7 +33,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-cli-e2e-'))
-    env = { MEDUSA_WALLET_DIR: dir, MEDUSA_WALLET_KEY: 'e2e' }
+    env = { MEDUSA_WALLET_DIR: dir }
   })
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true })
