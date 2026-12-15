@@ -14,7 +14,7 @@ Main functionalities:
 - an exchange log: every request medusa sends to an issuer or a verifier and every answer, headers and bodies included, kept in the wallet per flow and grouped in steps (offer, federation, authorization, issuance, storage, notification, status; request and presentation for a verifier), also when the flow fails (`wallet.exchanges` in core, `exchanges` in the CLI). A verification also keeps the whole interaction decoded: the Request Object, verifier and trust, `client_metadata` and DCQL query, why each credential matched or not, the presentation sent with its disclosures and key binding, `transaction_data` hashes, the response encryption, any Error Response and its OpenID4VP error code, and the verifier's answer. It is stored in clear inside the wallet, tokens and credentials included;
 - a web wallet, a client-only Svelte app: paste an offer and receive it, with the pre-authorized code flow or the authorization code flow (the issuer's login in the same tab, back to `/callback`), browse what was received and read the log of every issuance, failed ones included, in the browser (see [docs/web.md](docs/web.md));
 - presenting credentials over OpenID4VP 1.0 with DCQL (`wallet.presentation` in core): resolve a verifier's request (plain, signed by value or by reference; `x509_san_dns`, `x509_hash`, `decentralized_identifier` or `redirect_uri`), see who asks, whether the trust policy trusts them (report only) and which credentials match each query, then present an SD-JWT VC or an mdoc with the claims chosen (`direct_post` or `direct_post.jwt`, `transaction_data` for SD-JWT VC), or decline with an OpenID4VP error response; on request, a failure is reported to the verifier too;
-- automated runs against [capture-wallet](https://capture-wallet.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
+- automated runs against [capture-wallet](https://test-issuer-verifier.credimi.io), Credimi's test issuer and verifier: the e2e suite discovers every published issuer and credential configuration and tests each one, skipping what medusa does not support yet with the reason.
 
 ## Technical specs
 
@@ -46,7 +46,7 @@ task web                  # web wallet dev server on http://localhost:5173
 E2E tests run against capture-wallet; the per-issuer suite tests every issuer × configuration × flow it publishes:
 
 ```sh
-CAPTURE_WALLET_URL=https://capture-wallet.credimi.io task test:e2e
+CAPTURE_WALLET_URL=https://test-issuer-verifier.credimi.io task test:e2e
 ```
 
 The root `Dockerfile` builds the web wallet into an nginx image (non-root, port 8080, `/healthz`):
@@ -126,7 +126,7 @@ Set `MEDUSA_WALLET_KEY` first. The wallet lives in `~/.medusa-wallet/wallet.db` 
 Try it against capture-wallet:
 
 ```sh
-OFFER=$(curl -s -X POST https://capture-wallet.credimi.io/sessions -H 'Content-Type: application/json' \
+OFFER=$(curl -s -X POST https://test-issuer-verifier.credimi.io/sessions -H 'Content-Type: application/json' \
   -d '{"issuer_configuration_id":"eu-pid-jwt-proof-only","credential_configuration_id":"urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof","flow":"pre_authorized_code"}' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["deeplink"])')
 task run -- receive "$OFFER"
