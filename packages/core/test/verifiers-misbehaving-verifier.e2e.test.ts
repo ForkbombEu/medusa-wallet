@@ -352,12 +352,12 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-e2e-misbehaving-verifier-'))
     const allowInsecureHttp = captureWalletUrl?.startsWith('http://') ?? false
     wallet = await openWallet({
-      platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
+      platform: nodePlatform({ path: join(dir, 'wallet.db') }),
       allowInsecureHttp,
     })
     // Strict mode refuses at resolveRequest, before matching: this wallet holds no credential.
     strictWallet = await openWallet({
-      platform: nodePlatform({ path: join(dir, 'strict.db'), key: 'e2e' }),
+      platform: nodePlatform({ path: join(dir, 'strict.db') }),
       allowInsecureHttp,
       strict: { enabled: true, areas: ['presentation'] },
     })
@@ -570,7 +570,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         }
         realRoot = root
         pinnedWallet = await openWallet({
-          platform: nodePlatform({ path: join(dir, 'pinned.db'), key: 'e2e' }),
+          platform: nodePlatform({ path: join(dir, 'pinned.db') }),
           allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
           trust: { certificates: [realRoot] },
         })

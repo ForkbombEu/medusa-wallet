@@ -6,7 +6,7 @@ Testing a credential issuer or verifier normally means a phone, a wallet app, an
 
 Main functionalities:
 
-- a persistent, encrypted credential store (SQLite through Askar) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
+- a persistent credential store (one SQLite file through Node.js's built-in `node:sqlite`, in clear: it is a test wallet) holding SD-JWT VC (`dc+sd-jwt`) and mdoc (`mso_mdoc`) credentials, decoded into readable claims;
 - receiving credentials over OpenID4VCI 1.0: pre-authorized code flow, with or without tx_code, and authorization code flow with PAR, PKCE and DPoP, headless or after a manual login, including issuers that require key attestation, with `jwt` proofs or, on request, the `attestation` proof type, with the credential request and response encrypted on demand (JWE, ECDH-ES), and with `authorization_details` on demand, requesting each `credential_identifier` the token response grants (used also when granted unasked); the issuer's notification endpoint hears whether each credential was stored and, on request, that it was deleted (while the issuance's access token is valid);
 - issuer trust over OpenID Federation 1.0, report only: on every issuance medusa resolves the issuer's trust chain to a trust anchor whose keys it pins (by default `https://federation.credimi.io`; the trust anchors are a setting), and records `trusted via <anchor>`, `not in a known federation`, `unknown, federation unreachable: <reason>` or `chain invalid: <reason>`, without ever refusing the issuer;
 - credential status (IETF Token Status List, draft 16): on every receipt and on demand, for an SD-JWT VC or an mdoc that points at a status list, fetch the list afresh (a JWT for an SD-JWT VC, a CWT for an mdoc), verify it, and report VALID, INVALID (revoked), SUSPENDED or the raw value, every rule the list breaks, who signed the list and whether that is the credential's issuer key, and on request the issuer's Status List Aggregation (the URIs of all its status lists). By default every problem is a warning and the credential is stored; in strict mode for status (`--strict`, config `strict`, the web's Settings switch) medusa refuses as the draft has a relying party refuse: a credential that is not VALID, or whose list breaks a MUST, is not stored and a check of one fails;
@@ -20,11 +20,11 @@ Main functionalities:
 
 - **TypeScript** on Node.js, as a pnpm workspace of five packages:
   - `@medusa-wallet/core`: the wallet domain library. It wraps Credo-TS and exposes medusa's own types. It is platform-neutral: storage and keys come from a platform package.
-  - `@medusa-wallet/node`: the Node.js platform, an encrypted SQLite store through Askar.
+  - `@medusa-wallet/node`: the Node.js platform, records and keys in one SQLite file through `node:sqlite`, in clear, and keys used through Credo's `node:crypto` key management; no native addon.
   - `@medusa-wallet/browser`: the browser platform, IndexedDB storage and non-extractable WebCrypto keys, with an optional CORS proxy.
   - `@medusa-wallet/cli`: the `medusa-wallet` command, a thin frontend over core.
   - `@medusa-wallet/web`: the web wallet, a static Svelte 5 + Vite app over core and the browser platform, with no backend.
-- **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management; core also uses **`@openid4vc/openid4vp`** 0.6.0, the library under Credo's OpenID4VP holder, for the Authorization Error Responses Credo does not send. **Askar** provides encrypted storage and the KMS on Node.js; IndexedDB and WebCrypto do in browsers.
+- **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management; core also uses **`@openid4vc/openid4vp`** 0.6.0, the library under Credo's OpenID4VP holder, for the Authorization Error Responses Credo does not send. On Node.js, storage is `node:sqlite` and keys go through `@credo-ts/node`'s `node:crypto` key management; IndexedDB and WebCrypto do in browsers.
 - **Svelte 5** and **Vite** for the web wallet, **Shiki** (JSON only, lazy) for its JSON view, **Testing Library** + jsdom for its component tests, **svelte-check** and stylelint for its lint;
 - **commander** for the CLI, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
 

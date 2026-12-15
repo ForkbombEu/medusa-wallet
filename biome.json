@@ -90,6 +90,26 @@
       }
     },
     {
+      "includes": ["packages/node/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@credo-ts/askar", "@openwallet-foundation/*"],
+                    "message": "The Node.js platform loads no native addon: storage is node:sqlite and keys are @credo-ts/node's node:crypto KMS."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/browser/src/**"],
       "linter": {
         "rules": {

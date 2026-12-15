@@ -1,29 +1,35 @@
 import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { AskarModule } from '@credo-ts/askar'
-import { agentDependencies } from '@credo-ts/node'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
+import { Kms, type ModulesMap } from '@credo-ts/core'
+import { agentDependencies, NodeKeyManagementService } from '@credo-ts/node'
+import { WalletDatabase } from './database.js'
+import { SqliteKeyStorage } from './keys.js'
+import { SqliteStorageModule } from './storage.js'
+
+export { AskarStoreError } from './database.js'
 
 export interface NodePlatformOptions {
-  /** SQLite file holding the encrypted Askar store; its directory is created on first use. */
+  /** SQLite file holding records and keys, in clear; its directory is created on first use, private to the user. */
   path: string
-  /** Key the store is encrypted with. */
-  key: string
 }
 
 /**
- * The wallet platform for Node.js: storage and keys in an encrypted Askar SQLite store.
- * Pass it to `openWallet` from `@medusa-wallet/core`, which defines the shape it must match.
+ * The wallet platform for Node.js: records and keys in one SQLite file through `node:sqlite`, in clear, and keys used
+ * through Credo's `node:crypto` key management service. No native addon. Pass it to `openWallet` from
+ * `@medusa-wallet/core`, which defines the shape it must match.
  */
-export function nodePlatform({ path, key }: NodePlatformOptions) {
+export function nodePlatform({ path }: NodePlatformOptions) {
   return {
     dependencies: agentDependencies,
-    modules: () => ({
-      askar: new AskarModule({
-        askar: askarNodeJS,
-        store: { id: 'medusa', key, database: { type: 'sqlite', config: { path } } },
-      }),
-    }),
+    modules: (): ModulesMap => {
+      const database = new WalletDatabase(path)
+      return {
+        storage: new SqliteStorageModule(database),
+        kms: new Kms.KeyManagementModule({
+          backends: [new NodeKeyManagementService(new SqliteKeyStorage(database))],
+        }),
+      }
+    },
     prepare: async () => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     },

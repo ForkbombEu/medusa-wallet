@@ -1,8 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DateOnly } from '@credo-ts/core'
+import { dirname, join } from 'node:path'
+import { AskarModule } from '@credo-ts/askar'
+import { Agent, ConsoleLogger, DateOnly, LogLevel } from '@credo-ts/core'
+import { agentDependencies } from '@credo-ts/node'
 import { nodePlatform } from '@medusa-wallet/node'
+import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   CredentialNotFoundError,
@@ -30,7 +33,7 @@ describe('wallet', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-wallet-test-'))
     path = join(dir, 'nested', 'wallet.db')
-    wallet = await openWallet({ platform: nodePlatform({ path, key: 'secret' }) })
+    wallet = await openWallet({ platform: nodePlatform({ path }) })
   })
   afterEach(async () => {
     await wallet.close()
@@ -104,13 +107,33 @@ describe('wallet', () => {
     await expect(wallet.credentials.import('not a credential')).rejects.toBeInstanceOf(UnsupportedCredentialError)
   })
 
-  it('persists credentials across reopen and rejects a wrong key', async () => {
+  it('persists credentials across reopen', async () => {
     const stored = await wallet.credentials.import(await issuer.sdJwtVc())
     await wallet.close()
 
-    wallet = await openWallet({ platform: nodePlatform({ path, key: 'secret' }) })
+    wallet = await openWallet({ platform: nodePlatform({ path }) })
     expect(await wallet.credentials.list()).toEqual([stored])
+  })
 
-    await expect(openWallet({ platform: nodePlatform({ path, key: 'wrong' }) })).rejects.toBeInstanceOf(WalletOpenError)
+  it('refuses a wallet Askar made, and says to use a new wallet directory', async () => {
+    const askarPath = join(dir, 'askar', 'wallet.db')
+    await mkdir(dirname(askarPath))
+    const askar = new Agent({
+      config: { logger: new ConsoleLogger(LogLevel.Off) },
+      dependencies: agentDependencies,
+      modules: {
+        askar: new AskarModule({
+          askar: askarNodeJS,
+          store: { id: 'medusa', key: 'secret', database: { type: 'sqlite', config: { path: askarPath } } },
+        }),
+      },
+    })
+    await askar.initialize()
+    await askar.shutdown()
+
+    const opening = openWallet({ platform: nodePlatform({ path: askarPath }) })
+
+    await expect(opening).rejects.toBeInstanceOf(WalletOpenError)
+    await expect(opening).rejects.toThrow(/Askar wallet.*use a new wallet directory/)
   })
 })

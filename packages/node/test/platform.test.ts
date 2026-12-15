@@ -16,15 +16,16 @@ describe('node platform', () => {
 
   it('creates the store directory, private to the user, before the store opens', async () => {
     const storeDir = join(dir, 'nested', 'wallet')
-    await nodePlatform({ path: join(storeDir, 'wallet.db'), key: 'secret' }).prepare()
+    await nodePlatform({ path: join(storeDir, 'wallet.db') }).prepare()
 
     expect(((await stat(storeDir)).mode & 0o777).toString(8)).toBe('700')
   })
 
-  it('builds fresh Askar modules for each agent', () => {
-    const platform = nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' })
+  it('builds fresh SQLite storage and key management modules for each agent, touching no file', async () => {
+    const platform = nodePlatform({ path: join(dir, 'wallet.db') })
 
-    expect(Object.keys(platform.modules())).toEqual(['askar'])
-    expect(platform.modules().askar).not.toBe(platform.modules().askar)
+    expect(Object.keys(platform.modules())).toEqual(['storage', 'kms'])
+    expect(platform.modules().storage).not.toBe(platform.modules().storage)
+    await expect(stat(join(dir, 'wallet.db'))).rejects.toThrow()
   })
 })

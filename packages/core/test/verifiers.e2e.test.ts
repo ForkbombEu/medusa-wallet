@@ -99,7 +99,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-e2e-verifier-'))
     wallet = await openWallet({
-      platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'e2e' }),
+      platform: nodePlatform({ path: join(dir, 'wallet.db') }),
       allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
     })
     Object.assign(held, await receivePids(wallet))

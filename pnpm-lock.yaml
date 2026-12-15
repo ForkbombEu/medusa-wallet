@@ -96,18 +96,12 @@ importers:
 
   packages/node:
     dependencies:
-      '@credo-ts/askar':
-        specifier: 0.7.5
-        version: 0.7.5(@openwallet-foundation/askar-shared@0.6.1)(typescript@7.0.2)
       '@credo-ts/core':
         specifier: 0.7.5
         version: 0.7.5(typescript@7.0.2)
       '@credo-ts/node':
         specifier: 0.7.5
         version: 0.7.5(typescript@7.0.2)
-      '@openwallet-foundation/askar-nodejs':
-        specifier: 0.6.1
-        version: 0.6.1
 
   packages/web:
     dependencies:

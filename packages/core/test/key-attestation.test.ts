@@ -17,7 +17,7 @@ describe('key attestation', () => {
   let agent: MedusaAgent
 
   async function open(): Promise<MedusaAgent> {
-    const opened = createAgent({ platform: nodePlatform({ path: join(dir, 'wallet.db'), key: 'secret' }) })
+    const opened = createAgent({ platform: nodePlatform({ path: join(dir, 'wallet.db') }) })
     await opened.initialize()
     return opened
   }

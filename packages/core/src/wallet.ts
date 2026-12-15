@@ -44,6 +44,13 @@ export interface Wallet {
   close(): Promise<void>
 }
 
+// Credo wraps a module's failure in its own error: the platform's reason is the innermost cause.
+function rootMessage(error: unknown): string {
+  let root = error
+  while (root instanceof Error && root.cause instanceof Error) root = root.cause
+  return root instanceof Error ? root.message : String(root)
+}
+
 /** Opens the platform's persistent wallet store, creating it on first use. Call `close()` when done. */
 export async function openWallet(options: WalletOptions): Promise<Wallet> {
   for (const anchor of options.federationTrustAnchors ?? []) {
@@ -61,7 +68,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   try {
     await agent.initialize()
   } catch (cause) {
-    throw new WalletOpenError('Could not open the wallet store: is the key correct?', { cause })
+    throw new WalletOpenError(`Could not open the wallet store: ${rootMessage(cause)}`, { cause })
   }
   const store = createExchangeStore(agent)
   const anchors = options.federationTrustAnchors ?? []

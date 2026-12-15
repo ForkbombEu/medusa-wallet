@@ -56,7 +56,7 @@ export class FakeIssuer {
 
   /** A Node.js wallet platform whose fetch reaches this issuer. */
   platform(path: string): WalletPlatform {
-    const platform = nodePlatform({ path, key: 'secret' })
+    const platform = nodePlatform({ path })
     return { ...platform, dependencies: { ...platform.dependencies, fetch: this.fetch } }
   }
 

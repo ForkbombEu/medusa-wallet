@@ -7,7 +7,7 @@ Node.js with TypeScript. The wallet is built on Credo-TS (`@credo-ts/*`), the Ty
 ## Language and runtime versions
 
 - TypeScript 7 (`typescript@7.0.2`), strict, ESM (`module`/`moduleResolution: nodenext`).
-- Node.js `latest` via `mise.toml` (the template requires `node = "latest"`); `engines.node >= 22.12`.
+- Node.js `latest` via `mise.toml` (the template requires `node = "latest"`); `engines.node >= 22.13`, the first release whose built-in `node:sqlite` needs no flag.
 - pnpm 11 (`packageManager` in `package.json`, `pnpm = "11"` in `mise.toml`), Task (`task = "latest"`).
 
 ## Module or package identity
@@ -15,7 +15,7 @@ Node.js with TypeScript. The wallet is built on Credo-TS (`@credo-ts/*`), the Ty
 pnpm workspace `medusa-wallet`:
 
 - `@medusa-wallet/core` (`packages/core`): wallet domain logic, platform-neutral.
-- `@medusa-wallet/node` (`packages/node`): Node.js platform (Askar SQLite storage and keys).
+- `@medusa-wallet/node` (`packages/node`): Node.js platform (`node:sqlite` storage, `node:crypto` keys).
 - `@medusa-wallet/browser` (`packages/browser`): browser platform (IndexedDB storage, WebCrypto keys).
 - `@medusa-wallet/cli` (`packages/cli`): command-line frontend, binary `medusa-wallet`.
 - `@medusa-wallet/web` (`packages/web`, private): client-only web frontend, a static Svelte 5 + Vite build over core and the browser platform.
@@ -23,7 +23,7 @@ pnpm workspace `medusa-wallet`:
 
 ## Frameworks and dependencies
 
-- Credo-TS `@credo-ts/{core,node,askar,openid4vc}` pinned to exact stable `0.7.5`. `packages/core` also depends on `@openid4vc/openid4vp` `0.6.0`, exactly the version Credo 0.7.5 resolves, to send OpenID4VP Authorization Error Responses Credo has no API for (`docs/architecture.md`, Dependency policy); it moves with Credo, never on its own. Askar storage through `@openwallet-foundation/askar-nodejs@0.6.1`, used only by `packages/node`. `packages/browser` depends on `@credo-ts/core` and `events` only; its tests use `fake-indexeddb`.
+- Credo-TS `@credo-ts/{core,node,openid4vc}` pinned to exact stable `0.7.5`. `packages/core` also depends on `@openid4vc/openid4vp` `0.6.0`, exactly the version Credo 0.7.5 resolves, to send OpenID4VP Authorization Error Responses Credo has no API for (`docs/architecture.md`, Dependency policy); it moves with Credo, never on its own. `packages/node` depends on `@credo-ts/core` and `@credo-ts/node` only: storage is Node.js's built-in `node:sqlite` and keys are `@credo-ts/node`'s `NodeKeyManagementService` (`node:crypto`), so the Node.js platform loads no native addon. `@credo-ts/askar` `0.7.5` and `@openwallet-foundation/askar-nodejs@0.6.1` remain only as devDependencies of `packages/core`, for its test issuer and verifier. `packages/browser` depends on `@credo-ts/core` and `events` only; its tests use `fake-indexeddb`.
 - Upgrade Credo only when an e2e test shows the pinned version lacks a protocol feature; record the gap in `docs/architecture.md`. Interop is defined by the specs in `STANDARDS.md`, not by matching the counterparty's library version.
 - Web: Svelte 5 (`svelte@5.60.2`), Vite 8, `@sveltejs/vite-plugin-svelte`; `shiki@4.6.0` through its fine-grained core API (JSON grammar, Catppuccin Frappe theme, JavaScript regex engine), loaded lazily; `events` and `buffer` npm packages stand in for Node's. Tests: `@testing-library/svelte` + jsdom; one Playwright smoke test (`playwright-core`). Lint: `svelte-check` (with a pinned `typescript@6.0.3`, because svelte-check cannot load TypeScript 7) and stylelint's undefined-custom-property rule.
 - CLI: `commander`. Tests: `vitest`. Lint/format: Biome. Dev runner: `tsx`.
@@ -32,7 +32,7 @@ pnpm workspace `medusa-wallet`:
 
 ```
 packages/cli ──depends on──▶ packages/core ──wraps──▶ Credo-TS
-      ├──────depends on──▶ packages/node (WalletPlatform: Askar SQLite)
+      ├──────depends on──▶ packages/node (WalletPlatform: node:sqlite + node:crypto)
       └──────reads──────▶ packages/config (defaults.json)
 packages/web ──depends on──▶ packages/core
       ├──────depends on──▶ packages/browser (WalletPlatform: IndexedDB + WebCrypto)
@@ -60,7 +60,7 @@ The web UI is subject to `DESIGN.md` and CREATE_PROJECT steps 5-8: it loads `bra
 
 ## Configuration
 
-- Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is an encrypted SQLite file (Askar). There is no in-memory/ephemeral mode.
+- Wallet storage is persistent and comes from the platform. On Node.js (`packages/node`) it is one SQLite file through `node:sqlite` holding records and private keys **in clear**, like the browser's IndexedDB: this is a test wallet, so there is no encryption at rest, and the wallet directory is created private to the user (`0700`). A wallet file Askar made (medusa's earlier Node.js store, told apart by Askar's `items` and `profiles` tables) is refused with a message to use a new wallet directory; it is not migrated. Some Node.js versions print an `ExperimentalWarning` when `node:sqlite` loads; the platform silences that warning only, since stderr is part of the CLI's output contract. There is no in-memory/ephemeral mode.
 - Web settings (`packages/web`): the CORS proxy URL (default `https://it.proxy.credimi.io/`, empty means direct), allow-insecure-http, the issuer trust switch and the federation trust anchors (each with its JWKS), and the findings settings (the level shown, strict mode and its areas), what `request_uri_method=post` sends (`wallet_metadata`, encryption key, `wallet_nonce`), first-run values and **Restore defaults** from `packages/config/defaults.json`, persisted in `localStorage` (`medusa-web:settings`). The proxy sees tokens and credentials: test data only.
 - Web authorization code flow: `redirect_uri` is the app's `callback` page (`<origin><base>callback`, served by a copy of `index.html` in the build), and the pending session, PKCE code verifier included, lives in the tab's `sessionStorage` (`medusa-web:pending-authorization`) until the callback page completes it. See `docs/web.md`.
 - Browser (`packages/browser`): records live in an IndexedDB database (`name` option, default `medusa`) **in clear**, and keys are WebCrypto P-256 keys kept as non-extractable handles, persisted in the same database as structured-clone `CryptoKey`s: an ECDSA handle for ES256 and an ECDH handle for ECDH-ES (the ephemeral key of an OpenID4VP `direct_post.jwt` response, AES-GCM). WebCrypto binds a key to one algorithm and Credo does not say what a new key is for, so each key is generated extractable, read once into both handles, and only those are kept. That is a deliberate trade-off of a test wallet, not a hardened key store: it is what lets the browser answer `direct_post.jwt`, whose response is encrypted with ECDH-ES on a key Credo creates without saying it is for key agreement, with the same KMS that signs ES256. The private key exists as readable bytes only in the page, for the moment between generating it and importing it twice, and is never stored or logged. This is a test wallet, so there is no wallet key. The optional `proxyUrl` sends every cross-origin http(s) request through a CORS proxy as `<proxyUrl>?url=<encoded target>`, with its method, headers, body and cache mode; it is all-or-nothing, with no fallback from a direct request to the proxy. Without it requests go direct.
@@ -109,9 +109,9 @@ The CLI runs locally; it has no image. The web app has one: the root `Dockerfile
 
 ## Repository-specific constraints
 
-- **Boundary:** core never imports `commander`, the cli package, the config package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli and web never import `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
+- **Boundary:** core never imports `commander`, the cli package, the config package, Node.js built-ins (`node:*`), `@credo-ts/node`, `@credo-ts/askar` or `@openwallet-foundation/*`, and never uses the `process` or `console` globals. cli and web never import `@credo-ts/*`, `@openid4vc/*` or `@openwallet-foundation/*`. packages/node never imports `@credo-ts/askar` or `@openwallet-foundation/*`: it loads no native addon. Biome `noRestrictedImports` / `noRestrictedGlobals` overrides in `biome.json` enforce this. When the CLI needs a Credo capability, add it to core's public API.
 - **Source resolution:** workspace packages resolve each other's TypeScript sources through the `medusa-source` export condition (`tsconfig.check.json`, `vitest.config.ts`, the `medusa` script), so development needs no build step. `tsc --build` uses `dist`.
-- **Native builds:** pnpm 11 blocks dependency build scripts. Native packages are listed in `allowBuilds` in `pnpm-workspace.yaml` (Askar, koffi, esbuild); `cbor-extract` is denied because cbor-x falls back to JavaScript.
+- **Native builds:** pnpm 11 blocks dependency build scripts. Native packages are listed in `allowBuilds` in `pnpm-workspace.yaml` (Askar and koffi, for core's test issuer only, and esbuild); `cbor-extract` is denied because cbor-x falls back to JavaScript. Nothing the CLI or the web app runs needs a native addon.
 - **Template-owned files** (`AGENTS.md`, `CONTRIBUTING.md`, `DESIGN.md`, `brand/`, `directives/`, `HITL/`, `docs/CREATE_PROJECT.md`) are kept byte-identical to credimi-extras-template and excluded from Biome.
 - **Tests:** unit tests in `packages/*/test/*.test.ts`. Flows against a real counterparty go in `*.e2e.test.ts` and assert both what medusa stored and what capture-wallet recorded. The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, split into files that run in parallel, at most four at a time, sharing `test/support/issuer-suite.ts`) lists capture-wallet's credential issuers and, for each issuer × credential configuration × flow, creates a session and runs it through medusa. Combinations medusa cannot run yet are skipped with a metadata-derived reason. capture-wallet session options (offer delivery and scheme, digest algorithm, PID fixtures) run on one representative configuration per format, as do capture-wallet's misbehaving-issuer scenarios, which must fail with a typed error and store nothing (see `docs/testing-against-capture-wallet.md`).
 - **Delivery:** small PRs, one branch each; ask the maintainer before pushing or opening each PR.

@@ -173,7 +173,7 @@ export async function withWallet<T>(
   if (file !== undefined) io.stderr(configNote(file))
   const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp, config })
   const wallet = await openWallet({
-    platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db'), key }),
+    platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db') }),
     allowInsecureHttp,
     federationTrustAnchors,
     strict: strictModeFrom(flags, config),
