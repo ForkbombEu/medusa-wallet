@@ -2,3 +2,4 @@
 node = "latest"
 pnpm = "11"
 task = "latest"
+gh = "latest"

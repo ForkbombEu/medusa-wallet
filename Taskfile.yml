@@ -40,3 +40,25 @@ tasks:
   run:
     cmds:
       - pnpm medusa {{.CLI_ARGS}}
+
+  sea:
+    cmds:
+      - pnpm --filter @medusa-wallet/cli sea
+
+  release:
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: echo "{{.VERSION}}" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+        msg: "VERSION must be x.y.z, e.g. task release VERSION=1.2.3 (got {{.VERSION}})"
+      - sh: test "$(git rev-parse --abbrev-ref HEAD)" = main
+        msg: Releases are cut from main
+      - sh: test -z "$(git status --porcelain)"
+        msg: The working tree is not clean
+      - sh: git fetch --quiet origin main && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+        msg: main is not up to date with origin/main
+      - sh: '! git rev-parse --quiet --verify refs/tags/v{{.VERSION}} > /dev/null && test -z "$(git ls-remote --tags origin refs/tags/v{{.VERSION}})"'
+        msg: Tag v{{.VERSION}} already exists
+    cmds:
+      - git tag -a v{{.VERSION}} -m v{{.VERSION}}
+      - git push origin v{{.VERSION}}
