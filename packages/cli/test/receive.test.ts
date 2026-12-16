@@ -150,7 +150,7 @@ describe('issuer trust note', () => {
     status: 'trusted',
     anchor: 'https://federation.credimi.io',
     chain: [],
-    metadata: { matches: true, differences: [], policyIgnored: false },
+    metadata: { matches: true, differences: [], policy: 'none' },
     checkedAt: '2026-12-09T12:00:00.000Z',
   }
 
@@ -160,7 +160,7 @@ describe('issuer trust note', () => {
     [
       {
         ...trusted,
-        metadata: { matches: false, differences: ['credential_endpoint', 'display'], policyIgnored: false },
+        metadata: { matches: false, differences: ['credential_endpoint', 'display'], policy: 'none' },
       },
       'trust: trusted via https://federation.credimi.io (exchanges show e-1)\n',
     ],

@@ -76,7 +76,7 @@ function trusted() {
         { iss: anchor, sub: 'https://issuer.example', expiresAt: at(0) },
         { iss: anchor, sub: anchor, expiresAt: at(0) },
       ],
-      metadata: { matches: true, differences: [], policyIgnored: false },
+      metadata: { matches: true, differences: [], policy: 'none' },
       checkedAt: at(450),
     },
     steps: [

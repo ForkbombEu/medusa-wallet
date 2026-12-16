@@ -508,7 +508,7 @@ describe('trust anchor input', () => {
 })
 
 describe('trustView', () => {
-  const metadata = { matches: true, differences: [], policyIgnored: false }
+  const metadata = { matches: true, differences: [], policy: 'none' as const }
 
   it('makes only a trusted issuer with matching metadata a success', () => {
     expect(trustView({ status: 'trusted', anchor: 'https://a.example', chain: [], metadata, checkedAt: '' })).toEqual({
@@ -522,13 +522,13 @@ describe('trustView', () => {
         status: 'trusted',
         anchor: 'https://a.example',
         chain: [],
-        metadata: { matches: false, differences: ['display'], policyIgnored: true },
+        metadata: { matches: false, differences: ['display'], policy: 'applied' },
         checkedAt: '',
       }),
     ).toMatchObject({
       variant: 'warning',
       detail:
-        'The metadata the federation gives the issuer differs from the metadata the wallet used, in display. The chain has a metadata policy, which the wallet does not apply.',
+        "The metadata the federation gives the issuer differs from the metadata the wallet used, in display. The wallet applied the federation's metadata policy before comparing.",
     })
   })
 
@@ -554,6 +554,23 @@ describe('trustView', () => {
       variant: 'warning',
       title: 'Issuer trust chain invalid',
       detail: 'Bad signature. The wallet does not refuse an issuer for it: issuer trust is report only.',
+    })
+  })
+
+  it('names the metadata differences of a chain whose metadata policy fails', () => {
+    expect(
+      trustView({
+        status: 'invalid',
+        reason:
+          "the federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent",
+        metadata: { matches: false, differences: ['credential_endpoint'], policy: 'failed' },
+        checkedAt: '',
+      }),
+    ).toEqual({
+      variant: 'warning',
+      title: 'Issuer trust chain invalid',
+      detail:
+        "The federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent. Without the metadata policy, the metadata the federation gives the issuer differs from the metadata the wallet used, in credential_endpoint. The wallet does not refuse an issuer for it: issuer trust is report only.",
     })
   })
 })

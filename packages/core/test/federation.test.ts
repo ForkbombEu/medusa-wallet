@@ -572,33 +572,58 @@ describe('fetchTrustAnchor', () => {
 })
 
 describe('federation metadata', () => {
-  const statement = (payload: Record<string, unknown>) => ({ payload }) as unknown as EntityStatement
-  const used = { credential_issuer: 'https://issuer.medusa.test', credential_endpoint: 'https://issuer.medusa.test/c' }
+  const ISSUER = 'https://issuer.medusa.test'
+  const ANCHOR = 'https://anchor.medusa.test'
+  const statement = (payload: Record<string, unknown>, iss = ISSUER) =>
+    ({ iss, sub: ISSUER, payload }) as unknown as EntityStatement
+  const used = { credential_issuer: ISSUER, credential_endpoint: 'https://issuer.medusa.test/c' }
 
   it('matches when the chain gives every parameter used the same value, whatever it adds', () => {
     const leaf = statement({ metadata: { openid_credential_issuer: { ...used, jwks: { keys: [] } } } })
-    expect(compareMetadata(used, [leaf, statement({})])).toEqual({
-      matches: true,
-      differences: [],
-      policyIgnored: false,
+    expect(compareMetadata(used, [leaf, statement({}, ANCHOR)])).toEqual({
+      metadata: { matches: true, differences: [], policy: 'none' },
     })
   })
 
   it('lists the parameters that differ, with the superior’s metadata overriding the leaf’s', () => {
     const leaf = statement({ metadata: { openid_credential_issuer: used } })
-    const superior = statement({
-      metadata: { openid_credential_issuer: { credential_endpoint: 'https://elsewhere.medusa.test/c' } },
-      metadata_policy: { openid_credential_issuer: {} },
-    })
+    const superior = statement(
+      { metadata: { openid_credential_issuer: { credential_endpoint: 'https://elsewhere.medusa.test/c' } } },
+      ANCHOR,
+    )
     expect(compareMetadata(used, [leaf, superior])).toEqual({
-      matches: false,
-      differences: ['credential_endpoint'],
-      policyIgnored: true,
+      metadata: { matches: false, differences: ['credential_endpoint'], policy: 'none' },
     })
   })
 
+  it('compares with the metadata policy applied', () => {
+    const leaf = statement({
+      metadata: { openid_credential_issuer: { ...used, credential_endpoint: 'https://elsewhere.medusa.test/c' } },
+    })
+    const superior = statement(
+      { metadata_policy: { openid_credential_issuer: { credential_endpoint: { value: used.credential_endpoint } } } },
+      ANCHOR,
+    )
+    expect(compareMetadata(used, [leaf, superior])).toEqual({
+      metadata: { matches: true, differences: [], policy: 'applied' },
+    })
+  })
+
+  it('reports a metadata policy the metadata breaks, comparing without it', () => {
+    const leaf = statement({
+      metadata: { openid_credential_issuer: { ...used, credential_endpoint: 'https://elsewhere.medusa.test/c' } },
+    })
+    const superior = statement(
+      { metadata_policy: { openid_credential_issuer: { display: { essential: true } } } },
+      ANCHOR,
+    )
+    const { metadata, policyError } = compareMetadata(used, [leaf, superior])
+    expect(metadata).toEqual({ matches: false, differences: ['credential_endpoint'], policy: 'failed' })
+    expect(policyError?.message).toBe('metadata_policy on display: the parameter is essential and absent')
+  })
+
   it('differs in everything when the chain has no credential issuer metadata', () => {
-    expect(compareMetadata(used, [statement({ metadata: {} })]).differences).toEqual([
+    expect(compareMetadata(used, [statement({ metadata: {} })]).metadata.differences).toEqual([
       'credential_endpoint',
       'credential_issuer',
     ])
@@ -707,7 +732,7 @@ describe('issuer trust on an issuance', () => {
         { iss: anchor.id, sub: FAKE_ISSUER },
         { iss: anchor.id, sub: anchor.id },
       ],
-      metadata: { matches: true, differences: [], policyIgnored: false },
+      metadata: { matches: true, differences: [], policy: 'none' },
     })
   })
 
@@ -740,6 +765,76 @@ describe('issuer trust on an issuance', () => {
     expect(exchange?.findings).toEqual([
       expect.objectContaining({ code: 'trust.trusted', severity: 'info', message: `trusted via ${anchor.id}` }),
     ])
+  })
+
+  const withPolicy = (policy: Record<string, unknown>) => {
+    const seconds = Math.floor(Date.now() / 1000)
+    federation.subordinate(anchor, issuerEntity, {
+      claims: { iat: seconds - 60, exp: seconds + 3600, metadata_policy: { openid_credential_issuer: policy } },
+    })
+  }
+  const breakingPolicy = { display: { essential: true } }
+
+  it('applies the federation metadata policy to the issuer metadata before comparing', async () => {
+    withPolicy({ credential_endpoint: { one_of: [`${FAKE_ISSUER}/credential`] }, jwks: { essential: true } })
+
+    await receive()
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.issuerTrust).toMatchObject({
+      status: 'trusted',
+      metadata: { matches: true, differences: [], policy: 'applied' },
+    })
+    expect(exchange?.findings.map(({ code, severity, spec }) => [code, severity, spec])).toEqual([
+      ['trust.trusted', 'info', 'OpenID Federation 1.0 §10'],
+      ['trust.metadata_policy_applied', 'info', 'OpenID Federation 1.0 §6.1.4.2'],
+    ])
+  })
+
+  it('still receives from an issuer whose metadata breaks the federation metadata policy, reported as an invalid chain', async () => {
+    withPolicy(breakingPolicy)
+
+    const credentials = await receive()
+
+    expect(credentials).toHaveLength(1)
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.status).toBe('succeeded')
+    expect(exchange?.issuerTrust).toMatchObject({
+      status: 'invalid',
+      reason:
+        "the federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent",
+      metadata: { matches: true, differences: [], policy: 'failed' },
+    })
+    expect(exchange?.findings).toEqual([
+      {
+        code: 'trust.chain_invalid',
+        severity: 'error',
+        message: expect.stringMatching(/^chain invalid: the federation's metadata policy fails: /),
+        spec: 'OpenID Federation 1.0 §6.1.4',
+        step: 'federation',
+        area: 'trust',
+      },
+    ])
+  })
+
+  it('refuses an issuer whose metadata breaks the federation metadata policy in strict mode for trust', async () => {
+    await wallet.close()
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'wallet.db')),
+      federationTrustAnchors: [{ entityId: anchor.id, jwks: { keys: [anchor.jwk] } }],
+      strict: { enabled: true, areas: ['trust'] },
+    })
+    withPolicy(breakingPolicy)
+
+    const error = await receive().catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect((error as StrictModeError).findings).toEqual([
+      expect.objectContaining({ code: 'trust.chain_invalid', spec: 'OpenID Federation 1.0 §6.1.4' }),
+    ])
+    expect(await wallet.credentials.list()).toEqual([])
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.steps.map((step) => step.name)).toEqual(['offer', 'federation'])
   })
 
   it('refuses an issuer whose chain is invalid in strict mode for trust, before any request to the issuer', async () => {

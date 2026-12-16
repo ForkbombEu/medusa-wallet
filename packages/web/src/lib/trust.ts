@@ -16,9 +16,10 @@ const sentence = (text: string) =>
 export function trustView(trust: IssuerTrust): TrustView {
   if (trust.status === 'trusted') {
     const title = `Issuer trusted via ${trust.anchor}`
-    const policy = trust.metadata.policyIgnored
-      ? ' The chain has a metadata policy, which the wallet does not apply.'
-      : ''
+    const policy =
+      trust.metadata.policy === 'applied'
+        ? " The wallet applied the federation's metadata policy before comparing."
+        : ''
     if (!trust.metadata.matches) {
       return {
         variant: 'warning',
@@ -39,7 +40,15 @@ export function trustView(trust: IssuerTrust): TrustView {
       detail: `${sentence(trust.reason)} ${REPORT_ONLY}`,
     }
   }
-  return { variant: 'warning', title: 'Issuer trust chain invalid', detail: `${sentence(trust.reason)} ${REPORT_ONLY}` }
+  const mismatch =
+    trust.metadata && !trust.metadata.matches
+      ? ` Without the metadata policy, the metadata the federation gives the issuer differs from the metadata the wallet used, in ${trust.metadata.differences.join(', ')}.`
+      : ''
+  return {
+    variant: 'warning',
+    title: 'Issuer trust chain invalid',
+    detail: `${sentence(trust.reason)}${mismatch} ${REPORT_ONLY}`,
+  }
 }
 
 const VERIFIER_REPORT_ONLY = 'The wallet presents to the verifier either way: verifier trust is report only.'
