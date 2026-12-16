@@ -126,10 +126,13 @@ export interface PresentationRequestSigner {
 
 /**
  * Whether medusa trusts whoever signed the request, checked apart from issuers (`WalletOptions.verifierTrustAnchors`
- * for X.509 chains and Verifier Attestations, `federationTrustAnchors` for `openid_federation`). Report only: whatever
- * it says, the request can be presented to; what it rests on is in the request's findings of area `trust`.
+ * for X.509 chains and Verifier Attestations, `federationTrustAnchors` for `openid_federation`,
+ * `verifierTrustedClientIds` for any of them by its client id). Report only: whatever it says, the request can be
+ * presented to; what it rests on is in the request's findings of area `trust`.
  * - `trusted`: an X.509 chain (the request's, or its Verifier Attestation's) that verifies up to a verifier trust
- *   anchor, or an OpenID Federation trust chain up to a federation trust anchor.
+ *   anchor, an OpenID Federation trust chain up to a federation trust anchor, or, with `clientId`, a client id the
+ *   request authenticates that is one of `WalletOptions.verifierTrustedClientIds` (for `x509_san_dns` and
+ *   `verifier_attestation`, only when an anchor already vouches for the certificate or attester).
  * - `unknown`: nothing vouches for the verifier: no anchors configured, a chain up to a root no anchor is, an unsigned
  *   request (`redirect_uri`), a request signed by a DID or a bare key, a pre-registered verifier, a verifier in no
  *   known federation or one whose federation gives no metadata; with `unreachable`, its federation could not be
@@ -142,17 +145,24 @@ export interface PresentationRequestSigner {
 export type VerifierTrust =
   | {
       status: 'trusted'
-      /** The subject of the anchor certificate, or the federation trust anchor's Entity Identifier. */
+      /**
+       * The subject of the anchor certificate, the federation trust anchor's Entity Identifier, or with `clientId` the
+       * verifier's client id, prefix included.
+       */
       anchor: string
+      /** The verifier is trusted by its client id, one of `WalletOptions.verifierTrustedClientIds`, not by an anchor. */
+      clientId?: true
       /** ISO 8601. */
       checkedAt: string
     }
   | { status: 'unknown'; reason: string; unreachable?: true; checkedAt: string }
   | { status: 'invalid'; reason: string; checkedAt: string }
 
-/** The one-line summary the CLI and the web app show: `trusted via <anchor>`, or why not. */
+/** The one-line summary the CLI and the web app show: `trusted via <anchor>`, `trusted via client id <id>`, or why not. */
 export function describeVerifierTrust(trust: VerifierTrust): string {
-  if (trust.status === 'trusted') return `trusted via ${trust.anchor}`
+  if (trust.status === 'trusted') {
+    return trust.clientId ? `trusted via client id ${trust.anchor}` : `trusted via ${trust.anchor}`
+  }
   if (trust.status === 'unknown') {
     return trust.unreachable ? `unknown, unreachable: ${trust.reason}` : `not trusted: ${trust.reason}`
   }
