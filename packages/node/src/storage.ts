@@ -23,9 +23,9 @@ interface StoredRecord {
 }
 
 // Credo queries are tag equality; an array-valued tag matches when it contains every queried value. Ported from the
-// browser platform's IndexedDB storage (packages/browser/src/storage.ts), with one difference kept from Askar, which
-// stored Node.js wallets before: an empty `$or` matches every record. Credo's DCQL service sends `{ $or: [] }` for the
-// formats a query does not ask for, and medusa logs why each of those credentials is not a candidate.
+// browser platform's IndexedDB storage (packages/browser/src/storage.ts). An empty `$or` matches every record, as in
+// Askar, which stored Node.js wallets before: Credo's DCQL service sends `{ $or: [] }` for the formats a query does not
+// ask for, and medusa logs why each of those credentials is not a candidate.
 export function matches(tags: Record<string, TagValue>, query: Query<BaseRecord>): boolean {
   const { $and, $or, $not, ...simple } = query as Record<string, unknown> & {
     $and?: Query<BaseRecord>[]
