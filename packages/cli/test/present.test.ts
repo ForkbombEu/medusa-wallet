@@ -358,7 +358,7 @@ describe('present output', () => {
       findings: [
         {
           code: 'trust.verifier_attestation.issuer_not_checked',
-          severity: 'warning',
+          severity: 'error',
           message: 'the Verifier Attestation issuer https://attester.medusa.test was not checked',
           spec: 'OpenID4VP 1.0 §5.9.3',
           step: 'request',
@@ -368,7 +368,7 @@ describe('present output', () => {
     })
     expect(verifierNote(attested)).toBe(
       'verifier: verifier_attestation:verifier.medusa.test (verifier_attestation, attested by https://attester.medusa.test): not trusted: no verifier trust anchors configured\n' +
-        'warning: trust: the Verifier Attestation issuer https://attester.medusa.test was not checked [trust.verifier_attestation.issuer_not_checked] (OpenID4VP 1.0 §5.9.3)\n',
+        'error: trust: the Verifier Attestation issuer https://attester.medusa.test was not checked [trust.verifier_attestation.issuer_not_checked] (OpenID4VP 1.0 §5.9.3)\n',
     )
     const federated = request({
       verifier: {
