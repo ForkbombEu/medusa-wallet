@@ -178,16 +178,16 @@ function unsupportedPrefix(clientId: unknown): boolean {
   return /^(verifier_attestation|openid_federation|https?):/.test(clientId)
 }
 
-// Failures of the client id binding the libraries report as `invalid_request` (`validateOpenid4vpClientId`).
-const CLIENT_BINDING =
-  /Invalid client identifier\. (One of the leaf certificates|Expected the base64url encoded sha-256 hash|The fully qualified domain name)|must be signed by the same DID as the client identifier/
-
 const isCertificateFailure = (error: unknown) =>
   error instanceof Error && /X509|certificate/i.test(`${error.name} ${error.constructor.name} ${error.message}`)
 
 /**
  * The OpenID4VP 1.0 §8.5 code a failure to resolve maps to, from the error thrown and the request as decoded
- * without verifying it (`decodeRequestUnverified`), when there is one.
+ * without verifying it (`decodeRequestUnverified`), when there is one. A client id its signer does not match, or a
+ * certificate that fails the Request Object, is `invalid_request`: "the Client Identifier passed in the request did not
+ * belong to its Client Identifier Prefix, or requirements of a certain prefix were violated". §8.5 gives
+ * `invalid_client` only to `client_metadata` sent for a client whose metadata the wallet knows, which medusa, without
+ * pre-registration, never sees.
  */
 export function requestErrorCode(error: unknown, request: Record<string, unknown> | undefined): PresentationErrorCode {
   if (request) {
@@ -202,15 +202,15 @@ export function requestErrorCode(error: unknown, request: Record<string, unknown
   }
   const oauth = oauthErrorResponse(error)
   if (oauth) {
-    const description = typeof oauth.error_description === 'string' ? oauth.error_description : ''
-    if (CLIENT_BINDING.test(description)) return 'invalid_client'
+    // The libraries answer `invalid_client` for a client id that fails its prefix, which §8.5 calls `invalid_request`.
+    if (oauth.error === 'invalid_client') return 'invalid_request'
     if (isCode(oauth.error)) return oauth.error
     // `invalid_request_uri` (RFC 9101), `server_error` and the like are no §8.5 code.
     return 'invalid_request'
   }
   const chain = causes(error)
   if (chain.some((link) => link instanceof Error && link.constructor.name === 'Oauth2JwtVerificationError')) {
-    return chain.slice(1).some(isCertificateFailure) ? 'invalid_client' : 'invalid_request_object'
+    return chain.slice(1).some(isCertificateFailure) ? 'invalid_request' : 'invalid_request_object'
   }
   return 'invalid_request'
 }

@@ -202,10 +202,10 @@ Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered
 | `request_object` `/response_type: code`                                                         | `unsupported_response_type`  | yes  |
 | `request_object` without `/dcql_query`                                                          | `invalid_request`            | yes  |
 | `request_object` `/scope` and no `/dcql_query`                                                  | `invalid_scope`              | yes  |
-| `/client_id` (both) an `x509_hash` that is not the certificate's                                | `invalid_client`             | yes  |
+| `/client_id` (both) an `x509_hash` that is not the certificate's                                | `invalid_request`            | yes  |
 | `outer_request` `/client_id` other than the Request Object's                                    | `invalid_request`            | yes  |
 | `/client_id` (both) `verifier_attestation:`, no Verifier Attestation in the `jwt` header        | `invalid_request_object`     | yes  |
-| `request_object` without `/client_metadata/jwks` (`direct_post.jwt`)                            | `invalid_client`             | no   |
+| `request_object` without `/client_metadata/jwks` (`direct_post.jwt`)                            | `invalid_request`            | no   |
 | `request_object` `/transaction_data` not base64url JSON                                         | `invalid_transaction_data`   | yes  |
 | `transaction_data` whose `credential_ids` name no query (no FCAF)                               | `invalid_transaction_data`   | yes  |
 | `transaction_data` on an mdoc (no FCAF; `present`, `PresentationError`)                         | `invalid_transaction_data`   | yes  |
@@ -224,7 +224,7 @@ A capture-wallet bug breaks some of the told cases: `walletAuthorizationResponse
 | `request_object` `/state: not url safe!`                              | `vp.request.state_not_url_safe` (error)             | `presentation_invalid`   | `invalid_request`          |
 | `request_object` `/redirect_uri` beside `response_uri`                | `vp.request.redirect_uri_with_response_uri` (error) | `presentation_validated` | `invalid_request`          |
 | `request_object` `meta.doctype_value` on an SD-JWT VC query           | `vp.dcql.meta_not_applicable` (error)               | `presentation_validated` | `invalid_request`          |
-| `request_object` response encryption key without `/alg`               | `vp.client_metadata.jwk_alg_missing` (error)        | `presentation_validated` | `invalid_client`           |
+| `request_object` response encryption key without `/alg`               | `vp.client_metadata.jwk_alg_missing` (error)        | `presentation_validated` | `invalid_request`          |
 | `transaction_data` of an unknown type (no FCAF)                       | `vp.transaction_data.unknown_type` (error)          | `presentation_validated` | `invalid_transaction_data` |
 
 **`request_uri_method: post`**: plain, and with `request_behavior.wallet_nonce` `echo`, `mismatch`, `omit` and `request_object_encryption: none`. medusa POSTs `wallet_metadata`, offering a key to encrypt the Request Object to, and a `wallet_nonce` (capture-wallet's `vp_request_retrieved` reads `wallet_nonce_present: true`), and reports what came back: plain and `echo` answer a Request Object encrypted to that key carrying the nonce (`walletNonce.check: match`, no finding); `mismatch` reports `vp.request_object.wallet_nonce_mismatch` (error), `omit` `vp.request_object.wallet_nonce_missing` (error), and `request_object_encryption: none` a signed-only Request Object with `vp.request_object.not_encrypted` (info). Each presents and is validated.

@@ -171,7 +171,7 @@ const REFUSED: Refused[] = [
         outer_request: { set: { '/client_id': `x509_hash:${'A'.repeat(43)}` } },
       },
     },
-    code: 'invalid_client',
+    code: 'invalid_request',
     told: true,
   },
   {
@@ -194,7 +194,7 @@ const REFUSED: Refused[] = [
   {
     name: 'a direct_post.jwt request without a key to encrypt to',
     options: { request_mutation: { request_object: { unset: ['/client_metadata/jwks'] } } },
-    code: 'invalid_client',
+    code: 'invalid_request',
     told: false,
   },
   {
@@ -295,7 +295,7 @@ const REPORTED: Reported[] = [
     finding: 'vp.client_metadata.jwk_alg_missing',
     severity: 'error',
     verifier: 'presentation_validated',
-    strictCode: 'invalid_client',
+    strictCode: 'invalid_request',
   },
   {
     name: 'transaction_data of a type medusa does not know',
