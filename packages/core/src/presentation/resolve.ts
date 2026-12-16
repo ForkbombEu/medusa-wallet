@@ -10,11 +10,7 @@ import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
 import type { PresentationRequestSigner, VerifierTrust } from './types.js'
 import { checkAttestedRequest } from './verifier-attestation.js'
-import {
-  checkFederatedRequest,
-  trustedAuthorityFindings,
-  type VerifierFederationOptions,
-} from './verifier-federation.js'
+import { checkFederatedRequest, type VerifierFederationOptions } from './verifier-federation.js'
 import { checkX509Chain } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
 
@@ -64,8 +60,6 @@ export interface ResolvedAuthorizationRequest {
 }
 
 type VerifyJwt = ReturnType<typeof getOid4vcCallbacks>['verifyJwt']
-
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const thumbprint = (publicJwk: Record<string, unknown>) =>
   TypedArrayEncoder.toBase64Url(Kms.PublicJwk.fromUnknown(publicJwk).getJwkThumbprint('sha-256'))
@@ -231,18 +225,6 @@ export async function resolveAuthorizationRequest(
   const verifier =
     check ??
     uncheckedVerifier(jar ? { signer: jar.signer, payload: jar.jwt.payload, header: jar.jwt.header } : undefined)
-  try {
-    verifier.findings.push(...(await trustedAuthorityFindings(authorizationRequestPayload.dcql_query, federation)))
-  } catch (error) {
-    // A bug, not a verdict on any authority: the request still resolves.
-    verifier.findings.push({
-      code: 'trust.authority.unreachable',
-      severity: 'warning',
-      message: `trusted authorities could not be resolved: ${errorMessage(error)}`,
-      step: 'request',
-      area: 'trust',
-    })
-  }
   const credo = {
     authorizationRequestPayload: verifier.clientMetadata
       ? { ...authorizationRequestPayload, client_metadata: verifier.clientMetadata }

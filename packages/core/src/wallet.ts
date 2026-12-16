@@ -30,8 +30,8 @@ export interface WalletOptions extends AgentOptions {
    * credentials are verified with: the roots or intermediates a Request Object's `x5c` chain, or a Verifier
    * Attestation's, must reach. None (the default) reports every chain as not checked against anchors. Report only: an
    * untrusted verifier can still be presented to, unless strict mode is on for `trust`. An unreadable certificate fails
-   * `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix, and DCQL
-   * `trusted_authorities` of type `openid_federation`, are resolved to `federationTrustAnchors`.
+   * `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix are resolved to
+   * `federationTrustAnchors`.
    */
   verifierTrustAnchors?: readonly string[]
   /**

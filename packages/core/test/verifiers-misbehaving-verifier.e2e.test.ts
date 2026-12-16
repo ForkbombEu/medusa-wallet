@@ -591,7 +591,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
      * `certificate_chain` replaces the x5c chain and recomputes the x509_hash client id from its leaf, so the chain is
      * the only defect. medusa checks a Request Object's chain apart from issuers, against the verifier trust anchors
      * (`verifier-x509.ts`): each defect is a finding of area `trust` and `verifier.trust` says whether an anchor vouches
-     * for the verifier, refused only in strict mode for `trust` (`invalid_client`). capture-wallet signs with its leaf
+     * for the verifier, refused only in strict mode for `trust` (`invalid_request`). capture-wallet signs with its leaf
      * alone, so the anchor here is that certificate, pinned: a warning, not an anchor inside the x5c. FCAF expects a wallet with a trust
      * list to refuse these requests; medusa does in strict mode for an `error` finding, and reports them otherwise.
      */
@@ -657,7 +657,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         })
 
         if (strictFinding === undefined) continue
-        it(`refuses a request signed under a ${chain} chain in strict mode for trust with invalid_client, and tells the verifier`, async (context) => {
+        it(`refuses a request signed under a ${chain} chain in strict mode for trust with invalid_request, and tells the verifier`, async (context) => {
           const created = await session(context, { request_behavior: { certificate_chain: chain } })
 
           const error = await strictTrustWallet.presentation
@@ -667,8 +667,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           expect(error).toBeInstanceOf(StrictModeError)
           const refused = error as StrictModeError
           expect(refused.findings.map(({ code }) => code)).toEqual([strictFinding])
-          expect(refused.errorCode).toBe('invalid_client')
-          await expectVerifierTold(strictTrustWallet, refused, created.session_id, 'invalid_client')
+          expect(refused.errorCode).toBe('invalid_request')
+          await expectVerifierTold(strictTrustWallet, refused, created.session_id, 'invalid_request')
         })
       }
 

@@ -172,7 +172,8 @@ describe('verifier trust', () => {
         { code: 'trust.verifier.trusted', severity: 'info' },
       ])
       expect(pinned.findings.find(({ code }) => code === 'trust.verifier.x5c_leaf_is_anchor')).toMatchObject({
-        message: expect.stringContaining('no chain to a CA was checked'),
+        message: expect.stringContaining('HAIP 1.0 §5 keeps the trust anchor out of the x5c'),
+        spec: 'OpenID4VC HAIP 1.0 §5',
         step: 'request',
         area: 'trust',
       })
@@ -216,7 +217,8 @@ describe('verifier trust', () => {
       await open({ strict: { enabled: true, areas: ['trust'] } })
       const refused = await resolve({ chain: 'expired' }).catch((error: unknown) => error)
       expect(refused).toBeInstanceOf(StrictModeError)
-      expect(refused).toMatchObject({ errorCode: 'invalid_client' })
+      // §8.5: a Client Identifier Prefix's requirements violated, not a client_metadata conflict (invalid_client).
+      expect(refused).toMatchObject({ errorCode: 'invalid_request' })
     })
   })
 
@@ -251,31 +253,73 @@ describe('verifier trust', () => {
       expect(decodeSegment(kbJwt?.split('.')[1]).aud).toBe(`verifier_attestation:${FAKE_VERIFIER_HOST}`)
     })
 
-    it('warns that the attestation issuer was not checked when no verifier anchor is configured', async () => {
+    it('reports an attestation issuer not checked, with no verifier anchor configured, as an error strict mode refuses', async () => {
       const request = await resolve({ clientIdPrefix: 'verifier_attestation' })
       expect(trustFindings(request)).toEqual([
         { code: 'trust.verifier_attestation.anchors_not_configured', severity: 'info' },
-        { code: 'trust.verifier_attestation.issuer_not_checked', severity: 'warning' },
+        { code: 'trust.verifier_attestation.issuer_not_checked', severity: 'error' },
       ])
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({ strict: { enabled: true, areas: ['trust'] } })
+      const refused = await resolve({ clientIdPrefix: 'verifier_attestation' }).catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(StrictModeError)
+      expect(refused).toMatchObject({ errorCode: 'invalid_request' })
     })
 
     it.each<[string, NonNullable<FakeRequestOptions['attestation']>, string]>([
       ['a typ other than verifier-attestation+jwt', { header: { typ: 'JWT' } }, 'typ'],
       ['a sub other than the client id', { claims: { sub: 'someone.else.test' } }, 'sub_mismatch'],
       ['no exp', { claims: { exp: undefined } }, 'exp_missing'],
-      ['an exp in the past', { claims: { exp: Math.floor(Date.now() / 1000) - 60 } }, 'expired'],
+      ['an exp past the clock skew', { claims: { exp: Math.floor(Date.now() / 1000) - 120 } }, 'expired'],
       ['an nbf in the future', { claims: { nbf: Math.floor(Date.now() / 1000) + 3600 } }, 'not_yet_valid'],
-      [
-        'redirect_uris without the response_uri',
-        { claims: { redirect_uris: ['https://elsewhere.test/cb'] } },
-        'redirect_uri_not_listed',
-      ],
       ['a signature by another key than its x5c', { forgedSignature: true }, 'signature_invalid'],
       ['no x5c or jwk to verify it with', { header: { x5c: undefined } }, 'unverifiable'],
     ])('reports an attestation with %s, and resolves', async (_case, attestation, code) => {
       await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
       const request = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
       expect(trustFindings(request)).toContainEqual({ code: `trust.verifier_attestation.${code}`, severity: 'error' })
+    })
+
+    it('tolerates an exp within the clock skew', async () => {
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+      const exp = Math.floor(Date.now() / 1000) - 10
+      const request = await resolve({ clientIdPrefix: 'verifier_attestation', attestation: { claims: { exp } } })
+      expect(trustFindings(request)).toEqual([{ code: 'trust.verifier_attestation.trusted', severity: 'info' }])
+    })
+
+    it('reports a redirect_uri the attestation does not list as an error, a response_uri as a warning', async () => {
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+      const attestation = { claims: { redirect_uris: ['https://elsewhere.test/cb'] } }
+      const posted = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
+      expect(trustFindings(posted)).toContainEqual({
+        code: 'trust.verifier_attestation.response_uri_not_listed',
+        severity: 'warning',
+      })
+      expect(posted.findings.find(({ code }) => code.endsWith('.response_uri_not_listed'))?.spec).toBe('medusa policy')
+      expect(trustFindings(posted).map(({ code }) => code)).not.toContain(
+        'trust.verifier_attestation.redirect_uri_not_listed',
+      )
+
+      const redirected = await resolve({
+        clientIdPrefix: 'verifier_attestation',
+        attestation,
+        parameters: { redirect_uri: 'https://verifier.medusa.test/cb' },
+      })
+      expect(redirected.findings.find(({ code }) => code.endsWith('.redirect_uri_not_listed'))).toMatchObject({
+        severity: 'error',
+        spec: 'OpenID4VP 1.0 §5.9.3',
+      })
+    })
+
+    it('reports an attestation issued in the future as a warning of medusa policy', async () => {
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+      const iat = Math.floor(Date.now() / 1000) + 3600
+      const request = await resolve({ clientIdPrefix: 'verifier_attestation', attestation: { claims: { iat } } })
+      expect(request.findings.find(({ code }) => code === 'trust.verifier_attestation.iat_future')).toMatchObject({
+        severity: 'warning',
+        spec: 'medusa policy',
+      })
     })
 
     it('reports an attestation issuer no verifier anchor trusts as an error', async () => {
@@ -387,32 +431,51 @@ describe('verifier trust', () => {
       })
     })
 
-    it('resolves DCQL trusted_authorities of type openid_federation as issuer trust', async () => {
-      const dcqlQuery = {
-        credentials: [
-          {
-            ...FAKE_SD_JWT_PID_QUERY.credentials[0],
-            trusted_authorities: [{ type: 'openid_federation', values: [ANCHOR, 'https://unknown.medusa.test'] }],
+    it('applies the federation metadata policy to the verifier metadata', async () => {
+      federation.subordinate(anchor, entity, {
+        claims: {
+          metadata_policy: {
+            openid_credential_verifier: {
+              client_name: { value: 'Medusa Federated Verifier' },
+              jwks: { essential: true },
+            },
           },
-        ],
-      }
-      const unchecked = await resolve({ dcqlQuery })
-      expect(trustFindings(unchecked)).toContainEqual({
-        code: 'trust.authority.anchors_not_configured',
-        severity: 'info',
+        },
       })
-
       await anchored()
-      const request = await resolve({ dcqlQuery })
-      expect(trustFindings(request)).toEqual(
-        expect.arrayContaining([
-          { code: 'trust.authority.trusted', severity: 'info' },
-          { code: 'trust.authority.not_in_federation', severity: 'warning' },
-        ]),
+      const request = await resolve({ clientIdPrefix: 'openid_federation' })
+      expect(request.verifier.trust.status).toBe('trusted')
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier.trusted', severity: 'info' },
+        { code: 'trust.verifier.metadata_policy_applied', severity: 'info' },
+        { code: 'trust.verifier.client_metadata_ignored', severity: 'info' },
+      ])
+      expect(request.raw.client_metadata).toMatchObject({ client_name: 'Medusa Federated Verifier' })
+    })
+
+    it('reports metadata that breaks the federation metadata policy as an invalid chain, refused in strict mode', async () => {
+      const policy = { openid_credential_verifier: { client_name: { essential: true } } }
+      federation.subordinate(anchor, entity, { claims: { metadata_policy: policy } })
+      await anchored()
+      const request = await resolve({ clientIdPrefix: 'openid_federation' })
+      expect(request.verifier.trust).toMatchObject({
+        status: 'invalid',
+        reason: expect.stringContaining('client_name: the parameter is essential and absent'),
+      })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier.chain_invalid', severity: 'error' },
+        { code: 'trust.verifier.client_metadata_ignored', severity: 'info' },
+      ])
+      expect(request.findings.find(({ code }) => code === 'trust.verifier.chain_invalid')?.spec).toBe(
+        'OpenID Federation 1.0 §6.1.4',
       )
-      expect(request.findings.find(({ code }) => code === 'trust.authority.trusted')?.message).toContain(
-        `the trusted authority ${ANCHOR} of query pid-sd-jwt`,
-      )
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({
+        federationTrustAnchors: [{ entityId: ANCHOR, jwks: { keys: [anchor.jwk] } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      await expect(resolve({ clientIdPrefix: 'openid_federation' })).rejects.toBeInstanceOf(StrictModeError)
     })
   })
 
