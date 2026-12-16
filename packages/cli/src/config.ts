@@ -9,6 +9,7 @@ import {
   type StrictArea,
   trustAnchorProblem,
   verifierTrustAnchorProblem,
+  verifierTrustedClientIdProblem,
 } from '@medusa-wallet/core'
 
 /**
@@ -17,7 +18,7 @@ import {
  * ```json
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
- *   "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"] },
+ *   "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"], "trustedClientIds": ["x509_san_dns:…"] },
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
  *   "strict": { "enabled": false, "areas": ["status"] },
@@ -43,6 +44,12 @@ export interface Config {
      * `verifierTrustAnchors`): what a Request Object's `x5c`, or its Verifier Attestation's, must reach. Report only.
      */
     trustAnchors: string[]
+    /**
+     * The client ids, prefix included, of verifiers trusted by name (core `verifierTrustedClientIds`, OpenID4VP 1.0
+     * §5.9.3): a request that authenticates one of them is trusted (an `x509_san_dns` or
+     * `verifier_attestation` one only when a verifier trust anchor vouches for its certificate or attester). Report only.
+     */
+    trustedClientIds: string[]
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
@@ -105,8 +112,9 @@ function federationSection(
 
 function verifierSection(value: unknown): Config['verifier'] {
   if (!isObject(value)) throw new ConfigError('"verifier" must be an object')
-  onlyKeys(value, ['trustAnchors'], '"verifier"')
-  const { trustAnchors } = value
+  onlyKeys(value, ['trustAnchors', 'trustedClientIds'], '"verifier"')
+  // Files written before trusted client ids existed have none.
+  const { trustAnchors, trustedClientIds = [] } = value
   if (!Array.isArray(trustAnchors) || !trustAnchors.every((anchor) => typeof anchor === 'string')) {
     throw new ConfigError('"verifier.trustAnchors" must be an array of PEM or base64 DER certificates')
   }
@@ -114,7 +122,14 @@ function verifierSection(value: unknown): Config['verifier'] {
     const problem = verifierTrustAnchorProblem(anchor)
     if (problem) throw new ConfigError(`"verifier.trustAnchors[${index}]": ${problem}`)
   }
-  return { trustAnchors }
+  if (!Array.isArray(trustedClientIds) || !trustedClientIds.every((clientId) => typeof clientId === 'string')) {
+    throw new ConfigError('"verifier.trustedClientIds" must be an array of client ids')
+  }
+  for (const [index, clientId] of trustedClientIds.entries()) {
+    const problem = verifierTrustedClientIdProblem(clientId)
+    if (problem) throw new ConfigError(`"verifier.trustedClientIds[${index}]": ${problem}`)
+  }
+  return { trustAnchors, trustedClientIds }
 }
 
 function webSection(value: unknown): Config['web'] {
@@ -192,9 +207,11 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
-  // Older config files have no "verifier": no anchors.
+  // Older config files have no "verifier": no anchors, no trusted client ids.
   const verifier =
-    value.verifier === undefined ? (base?.verifier ?? { trustAnchors: [] }) : verifierSection(value.verifier)
+    value.verifier === undefined
+      ? (base?.verifier ?? { trustAnchors: [], trustedClientIds: [] })
+      : verifierSection(value.verifier)
   const findings = value.findings === undefined ? base?.findings : findingsSection(value.findings)
   const strict = value.strict === undefined ? base?.strict : strictSection(value.strict)
   if (!web) throw new ConfigError('the config has no "web"')

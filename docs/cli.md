@@ -46,7 +46,10 @@ The file chosen is the only one read: files are never merged with each other, on
       }
     ]
   },
-  "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\nMIIB…\n-----END CERTIFICATE-----"] },
+  "verifier": {
+    "trustAnchors": ["-----BEGIN CERTIFICATE-----\nMIIB…\n-----END CERTIFICATE-----"],
+    "trustedClientIds": ["x509_san_dns:verifier.example"]
+  },
   "web": { "proxyUrl": "https://proxy.example/" },
   "findings": { "level": "warning" },
   "strict": { "enabled": false, "areas": ["status"] },
@@ -63,6 +66,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - `federation.trustAnchors` (required in the section): the anchors, each an entity identifier (https; http too with `--insecure-http`) and its public JWKS, EC or RSA keys with a `kid` and no private key. An empty list checks no issuer.
 - `federation.enabled` (optional, `true`): `false` skips the check.
 - `verifier.trustAnchors` (required in the section; the defaults have none, and a file without the section keeps the defaults'): the certificates, PEM or base64 DER, a verifier's Request Object `x5c` chain, or its Verifier Attestation's, must reach to be trusted (core `verifierTrustAnchors`, see `STANDARDS.md`, Verifier trust rules). They apply to verifiers only: issuers are not checked against them. An empty list reports every verifier chain as not checked against anchors (info). A string that is not a certificate is a usage error.
+- `verifier.trustedClientIds` (optional, none): the client ids of verifiers trusted by name, prefix included (`x509_hash:<hash>`, `x509_san_dns:<dns name>`, `decentralized_identifier:<did>`, `verifier_attestation:<id>`, `openid_federation:<entity id>`; core `verifierTrustedClientIds`, OpenID4VP 1.0 §5.9.3). A request whose client id is one of them, and which authenticates it (signed, its signature and client id binding verified), is trusted by it, with the info finding `trust.verifier.client_id_trusted`; its other findings stay. An `x509_san_dns` or `verifier_attestation` client id, which anyone can put in a certificate or an attestation, counts only when a verifier trust anchor already vouches for the certificate or the attester: otherwise trust is left as the anchors found it, with the warning `trust.verifier.client_id_not_authenticated`. To trust one verifier, list its `x509_hash` client id rather than pinning its certificate as an anchor. A string without one of those prefixes, a `redirect_uri` client id included (such a request cannot be signed), is a usage error.
 - `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
 - `findings.level` (`"info"`, `"warning"` or `"error"`, required in the section): the least severe finding printed on stderr. The web app's Settings start from the defaults' value.
 - `strict.enabled` (`true` or `false`) and `strict.areas` (an array of `"status"`, `"trust"`, `"issuance"`, `"presentation"`), both required in the section: strict mode, and the areas it applies to (see Strict mode below). The web app's Settings start from the defaults' values.
@@ -198,10 +202,11 @@ task run -- receive "$OFFER" --authorization-details
 
 `present` answers an OpenID4VP 1.0 authorization request with DCQL (see `docs/architecture.md`, Presentation): a URI of any scheme (`openid4vp://`, `haip-vp://`, `https://`...), plain, with a signed Request Object by value, or by reference. It never asks anything: without options it presents, for each query the request needs, the first credential that satisfies it (the most recently stored) with the fewest claims a claim set allows. `present inspect <request>` stops before answering and prints what `present` would work from, the resolved request: the verifier, the response mode and delivery, the queries, `matches` (each query's candidate credentials with `disclosedPaths`, the claims each would disclose by default), `unmatched` (with why), `transactionData`, `findings` and the request as resolved (`raw`).
 
-Both print to stderr first who the verifier is, as the request identifies it (with `verifier_attestation`, who attested it; with `openid_federation`, its entity and key), and whether medusa trusts whoever signed it, checked apart from issuers (`verifier.trustAnchors` in the config file for `x5c` chains and Verifier Attestations, the federation's anchors for `openid_federation`), report only; then one line per finding of the request from the level up: what the request does against OpenID4VP 1.0 (area `presentation`), and what medusa found about its signer (area `trust`, `STANDARDS.md`, Verifier trust rules: a self-signed leaf, a trust anchor inside the `x5c`, a broken, expired or incomplete chain, an untrusted root, the Verifier Attestation's checks, the verifier's federation trust chain):
+Both print to stderr first who the verifier is, as the request identifies it (with `verifier_attestation`, who attested it; with `openid_federation`, its entity and key), and whether medusa trusts whoever signed it, checked apart from issuers (`verifier.trustAnchors` in the config file for `x5c` chains and Verifier Attestations, the federation's anchors for `openid_federation`, `verifier.trustedClientIds` for any of them by its client id, `trusted via its client id`), report only; then one line per finding of the request from the level up: what the request does against OpenID4VP 1.0 (area `presentation`), and what medusa found about its signer (area `trust`, `STANDARDS.md`, Verifier trust rules: a self-signed leaf, a trust anchor inside the `x5c`, a broken, expired or incomplete chain, an untrusted root, the Verifier Attestation's checks, the verifier's federation trust chain):
 
 ```text
 verifier: x509_hash:Uvo3… (x509_hash): not trusted: no verifier trust anchors configured
+verifier: x509_san_dns:verifier.example (x509_san_dns): trusted via its client id
 request_uri POST: wallet_metadata (encryption key medusa-request-…), wallet_nonce 3q2-…; Request Object signed, not encrypted; wallet_nonce missing from the Request Object
 error: presentation: the Request Object does not carry the wallet_nonce medusa sent [vp.request_object.wallet_nonce_missing] (OpenID4VP 1.0 §5.10.1)
 verifier: verifier_attestation:verifier.example (verifier_attestation, attested by https://attester.example): not trusted: no verifier trust anchors configured

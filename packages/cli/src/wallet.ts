@@ -177,6 +177,7 @@ export async function withWallet<T>(
     allowInsecureHttp,
     federationTrustAnchors,
     verifierTrustAnchors: config.verifier.trustAnchors,
+    verifierTrustedClientIds: config.verifier.trustedClientIds,
     strict: strictModeFrom(flags, config),
   })
   try {

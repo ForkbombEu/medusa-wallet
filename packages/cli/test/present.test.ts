@@ -307,6 +307,21 @@ describe('present output', () => {
     expect(verifierNote(trusted, 'error')).toBe(
       'verifier: x509_san_dns:verifier.medusa.test (x509_san_dns): trusted via CN=Root\n',
     )
+    const byClientId = request({
+      verifier: {
+        clientIdPrefix: 'x509_san_dns',
+        clientId: 'x509_san_dns:verifier.medusa.test',
+        trust: {
+          status: 'trusted',
+          anchor: 'x509_san_dns:verifier.medusa.test',
+          clientId: true,
+          checkedAt: '2026-12-11T12:00:00Z',
+        },
+      },
+    })
+    expect(verifierNote(byClientId)).toBe(
+      'verifier: x509_san_dns:verifier.medusa.test (x509_san_dns): trusted via its client id\n',
+    )
   })
 
   it('says what request_uri_method=post sent and what came of the wallet_nonce', () => {

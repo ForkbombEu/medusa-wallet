@@ -32,18 +32,26 @@ describe('config', () => {
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
       scopes: {},
     })
-    // No verifier trust anchors: verifier chains are reported as not checked against anchors.
-    expect(DEFAULT_CONFIG.verifier).toEqual({ trustAnchors: [] })
+    // No verifier trust anchors: verifier chains are reported as not checked against anchors. No trusted client ids.
+    expect(DEFAULT_CONFIG.verifier).toEqual({ trustAnchors: [], trustedClientIds: [] })
   })
 
   it('reads verifier trust anchors, and keeps none for a file written before they existed', () => {
     const certificate = selfSignedCertificate()
     expect(parseConfig({ verifier: { trustAnchors: [certificate] } }, DEFAULT_CONFIG)).toEqual({
       ...DEFAULT_CONFIG,
-      verifier: { trustAnchors: [certificate] },
+      verifier: { trustAnchors: [certificate], trustedClientIds: [] },
     })
     const { verifier: _, ...older } = DEFAULT_CONFIG
-    expect(parseConfig(older, undefined).verifier).toEqual({ trustAnchors: [] })
+    expect(parseConfig(older, undefined).verifier).toEqual({ trustAnchors: [], trustedClientIds: [] })
+  })
+
+  it('reads verifier trusted client ids, none for a file written before they existed', () => {
+    const trustedClientIds = ['x509_san_dns:verifier.example', 'x509_hash:Uvo3HtuIxuhC92rShpgqcT3YXwrqRxWEviRiA0OZszk']
+    expect(parseConfig({ verifier: { trustAnchors: [], trustedClientIds } }, DEFAULT_CONFIG).verifier).toEqual({
+      trustAnchors: [],
+      trustedClientIds,
+    })
   })
 
   it('reads what request_uri_method=post sends, each part on unless set to false', () => {
@@ -94,6 +102,18 @@ describe('config', () => {
     [{ verifier: { trustAnchors: 'x' } }, '"verifier.trustAnchors" must be an array of PEM or base64 DER certificates'],
     [{ verifier: { trustAnchors: ['nope'] } }, '"verifier.trustAnchors[0]": not a PEM or base64 DER certificate'],
     [{ verifier: { anchors: [] } }, '"verifier" has an unknown setting "anchors"'],
+    [
+      { verifier: { trustAnchors: [], trustedClientIds: 'x' } },
+      '"verifier.trustedClientIds" must be an array of client ids',
+    ],
+    [
+      { verifier: { trustAnchors: [], trustedClientIds: ['redirect_uri:https://verifier.example/cb'] } },
+      '"verifier.trustedClientIds[0]": a redirect_uri client id cannot be trusted',
+    ],
+    [
+      { verifier: { trustAnchors: [], trustedClientIds: ['verifier.example'] } },
+      '"verifier.trustedClientIds[0]": no client identifier prefix medusa can trust',
+    ],
     [{ federation: { enabled: true } }, '"federation.trustAnchors" must be an array of anchors'],
     [{ federation: { enabled: 'yes', trustAnchors: [] } }, '"federation.enabled" must be true or false'],
     [{ federation: { trustAnchors: [], anchors: [] } }, '"federation" has an unknown setting "anchors"'],
