@@ -271,7 +271,10 @@ export function requestUriPostNote(request: ResolvedPresentationRequest): string
 export function verifierNote(request: ResolvedPresentationRequest, level: FindingSeverity = 'warning'): string {
   const { clientId, clientIdPrefix, trust } = request.verifier
   const who = `${clientId} (${clientIdPrefix}${vouchedBy(request)})`
-  return `verifier: ${who}: ${describeVerifierTrust(trust)}\n${requestUriPostNote(request)}${findingLines(request.findings, level)}`
+  // The client id leads the line already.
+  const trusted =
+    trust.status === 'trusted' && trust.clientId ? 'trusted via its client id' : describeVerifierTrust(trust)
+  return `verifier: ${who}: ${trusted}\n${requestUriPostNote(request)}${findingLines(request.findings, level)}`
 }
 
 /**
