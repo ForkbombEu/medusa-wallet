@@ -31,6 +31,7 @@ import {
 } from './support/test-issuer.js'
 
 const STATUS_URI = 'https://status.medusa.test/lists/1'
+const HTTP_STATUS_URI = 'http://status.medusa.test/lists/1'
 const NOW = () => Math.floor(Date.now() / 1000)
 
 let testIssuer: TestIssuer
@@ -334,6 +335,51 @@ describe('checkStatus', () => {
 
     expect(error).toMatchObject({ name: 'StatusCheckError', message: 'The status list answered HTTP 404' })
     expect((error as StatusCheckError).response).toBe('gone')
+  })
+
+  describe('a list uri that is not https', () => {
+    const httpCredential = async () =>
+      wallet.credentials.import(
+        await testIssuer.sdJwtVc(undefined, undefined, { status: { status_list: { uri: HTTP_STATUS_URI, idx: 0 } } }),
+      )
+    const httpRequests = () => issuer.requests.filter((request) => request.url === HTTP_STATUS_URI)
+
+    it('is fetched and checked with allowInsecureHttp, with a warning', async () => {
+      await wallet.close()
+      wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), allowInsecureHttp: true })
+      const jwt = await testIssuer.statusListToken({
+        payload: {
+          sub: HTTP_STATUS_URI,
+          iat: NOW(),
+          exp: NOW() + 600,
+          status_list: { bits: 1, lst: await encodeStatusList([0]) },
+        },
+      })
+      issuer.routes[HTTP_STATUS_URI] = () =>
+        new Response(jwt, { headers: { 'content-type': 'application/statuslist+jwt' } })
+      const credential = await httpCredential()
+
+      const checked = await wallet.credentials.checkStatus(credential.id)
+
+      expect(checked.status).toBe('VALID')
+      expect(httpRequests()).toHaveLength(1)
+      expect(checked.findings).toContainEqual(
+        expect.objectContaining({ code: 'status.uri_insecure', severity: 'warning', area: 'status' }),
+      )
+    })
+
+    it('is not fetched without allowInsecureHttp: no status, a warning, even in strict mode', async () => {
+      await wallet.close()
+      wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), strict: STRICT_STATUS })
+      const credential = await httpCredential()
+
+      const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(StatusCheckError)
+      expect(error).not.toBeInstanceOf(StrictModeError)
+      expect((error as StatusCheckError).code).toBe('status.uri_insecure')
+      expect(httpRequests()).toEqual([])
+    })
   })
 
   it('surfaces the reference on the credential; one without a reference cannot be checked', async () => {
@@ -675,6 +721,49 @@ describe('checkStatus', () => {
       })
     })
 
+    describe('with a uri that is not https', () => {
+      const HTTP_AGGREGATION_URI = 'http://status.medusa.test/aggregation'
+      const httpAggregationRequests = () => issuer.requests.filter((request) => request.url === HTTP_AGGREGATION_URI)
+      const advertised = async () => {
+        const credential = await credentialAt(0)
+        await serve([0], {
+          payload: {
+            status_list: { bits: 1, lst: await encodeStatusList([0]), aggregation_uri: HTTP_AGGREGATION_URI },
+          },
+        })
+        issuer.routes[HTTP_AGGREGATION_URI] = () => Response.json({ status_lists: LISTS })
+        return credential
+      }
+      const insecure = expect.objectContaining({
+        code: 'status.uri_insecure',
+        severity: 'warning',
+        message: expect.stringContaining('aggregation'),
+      })
+
+      it('does not fetch it without allowInsecureHttp, and warns', async () => {
+        const credential = await advertised()
+
+        const checked = await wallet.credentials.checkStatus(credential.id, { aggregation: true })
+
+        expect(checked.status).toBe('VALID')
+        expect(httpAggregationRequests()).toEqual([])
+        expect(checked.findings.filter((finding) => finding.code.startsWith('status.aggregation'))).toEqual([])
+        expect(checked.findings).toContainEqual(insecure)
+        expect(checked.aggregation?.error).toBeDefined()
+      })
+
+      it('fetches it with allowInsecureHttp, and warns', async () => {
+        await wallet.close()
+        wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), allowInsecureHttp: true })
+        const credential = await advertised()
+
+        const checked = await wallet.credentials.checkStatus(credential.id, { aggregation: true })
+
+        expect(checked.aggregation).toEqual({ source: 'status_list', uri: HTTP_AGGREGATION_URI, statusLists: LISTS })
+        expect(checked.findings).toContainEqual(insecure)
+      })
+    })
+
     it("falls back on the issuer metadata's status_list_aggregation_endpoint, kept on receipt", async () => {
       await serve([0])
       serveAggregation()
@@ -803,12 +892,13 @@ describe('checking status on receipt', () => {
 
   // A wallet over the fake issuer, which advertises a notification endpoint and answers it.
   let opened = false
-  async function open(strict?: StrictMode) {
+  async function open(strict?: StrictMode, allowInsecureHttp?: boolean) {
     if (opened) await wallet.close()
     opened = true
     wallet = await openWallet({
       platform: issuer.platform(join(dir, 'wallet.db')),
       ...(strict !== undefined && { strict }),
+      ...(allowInsecureHttp !== undefined && { allowInsecureHttp }),
     })
   }
 
@@ -973,6 +1063,57 @@ describe('checking status on receipt', () => {
     ])
     expect((await statusStep())?.error?.message).toContain("The credential's status list reference is malformed")
     expect(statusRequests()).toEqual([])
+  })
+
+  describe('a list uri that is not https', () => {
+    const httpReference = { status_list: { uri: HTTP_STATUS_URI, idx: 1 } }
+    const httpRequests = () => issuer.requests.filter((request) => request.url === HTTP_STATUS_URI)
+    const insecure = expect.objectContaining({ code: 'status.uri_insecure', severity: 'warning', area: 'status' })
+
+    it('is fetched and checked with allowInsecureHttp, with a warning', async () => {
+      await open(undefined, true)
+      const jwt = await testIssuer.statusListToken({
+        payload: {
+          sub: HTTP_STATUS_URI,
+          iat: NOW(),
+          exp: NOW() + 600,
+          status_list: { bits: 1, lst: await encodeStatusList([1, 0]) },
+        },
+      })
+      issuer.routes[HTTP_STATUS_URI] = () =>
+        new Response(jwt, { headers: { 'content-type': 'application/statuslist+jwt' } })
+      issue(httpReference)
+
+      const [credential] = await receive()
+
+      expect(credential?.statusOnReceipt).toMatchObject({ status: 'VALID' })
+      expect(credential?.statusOnReceipt?.findings).toContainEqual(insecure)
+      expect(httpRequests()).toHaveLength(1)
+    })
+
+    it('is not fetched without allowInsecureHttp: not checked, a warning, the credential stored', async () => {
+      issue(httpReference)
+
+      const [credential] = await receive()
+
+      expect(credential?.statusOnReceipt?.status).toBeUndefined()
+      expect(credential?.statusOnReceipt?.findings).toEqual([insecure])
+      expect(httpRequests()).toEqual([])
+      expect(await wallet.credentials.list()).toHaveLength(1)
+      expect((await issuance())?.status).toBe('succeeded')
+      expect((await statusStep())?.error?.name).toBe('StatusListWarning')
+    })
+
+    it('is not refused by strict mode for status', async () => {
+      await open(STRICT_STATUS)
+      issue(httpReference)
+
+      const [credential] = await receive()
+
+      expect(credential?.statusOnReceipt?.findings).toEqual([insecure])
+      expect(await wallet.credentials.list()).toHaveLength(1)
+      expect(await notified()).toEqual(['credential_accepted'])
+    })
   })
 
   describe('with strict mode on for status', () => {
