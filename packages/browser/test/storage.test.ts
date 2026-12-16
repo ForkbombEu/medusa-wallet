@@ -110,6 +110,11 @@ describe('IndexedDB storage service', () => {
       expect(await ids({ size: 'small', $not: { flags: ['a'] } })).toEqual(['blue-small'])
     })
 
+    it('matches every record with an empty $and or $or, as Askar did', async () => {
+      expect(await ids({ $or: [] })).toEqual(['blue-small', 'red-large', 'red-small'])
+      expect(await ids({ $and: [] })).toEqual(['blue-small', 'red-large', 'red-small'])
+    })
+
     it('pages results with limit and offset', async () => {
       expect(await storage.findByQuery(context, GenericRecord, {}, { limit: 2 })).toHaveLength(2)
       expect(await storage.findByQuery(context, GenericRecord, {}, { offset: 2 })).toHaveLength(1)

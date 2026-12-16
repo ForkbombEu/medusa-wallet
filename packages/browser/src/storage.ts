@@ -24,7 +24,10 @@ interface StoredRecord {
   tags: Record<string, TagValue>
 }
 
-// Credo queries are tag equality; an array-valued tag matches when it contains every queried value.
+// Credo queries are tag equality; an array-valued tag matches when it contains every queried value. An empty `$or`
+// matches every record, as in Askar and the Node.js platform's storage (packages/node/src/storage.ts): Credo's DCQL
+// service sends `{ $or: [] }` for the formats a query does not ask for, and medusa logs why each of those credentials is
+// not a candidate.
 function matches(tags: Record<string, TagValue>, query: Query<BaseRecord>): boolean {
   const { $and, $or, $not, ...simple } = query as Record<string, unknown> & {
     $and?: Query<BaseRecord>[]
@@ -32,7 +35,7 @@ function matches(tags: Record<string, TagValue>, query: Query<BaseRecord>): bool
     $not?: Query<BaseRecord>
   }
   if ($and && !$and.every((inner) => matches(tags, inner))) return false
-  if ($or && !$or.some((inner) => matches(tags, inner))) return false
+  if ($or && $or.length > 0 && !$or.some((inner) => matches(tags, inner))) return false
   if ($not && matches(tags, $not)) return false
   return Object.entries(simple).every(([name, wanted]) => {
     const actual = tags[name]
