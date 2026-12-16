@@ -145,13 +145,13 @@ export interface PresentationExchanges {
 
 /**
  * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
- * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_client` for one about
- * `client_metadata`, `invalid_request` otherwise, the verifier's trust (area `trust`) included.
+ * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_request` otherwise:
+ * `client_metadata` and the verifier's trust (area `trust`) included, since §8.5 gives `invalid_client` to
+ * `client_metadata` conflicts with metadata the wallet knows only.
  */
 export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
   if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
   if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
-  if (findings.some((finding) => finding.code.startsWith('vp.client_metadata.'))) return 'invalid_client'
   // §8.5 gives `invalid_client` to client_metadata conflicts only; a verifier that does not meet its Client Identifier
   // Prefix's trust requirements is `invalid_request` ("requirements of a certain prefix were violated").
   return 'invalid_request'
@@ -470,7 +470,7 @@ export function createPresentation(
             if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, clientMetadata)) {
               throw new PresentationRequestError(
                 'The request gives no key to encrypt a direct_post.jwt response to: client_metadata.jwks has no ECDH-ES key',
-                'invalid_client',
+                'invalid_request',
               )
             }
             request.findings.push(

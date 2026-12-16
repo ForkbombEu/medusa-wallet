@@ -439,11 +439,11 @@ describe('presentation', () => {
       )
     })
 
-    it('refuses a Request Object whose x509_hash does not match its certificate as invalid_client', async () => {
-      await expectRefused(await byValue({ client_id: 'x509_hash:not-the-hash' }), 'invalid_client')
+    it('refuses a Request Object whose x509_hash does not match its certificate as invalid_request', async () => {
+      await expectRefused(await byValue({ client_id: 'x509_hash:not-the-hash' }), 'invalid_request')
     })
 
-    it('refuses a direct_post.jwt request whose client_metadata gives no key to encrypt to as invalid_client', async () => {
+    it('refuses a direct_post.jwt request whose client_metadata gives no key to encrypt to as invalid_request', async () => {
       const { uri, payload } = await verifier.request({
         dcqlQuery: FAKE_SD_JWT_PID_QUERY,
         delivery: 'by_value',
@@ -457,16 +457,16 @@ describe('presentation', () => {
         parameters: { client_metadata: withoutKeys },
       })
       expect(uri).not.toBe(bare)
-      await expectRefused(bare, 'invalid_client', /no key to encrypt a direct_post\.jwt response to/)
+      await expectRefused(bare, 'invalid_request', /no key to encrypt a direct_post\.jwt response to/)
     })
 
-    it('refuses a redirect_uri client id that is not the response_uri as invalid_client', async () => {
+    it('refuses a redirect_uri client id that is not the response_uri as invalid_request', async () => {
       const { uri } = await verifier.request({
         dcqlQuery: FAKE_SD_JWT_PID_QUERY,
         delivery: 'plain',
         parameters: { client_id: 'redirect_uri:https://elsewhere.medusa.test/response' },
       })
-      await expectRefused(uri, 'invalid_client')
+      await expectRefused(uri, 'invalid_request')
     })
 
     it('refuses a request_uri that answers 404 as invalid_request, with what it answered', async () => {
