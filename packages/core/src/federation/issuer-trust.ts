@@ -3,6 +3,7 @@ import type { ExchangeRecorder } from '../exchanges/recorder.js'
 import type { Exchange } from '../exchanges/types.js'
 import { trustAnchors } from './anchors.js'
 import { type ChainResolutionOptions, chainMetadata, type EntityStatement, resolveTrustChain } from './chain.js'
+import { MetadataPolicyError, resolvedMetadata } from './policy.js'
 import type { FederationMetadataCheck, FederationTrustAnchor, IssuerTrust } from './types.js'
 
 /**
@@ -35,17 +36,32 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
-/** Compares the issuer metadata medusa used with what the chain gives for the issuer. */
+/**
+ * Compares the issuer metadata medusa used with what the chain gives for the issuer, its `metadata_policy` applied
+ * (OpenID Federation 1.0 §6.1.4.2). A policy that cannot be resolved, or that the chain's metadata breaks, makes the
+ * chain invalid (§6.1.4): `policyError` says why, and the comparison is with the metadata the policy was not applied to.
+ */
 export function compareMetadata(
   used: Record<string, unknown>,
   statements: readonly EntityStatement[],
-): FederationMetadataCheck {
-  const { metadata, policyIgnored } = chainMetadata(statements, CREDENTIAL_ISSUER)
-  const differences = Object.keys(used)
-    .filter((key) => used[key] !== undefined)
-    .filter((key) => metadata === undefined || canonical(used[key]) !== canonical(metadata[key]))
-    .sort()
-  return { matches: differences.length === 0, differences, policyIgnored }
+): { metadata: FederationMetadataCheck; policyError?: MetadataPolicyError } {
+  const check = (
+    metadata: Record<string, unknown> | undefined,
+    policy: FederationMetadataCheck['policy'],
+  ): FederationMetadataCheck => {
+    const differences = Object.keys(used)
+      .filter((key) => used[key] !== undefined)
+      .filter((key) => metadata === undefined || canonical(used[key]) !== canonical(metadata[key]))
+      .sort()
+    return { matches: differences.length === 0, differences, policy }
+  }
+  try {
+    const resolved = resolvedMetadata(statements, CREDENTIAL_ISSUER)
+    return { metadata: check(resolved.metadata, resolved.policy) }
+  } catch (error) {
+    if (!(error instanceof MetadataPolicyError)) throw error
+    return { metadata: check(chainMetadata(statements, CREDENTIAL_ISSUER).metadata, 'failed'), policyError: error }
+  }
 }
 
 export function createIssuerTrustCheck(options: IssuerTrustOptions): IssuerTrustCheck {
@@ -63,6 +79,16 @@ export function createIssuerTrustCheck(options: IssuerTrustOptions): IssuerTrust
     const result = await resolveTrustChain(issuer, resolution)
     const checkedAt = new Date(now()).toISOString()
     if (result.status !== 'trusted') return { ...result, checkedAt }
+    const { metadata, policyError } = compareMetadata(used, result.statements)
+    if (policyError) {
+      // The chain reached an anchor, but a chain whose policy fails is invalid (§6.1.4).
+      return {
+        status: 'invalid',
+        reason: `the federation's metadata policy fails: ${policyError.message}`,
+        metadata,
+        checkedAt,
+      }
+    }
     return {
       status: 'trusted',
       anchor: result.anchor,
@@ -71,7 +97,7 @@ export function createIssuerTrustCheck(options: IssuerTrustOptions): IssuerTrust
         sub,
         expiresAt: new Date(exp * 1000).toISOString(),
       })),
-      metadata: compareMetadata(used, result.statements),
+      metadata,
       checkedAt,
     }
   }

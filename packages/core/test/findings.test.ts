@@ -111,19 +111,36 @@ describe('issuer trust findings', () => {
     ])
   })
 
-  it('reports a trusted chain, its metadata differences and an ignored metadata_policy', () => {
+  it('reports a trusted chain, its metadata differences and an applied metadata_policy', () => {
     const findings = issuerTrustFindings({
       status: 'trusted',
       anchor: 'https://anchor',
       chain: [],
-      metadata: { matches: false, differences: ['credential_endpoint'], policyIgnored: true },
+      metadata: { matches: false, differences: ['credential_endpoint'], policy: 'applied' },
       checkedAt,
     })
-    expect(findings.map(({ code, severity }) => [code, severity])).toEqual([
-      ['trust.trusted', 'info'],
-      ['trust.metadata_mismatch', 'warning'],
-      ['trust.metadata_policy_ignored', 'info'],
+    expect(findings.map(({ code, severity, spec }) => [code, severity, spec])).toEqual([
+      ['trust.trusted', 'info', 'OpenID Federation 1.0 §10'],
+      ['trust.metadata_mismatch', 'warning', 'OpenID Federation 1.0 §5.1'],
+      ['trust.metadata_policy_applied', 'info', 'OpenID Federation 1.0 §6.1.4.2'],
     ])
     expect(findings[1]?.message).toBe("the issuer metadata differs from the federation's in credential_endpoint")
+  })
+
+  it('reports a chain whose metadata_policy fails as invalid, with the differences without the policy', () => {
+    const findings = issuerTrustFindings({
+      status: 'invalid',
+      reason:
+        "the federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent",
+      metadata: { matches: false, differences: ['credential_endpoint'], policy: 'failed' },
+      checkedAt,
+    })
+    expect(findings.map(({ code, severity, spec }) => [code, severity, spec])).toEqual([
+      ['trust.chain_invalid', 'error', 'OpenID Federation 1.0 §6.1.4'],
+      ['trust.metadata_mismatch', 'warning', 'OpenID Federation 1.0 §5.1'],
+    ])
+    expect(findings[1]?.message).toBe(
+      "the issuer metadata differs from the federation's (metadata policy not applied) in credential_endpoint",
+    )
   })
 })

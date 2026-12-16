@@ -586,7 +586,7 @@ describe('Receive', () => {
           status: 'trusted',
           anchor: 'https://federation.credimi.io',
           chain: [],
-          metadata: { matches: false, differences: ['credential_endpoint'], policyIgnored: false },
+          metadata: { matches: false, differences: ['credential_endpoint'], policy: 'none' },
           checkedAt: '2026-05-20T12:32:00.500Z',
         },
       }),

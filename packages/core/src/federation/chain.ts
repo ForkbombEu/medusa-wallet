@@ -314,18 +314,17 @@ export async function resolveTrustChain(entityId: string, options: ChainResoluti
 /**
  * The metadata of `entityType` the chain gives the leaf: its Entity Configuration's, with the parameters the
  * Subordinate Statement about it sets in `metadata` overriding them. `metadata_policy` is not
- * applied; `policyIgnored` says whether the chain has one.
+ * applied here: `resolvedMetadata` (`policy.ts`) applies it.
  */
 export function chainMetadata(
   statements: readonly EntityStatement[],
   entityType: string,
-): { metadata: Record<string, unknown> | undefined; policyIgnored: boolean } {
+): { metadata: Record<string, unknown> | undefined } {
   const of = (statement: EntityStatement | undefined, claim: string) =>
     (statement?.payload[claim] as Record<string, Record<string, unknown> | undefined> | undefined)?.[entityType]
   const [leaf, superior] = statements
   const own = of(leaf, 'metadata')
   const overrides = of(superior, 'metadata')
   const metadata = own || overrides ? { ...own, ...overrides } : undefined
-  const policyIgnored = statements.slice(1).some((statement) => statement.payload.metadata_policy !== undefined)
-  return { metadata, policyIgnored }
+  return { metadata }
 }
