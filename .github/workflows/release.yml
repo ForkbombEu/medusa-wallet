@@ -1,0 +1,97 @@
+name: release
+
+# Builds the CLI as a single executable (a Node.js SEA, see packages/cli/scripts/sea.ts) for linux-x64 and
+# linux-arm64, and publishes both in a GitHub Release when a tag vX.Y.Z is pushed (`task release VERSION=x.y.z`).
+# The version is stamped from the tag here; nothing is committed. On a pull request that touches the release files it
+# is a dry run: both executables are built and smoke-tested, and nothing is published. See docs/release.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packages/cli/scripts/**
+      - packages/cli/package.json
+      - pnpm-lock.yaml
+      - mise.toml
+      - Taskfile.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      # The Node.js the executable embeds: exact, over mise.toml's `latest`. 25.5 or later has `node --build-sea`.
+      MISE_NODE_VERSION: 26.15.0
+      EXECUTABLE: medusa-wallet-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - name: Check the Node.js version
+        run: test "$(node --version)" = "v$MISE_NODE_VERSION"
+      - run: task install
+      - name: Stamp the version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then version="${GITHUB_REF_NAME#v}"; else version=0.0.0-dev; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          pnpm -r --include-workspace-root exec npm pkg set "version=$version"
+      - run: task sea
+      - name: Smoke test
+        run: |
+          smoke="$(mktemp -d)"
+          cp "packages/cli/dist/sea/$EXECUTABLE" "$smoke/"
+          cd "$smoke"
+          test "$(./"$EXECUTABLE" --version 2> stderr)" = "$VERSION (core $VERSION)"
+          test ! -s stderr
+          for run in create reopen; do
+            test "$(./"$EXECUTABLE" --wallet-dir "$smoke/wallet" credentials list 2> stderr)" = "[]"
+            test ! -s stderr
+          done
+          echo "$EXECUTABLE $VERSION: --version and credentials list (create, reopen) passed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.EXECUTABLE }}
+          path: packages/cli/dist/sea/${{ env.EXECUTABLE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: medusa-wallet-linux-*
+          path: release
+          merge-multiple: true
+      - name: Checksums
+        working-directory: release
+        run: sha256sum medusa-wallet-linux-* > SHA256SUMS && cat SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release/*
