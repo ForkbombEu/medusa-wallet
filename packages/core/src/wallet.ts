@@ -16,6 +16,7 @@ import { createDeletionNotifier } from './issuance/notification.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
 import { createVerifierTransport } from './presentation/transport.js'
+import { readVerifierTrustedClientIds } from './presentation/verifier-client-id.js'
 import { readVerifierTrustAnchors } from './presentation/verifier-x509.js'
 
 export interface WalletOptions extends AgentOptions {
@@ -34,6 +35,16 @@ export interface WalletOptions extends AgentOptions {
    * `federationTrustAnchors`.
    */
   verifierTrustAnchors?: readonly string[]
+  /**
+   * The client ids of verifiers trusted by name (OpenID4VP 1.0 §5.9.3), beside `verifierTrustAnchors`: full client ids,
+   * prefix included (`x509_hash:<hash>`, `x509_san_dns:<dns name>`, `decentralized_identifier:<did>`,
+   * `verifier_attestation:<id>`, `openid_federation:<entity id>`). A request whose effective client id is one of them,
+   * and which authenticates it (signed, its signature and client id binding verified), is trusted by it; an
+   * `x509_san_dns` or `verifier_attestation` one only when a verifier trust anchor vouches for its certificate or
+   * attester. None (the default) leaves the anchors to decide. Report only, as the anchors. An entry without one of those
+   * prefixes (`redirect_uri` included: such a request cannot be signed) fails `openWallet` with a TypeError.
+   */
+  verifierTrustedClientIds?: readonly string[]
   /**
    * Strict mode (see `STANDARDS.md`, Findings and strict mode). Off (the default), every finding is reported and kept
    * in the exchange log, and no flow is refused for one: medusa is a test and reporting tool. On, an `error` finding of
@@ -75,6 +86,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     if (problem) throw new TypeError(`Invalid federation trust anchor: ${problem}`)
   }
   const verifierAnchors = readVerifierTrustAnchors(options.verifierTrustAnchors ?? [])
+  const trustedClientIds = readVerifierTrustedClientIds(options.verifierTrustedClientIds ?? [])
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
   const recorder = createExchangeRecorder(options.platform.dependencies.fetch)
@@ -96,6 +108,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const status = createStatusChecker(agent, { recorder, store, strict })
   const verifierTrust = {
     anchors: verifierAnchors,
+    trustedClientIds,
     federation: {
       fetch: agent.config.agentDependencies.fetch,
       anchors: trustAnchors(anchors),

@@ -4,11 +4,13 @@ import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
+  describeVerifierTrust,
   type Finding,
   openWallet,
   type ResolvedPresentationRequest,
   StrictModeError,
   verifierTrustAnchorProblem,
+  verifierTrustedClientIdProblem,
   type Wallet,
   type WalletOptions,
 } from '../src/index.js'
@@ -174,8 +176,10 @@ describe('verifier trust', () => {
         { code: 'trust.verifier.trusted', severity: 'info' },
       ])
       expect(pinned.findings.find(({ code }) => code === 'trust.verifier.x5c_leaf_is_anchor')).toMatchObject({
-        message: expect.stringContaining('HAIP 1.0 §5 keeps the trust anchor out of the x5c'),
-        spec: 'OpenID4VC HAIP 1.0 §5',
+        message: expect.stringContaining(
+          '(direct trust, medusa policy): no chain to a CA was checked; a trusted client id is the standard alternative',
+        ),
+        spec: 'medusa policy',
         step: 'request',
         area: 'trust',
       })
@@ -442,6 +446,18 @@ describe('verifier trust', () => {
       expect(trustFindings(request)).toContainEqual({ code: 'trust.verifier.anchors_not_configured', severity: 'info' })
     })
 
+    it('trusts the verifier by its client id when no federation anchor vouches for it', async () => {
+      const clientId = `openid_federation:${FAKE_VERIFIER}`
+      await open({ verifierTrustedClientIds: [clientId] })
+      const request = await resolve({ clientIdPrefix: 'openid_federation' })
+      expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        { code: 'trust.verifier.client_metadata_ignored', severity: 'info' },
+        { code: 'trust.verifier.client_id_trusted', severity: 'info' },
+      ])
+    })
+
     it('reports a verifier its anchor has no statement about as not in a known federation', async () => {
       federation.routes.delete(`${ANCHOR}/fetch?sub=${encodeURIComponent(FAKE_VERIFIER)}`)
       await anchored()
@@ -575,6 +591,144 @@ describe('verifier trust', () => {
     })
   })
 
+  describe('trusted client ids', () => {
+    const clientIdTrusted = { code: 'trust.verifier.client_id_trusted', severity: 'info' }
+    const clientIdNotAuthenticated = { code: 'trust.verifier.client_id_not_authenticated', severity: 'warning' }
+
+    it('trusts an x509_hash verifier by its client id with no anchor, and says so', async () => {
+      const clientId = verifier.clientId('x509_hash')
+      await open({ verifierTrustedClientIds: [clientId] })
+      const request = await resolve({ clientIdPrefix: 'x509_hash' })
+      expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
+      expect(describeVerifierTrust(request.verifier.trust)).toBe(`trusted via client id ${clientId}`)
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        clientIdTrusted,
+      ])
+      expect(request.findings.find(({ code }) => code === clientIdTrusted.code)).toMatchObject({
+        message: expect.stringContaining(clientId),
+        spec: 'OpenID4VP 1.0 §5.9.3',
+        step: 'request',
+        area: 'trust',
+      })
+    })
+
+    it('leaves the anchors to decide for a client id the list does not hold', async () => {
+      await open({
+        verifierTrustAnchors: [verifier.rootCertificateBase64],
+        verifierTrustedClientIds: [verifier.clientId('x509_hash')],
+      })
+      const request = await resolve({ clientIdPrefix: 'x509_san_dns' })
+      expect(request.verifier.trust).toEqual({
+        status: 'trusted',
+        anchor: 'CN=Medusa Test Verifier CA, C=NL',
+        checkedAt: expect.any(String),
+      })
+      expect(trustFindings(request)).toEqual([{ code: 'trust.verifier.trusted', severity: 'info' }])
+    })
+
+    it('keeps the other trust findings, and strict mode for trust still refuses their errors', async () => {
+      const clientId = verifier.clientId('x509_hash')
+      await open({ verifierTrustedClientIds: [clientId] })
+      const withRoot = await resolve({ clientIdPrefix: 'x509_hash', chain: 'includes_root' })
+      expect(withRoot.verifier.trust).toMatchObject({ status: 'trusted', clientId: true })
+      expect(trustFindings(withRoot)).toContainEqual({
+        code: 'trust.verifier.x5c_includes_anchor',
+        severity: 'warning',
+      })
+      expect(trustFindings(withRoot)).toContainEqual(clientIdTrusted)
+
+      // A chain whose leaf is the listed one but which is broken after it: trusted by the client id, still an error.
+      const broken = await resolve({ clientIdPrefix: 'x509_hash', chain: 'broken' })
+      expect(broken.verifier.trust).toMatchObject({ status: 'trusted', clientId: true })
+      expect(trustFindings(broken)).toContainEqual({ code: 'trust.verifier.x5c_chain_broken', severity: 'error' })
+      await open({ verifierTrustedClientIds: [clientId], strict: { enabled: true, areas: ['trust'] } })
+      await expect(resolve({ clientIdPrefix: 'x509_hash', chain: 'broken' })).rejects.toBeInstanceOf(StrictModeError)
+    })
+
+    it('never trusts a listed client id whose Request Object signature does not verify', async () => {
+      const clientId = verifier.clientId('x509_hash')
+      await open({ verifierTrustedClientIds: [clientId] })
+      const { uri } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        clientIdPrefix: 'x509_hash',
+        delivery: 'by_value',
+      })
+      const request = new URLSearchParams(uri.split('?')[1]).get('request') ?? ''
+      const [header, payload, signature] = request.split('.')
+      const altered = `${header}.${payload}.${signature?.startsWith('A') ? 'B' : 'A'}${signature?.slice(1)}`
+
+      const resolved = await (wallet as Wallet).presentation.resolveRequest(
+        uri.replace(encodeURIComponent(request), encodeURIComponent(altered)),
+      )
+
+      expect(resolved.verifier.trust.status).toBe('invalid')
+      expect(trustFindings(resolved)).toContainEqual({ code: 'trust.verifier.signature_invalid', severity: 'error' })
+      expect(trustFindings(resolved)).not.toContainEqual(clientIdTrusted)
+    })
+
+    it('trusts an x509_san_dns client id only when a verifier trust anchor vouches for its certificate', async () => {
+      const clientId = verifier.clientId('x509_san_dns')
+      await open({ verifierTrustedClientIds: [clientId] })
+      const unanchored = await resolve({ clientIdPrefix: 'x509_san_dns' })
+      expect(unanchored.verifier.trust).toMatchObject({
+        status: 'unknown',
+        reason: 'no verifier trust anchors configured',
+      })
+      expect(trustFindings(unanchored)).toEqual([
+        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        clientIdNotAuthenticated,
+      ])
+      expect(unanchored.findings.find(({ code }) => code === clientIdNotAuthenticated.code)).toMatchObject({
+        message: `the client id ${clientId} is in the trusted list, but no verifier trust anchor vouches for the certificate that names it, so the client id is not authenticated`,
+        spec: 'OpenID4VP 1.0 §5.9.3',
+      })
+
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64], verifierTrustedClientIds: [clientId] })
+      const anchored = await resolve({ clientIdPrefix: 'x509_san_dns' })
+      expect(anchored.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
+      expect(trustFindings(anchored)).toEqual([{ code: 'trust.verifier.trusted', severity: 'info' }, clientIdTrusted])
+    })
+
+    it('trusts a verifier_attestation client id only when an anchor vouches for the attester, and the attestation binds it', async () => {
+      const clientId = verifier.clientId('verifier_attestation')
+      await open({ verifierTrustedClientIds: [clientId] })
+      const unanchored = await resolve({ clientIdPrefix: 'verifier_attestation' })
+      expect(unanchored.verifier.trust.status).toBe('unknown')
+      expect(trustFindings(unanchored)).toContainEqual(clientIdNotAuthenticated)
+      expect(unanchored.findings.find(({ code }) => code === clientIdNotAuthenticated.code)?.message).toContain(
+        'no verifier trust anchor vouches for the Verifier Attestation that names it',
+      )
+
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64], verifierTrustedClientIds: [clientId] })
+      const anchored = await resolve({ clientIdPrefix: 'verifier_attestation' })
+      expect(anchored.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
+      expect(trustFindings(anchored)).toEqual([
+        { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+        clientIdTrusted,
+      ])
+
+      for (const attestation of [{ claims: { sub: 'someone.else.test' } }, { forgedSignature: true }]) {
+        const unbound = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
+        expect(unbound.verifier.trust).not.toMatchObject({ clientId: true })
+        expect(trustFindings(unbound)).not.toContainEqual(clientIdTrusted)
+        expect(trustFindings(unbound)).not.toContainEqual(clientIdNotAuthenticated)
+      }
+    })
+
+    it('refuses to open with a client id medusa cannot trust', async () => {
+      await wallet?.close()
+      wallet = undefined
+      const platform = verifier.platform(join(dir, 'wallet.db'))
+      await expect(
+        openWallet({ platform, verifierTrustedClientIds: ['redirect_uri:https://verifier.medusa.test/cb'] }),
+      ).rejects.toThrow(/Verifier trusted client id 1 \(redirect_uri:.*\): a redirect_uri client id cannot be trusted/)
+      await expect(openWallet({ platform, verifierTrustedClientIds: ['medusa-test-verifier'] })).rejects.toThrow(
+        /no client identifier prefix medusa can trust/,
+      )
+    })
+  })
+
   it('reports a pre-registered verifier with a signed request, its signature checked with the key it names', async () => {
     const { requestObject } = await verifier.request({
       dcqlQuery: FAKE_SD_JWT_PID_QUERY,
@@ -607,5 +761,31 @@ describe('verifierTrustAnchorProblem', () => {
     } finally {
       await verifier.close()
     }
+  })
+})
+
+describe('verifierTrustedClientIdProblem', () => {
+  it('accepts a full client id with a prefix a signed request authenticates', () => {
+    for (const clientId of [
+      'x509_hash:Uvo3HtuIxuhC92rShpgqcT3YXwrqRxWEviRiA0OZszk',
+      'x509_san_dns:verifier.example',
+      'decentralized_identifier:did:web:verifier.example',
+      'verifier_attestation:verifier.example',
+      'openid_federation:https://verifier.example',
+    ]) {
+      expect(verifierTrustedClientIdProblem(clientId)).toBeUndefined()
+    }
+  })
+
+  it.each([
+    ['', 'empty'],
+    [' x509_san_dns:verifier.example', 'contains whitespace'],
+    ['verifier.example', 'no client identifier prefix medusa can trust'],
+    ['pre-registered:verifier.example', 'no client identifier prefix medusa can trust'],
+    ['redirect_uri:https://verifier.example/cb', 'a redirect_uri client id cannot be trusted'],
+    ['x509_hash:', 'nothing follows the x509_hash: prefix'],
+    ['decentralized_identifier:verifier.example', 'a decentralized_identifier client id is a DID'],
+  ])('names what is wrong with %j', (clientId, problem) => {
+    expect(verifierTrustedClientIdProblem(clientId)).toContain(problem)
   })
 })

@@ -94,8 +94,9 @@ export interface X509ChainCheckOptions {
 /**
  * Checks an `x5c` chain, leaf first: every certificate readable and current, each signed by the next, no self-signed
  * leaf and no trust anchor inside it (HAIP), and the last one issued by, or being, a verifier trust anchor. A leaf that
- * is itself an anchor (pinned) breaks the letter of HAIP 1.0 §5, which keeps the anchor out of the x5c while the leaf
- * must be in it: medusa accepts it, as a warning, so a verifier signing with one certificate can be trusted at all.
+ * is itself an anchor (direct trust, pinning) is medusa policy, not a trust anchor as RFC 5280 describes one (a CA): it
+ * is trusted with a warning, since no chain to a CA was checked; a trusted client id (`verifier-client-id.ts`, OpenID4VP
+ * 1.0 §5.9.3) is the standard way to trust one verifier.
  */
 export async function checkX509Chain(
   agentContext: AgentContext,
@@ -155,9 +156,9 @@ export async function checkX509Chain(
     )
   } else {
     const isAnchor = (certificate: X509Certificate) => anchors.some((anchor) => anchor.equal(certificate))
-    // The leaf is always in x5c: an anchor that is the leaf itself (direct trust, pinning) is medusa's deviation from
-    // HAIP 1.0 §5, reported as a warning; a CA in the x5c that is an anchor breaks HAIP 1.0 §5, a warning too: HAIP binds
-    // a verifier that declared it (`haip-vp://`), whose HAIP report makes the same rules errors (`haip.x5c_*`).
+    // The leaf is always in x5c: an anchor that is the leaf itself (direct trust, pinning) is medusa policy, reported as
+    // a warning; a CA in the x5c that is an anchor breaks HAIP 1.0 §5, a warning too: HAIP binds a verifier that
+    // declared it (`haip-vp://`), whose HAIP report makes the same rules errors (`haip.x5c_*`).
     const included = chain.slice(1).find(isAnchor)
     if (included) {
       finding(
@@ -170,8 +171,8 @@ export async function checkX509Chain(
       finding(
         'x5c_leaf_is_anchor',
         'warning',
-        `the verifier trust anchor is the certificate ${what} is signed with, ${leaf.subject} (direct trust): HAIP 1.0 §5 keeps the trust anchor out of the x5c, medusa accepts a pinned leaf, and no chain to a CA was checked`,
-        HAIP,
+        `the verifier trust anchor is the certificate ${what} is signed with, ${leaf.subject} (direct trust, medusa policy): no chain to a CA was checked; a trusted client id is the standard alternative (OpenID4VP 1.0 §5.9.3)`,
+        'medusa policy',
       )
     }
   }

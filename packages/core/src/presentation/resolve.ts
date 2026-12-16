@@ -28,6 +28,7 @@ import {
   x509HashBinding,
   x509SanDnsBinding,
 } from './verifier-binding.js'
+import { applyTrustedClientIds } from './verifier-client-id.js'
 import { checkFederatedRequest, type VerifierFederationOptions } from './verifier-federation.js'
 import { checkX509Chain, trustFinding } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
@@ -71,6 +72,8 @@ import { verifyWithJwk } from './verify-jws.js'
 export interface VerifierTrustOptions {
   /** The verifier trust anchors, read (`readVerifierTrustAnchors`). */
   anchors: readonly X509Certificate[]
+  /** The verifier trusted client ids, read (`readVerifierTrustedClientIds`). */
+  trustedClientIds: ReadonlySet<string>
   /** The wallet's federation trust anchors and fetch. */
   federation: VerifierFederationOptions
 }
@@ -372,9 +375,15 @@ export async function resolveAuthorizationRequest(
   })
   // A signature or a binding that fails leaves the verifier unauthenticated, whatever vouches for its signer.
   const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
-  const verifier: VerifierCheck = failed
+  const authenticated: VerifierCheck = failed
     ? { ...check, trust: { status: 'invalid', reason: failed.message, checkedAt: check.trust.checkedAt } }
     : check
+  const verifier = applyTrustedClientIds(
+    authenticated,
+    clientId.effectiveClientId,
+    requestObject !== undefined,
+    trustOptions.trustedClientIds,
+  )
 
   const transactionData = parsed.transaction_data
     ? parseTransactionData({ transactionData: parsed.transaction_data as string[] })

@@ -158,5 +158,6 @@ export {
   type VerifierResponse,
   type VerifierTrust,
 } from './presentation/types.js'
+export { verifierTrustedClientIdProblem } from './presentation/verifier-client-id.js'
 export { verifierTrustAnchorProblem } from './presentation/verifier-x509.js'
 export { openWallet, type Wallet, type WalletOptions } from './wallet.js'
