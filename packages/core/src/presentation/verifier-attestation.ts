@@ -19,6 +19,7 @@ export const VERIFIER_ATTESTATION_TYPE = 'verifier-attestation+jwt'
 const PREFIX = 'trust.verifier_attestation'
 const SPEC = 'OpenID4VP 1.0 §12'
 const BINDING_SPEC = 'OpenID4VP 1.0 §5.9.3'
+const POLICY = 'medusa policy'
 // Tolerated clock difference, in seconds, as for the Request Object's `iat`.
 const CLOCK_SKEW = 60
 
@@ -83,12 +84,13 @@ async function attestationSignature(
     })
     findings.push(...checked.findings)
     if (anchors.length === 0) {
+      // §5.9.3: a wallet that cannot establish trust in the issuer MUST refuse the request; medusa reports it.
       findings.push(
         trustFinding(
           PREFIX,
           'issuer_not_checked',
-          'warning',
-          `the Verifier Attestation issuer ${String(attestation.payload.iss)} was not checked: no verifier trust anchors configured`,
+          'error',
+          `the Verifier Attestation issuer ${String(attestation.payload.iss)} was not checked: no verifier trust anchors configured, so trust in it cannot be established`,
           BINDING_SPEC,
         ),
       )
@@ -168,7 +170,7 @@ export async function checkAttestedRequest(
   }
   const seconds = Math.floor(now.getTime() / 1000)
   if (typeof claims.exp !== 'number') finding('exp_missing', 'error', 'the Verifier Attestation has no exp')
-  else if (claims.exp <= seconds) {
+  else if (claims.exp + CLOCK_SKEW <= seconds) {
     finding('expired', 'error', `the Verifier Attestation expired at ${new Date(claims.exp * 1000).toISOString()}`)
   }
   if (typeof claims.nbf === 'number' && claims.nbf > seconds + CLOCK_SKEW) {
@@ -179,22 +181,30 @@ export async function checkAttestedRequest(
     )
   }
   if (typeof claims.iat === 'number' && claims.iat > seconds + CLOCK_SKEW) {
-    finding('iat_future', 'warning', 'the Verifier Attestation is issued in the future')
+    // §12 makes `iat` optional and sets no rule on it.
+    finding('iat_future', 'warning', 'the Verifier Attestation is issued in the future', POLICY)
   }
   const redirectUris = Array.isArray(claims.redirect_uris)
     ? claims.redirect_uris.filter((item): item is string => typeof item === 'string')
     : undefined
   if (redirectUris) {
-    for (const parameter of ['response_uri', 'redirect_uri'] as const) {
-      const value = payload[parameter]
-      if (typeof value === 'string' && !redirectUris.includes(value)) {
-        finding(
-          'redirect_uri_not_listed',
-          'error',
-          `the ${parameter} ${value} is not among the Verifier Attestation's redirect_uris`,
-          BINDING_SPEC,
-        )
-      }
+    // §5.9.3 requires the redirect_uri to be listed. It names no rule for the response_uri of `direct_post`, where the
+    // response goes instead: medusa reports one that is not listed as a warning.
+    if (typeof payload.redirect_uri === 'string' && !redirectUris.includes(payload.redirect_uri)) {
+      finding(
+        'redirect_uri_not_listed',
+        'error',
+        `the redirect_uri ${payload.redirect_uri} is not among the Verifier Attestation's redirect_uris`,
+        BINDING_SPEC,
+      )
+    }
+    if (typeof payload.response_uri === 'string' && !redirectUris.includes(payload.response_uri)) {
+      finding(
+        'response_uri_not_listed',
+        'warning',
+        `the response_uri ${payload.response_uri} is not among the Verifier Attestation's redirect_uris`,
+        POLICY,
+      )
     }
   }
 

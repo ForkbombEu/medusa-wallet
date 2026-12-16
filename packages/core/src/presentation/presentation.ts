@@ -146,14 +146,14 @@ export interface PresentationExchanges {
 /**
  * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
  * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_client` for one about
- * `client_metadata` or about the verifier's trust (area `trust`) alone, `invalid_request` otherwise.
+ * `client_metadata`, `invalid_request` otherwise, the verifier's trust (area `trust`) included.
  */
 export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
   if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
   if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
   if (findings.some((finding) => finding.code.startsWith('vp.client_metadata.'))) return 'invalid_client'
-  // A verifier medusa does not trust failed to authenticate as a client (RFC 6749 §5.2).
-  if (findings.every((finding) => finding.area === 'trust')) return 'invalid_client'
+  // §8.5 gives `invalid_client` to client_metadata conflicts only; a verifier that does not meet its Client Identifier
+  // Prefix's trust requirements is `invalid_request` ("requirements of a certain prefix were violated").
   return 'invalid_request'
 }
 

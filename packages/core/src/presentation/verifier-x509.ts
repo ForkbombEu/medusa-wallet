@@ -94,7 +94,8 @@ export interface X509ChainCheckOptions {
 /**
  * Checks an `x5c` chain, leaf first: every certificate readable and current, each signed by the next, no self-signed
  * leaf and no trust anchor inside it (HAIP), and the last one issued by, or being, a verifier trust anchor. A leaf that
- * is itself an anchor (pinned) is a warning, not an anchor inside the x5c: HAIP keeps the leaf there.
+ * is itself an anchor (pinned) breaks the letter of HAIP 1.0 §5, which keeps the anchor out of the x5c while the leaf
+ * must be in it: medusa accepts it, as a warning, so a verifier signing with one certificate can be trusted at all.
  */
 export async function checkX509Chain(
   agentContext: AgentContext,
@@ -154,7 +155,8 @@ export async function checkX509Chain(
     )
   } else {
     const isAnchor = (certificate: X509Certificate) => anchors.some((anchor) => anchor.equal(certificate))
-    // The leaf is always in x5c: an anchor that is the leaf itself (direct trust, pinning) is not the verifier's fault.
+    // The leaf is always in x5c: an anchor that is the leaf itself (direct trust, pinning) is medusa's deviation from
+    // HAIP 1.0 §5, reported as a warning; a CA in the x5c that is an anchor is the error.
     const included = chain.slice(1).find(isAnchor)
     if (included) {
       finding('x5c_includes_anchor', 'error', `the x5c of ${what} includes the trust anchor ${included.subject}`, HAIP)
@@ -162,7 +164,8 @@ export async function checkX509Chain(
       finding(
         'x5c_leaf_is_anchor',
         'warning',
-        `the verifier trust anchor is the certificate ${what} is signed with, ${leaf.subject} (direct trust): no chain to a CA was checked`,
+        `the verifier trust anchor is the certificate ${what} is signed with, ${leaf.subject} (direct trust): HAIP 1.0 §5 keeps the trust anchor out of the x5c, medusa accepts a pinned leaf, and no chain to a CA was checked`,
+        HAIP,
       )
     }
   }

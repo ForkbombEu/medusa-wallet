@@ -8,6 +8,7 @@ import {
   fetchSelfSignedEntityConfiguration,
   resolveTrustChain,
 } from '../federation/chain.js'
+import { MetadataPolicyError, resolvedMetadata } from '../federation/policy.js'
 import type { Finding } from '../findings.js'
 import type { VerifierTrust } from './types.js'
 import { trustFinding } from './verifier-x509.js'
@@ -15,16 +16,14 @@ import { verifyWithJwk } from './verify-jws.js'
 
 /**
  * OpenID Federation for verifiers: the `openid_federation` client identifier prefix (OpenID4VP 1.0 §5.9.3), whose
- * client id is the verifier's Entity Identifier and whose metadata comes from its trust chain, and DCQL
- * `trusted_authorities` of type `openid_federation` (§6.1.1). Both go through the issuer trust resolver
- * (`federation/chain.ts`) to the wallet's federation trust anchors and are reported as issuer trust is: trusted, not in
- * a known federation, unreachable, or chain invalid.
+ * client id is the verifier's Entity Identifier and whose metadata comes from its trust chain. It goes through the
+ * issuer trust resolver (`federation/chain.ts`) to the wallet's federation trust anchors and is reported as issuer
+ * trust is: trusted, not in a known federation, unreachable, or chain invalid.
  */
 
 export const VERIFIER_METADATA = 'openid_credential_verifier'
 const FEDERATION = 'OpenID Federation 1.0'
 const PREFIX = 'trust.verifier'
-const AUTHORITY_PREFIX = 'trust.authority'
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -106,9 +105,11 @@ const refuse = (message: string, code: 'invalid_request' | 'invalid_request_obje
 
 /**
  * Checks an `openid_federation` Request Object: resolves the verifier's trust chain, takes its
- * `openid_credential_verifier` metadata from the chain (from its own Entity Configuration when no chain reaches an
- * anchor, reported as such), and verifies the Request Object with the key of that metadata's `jwks` its `kid` names
- * (or throws PresentationRequestError).
+ * `openid_credential_verifier` metadata from the chain with the federation's metadata policy applied (from its own
+ * Entity Configuration when no chain reaches an anchor, reported as such), and verifies the Request Object with the
+ * key of that metadata's `jwks` its `kid` names (or throws PresentationRequestError). A metadata policy that cannot be
+ * resolved or applied makes the chain invalid (OpenID Federation 1.0 §6.1.4): that is an `error` finding, and medusa
+ * goes on with the metadata the policy was not applied to, so the request can still be reported on.
  */
 export async function checkFederatedRequest(
   agentContext: AgentContext,
@@ -154,17 +155,38 @@ export async function checkFederatedRequest(
       )
     }
   }
-  const { metadata, policyIgnored } = chainMetadata(statements, VERIFIER_METADATA)
-  if (policyIgnored) {
+  let metadata: Record<string, unknown> | undefined
+  try {
+    const resolved = resolvedMetadata(statements, VERIFIER_METADATA)
+    metadata = resolved.metadata
+    if (resolved.policy === 'applied') {
+      findings.push(
+        trustFinding(
+          PREFIX,
+          'metadata_policy_applied',
+          'info',
+          `the federation's metadata_policy for ${VERIFIER_METADATA} was applied to the verifier's metadata`,
+          `${FEDERATION} §6.1.4.2`,
+        ),
+      )
+    }
+  } catch (error) {
+    if (!(error instanceof MetadataPolicyError)) throw error
+    const reason = `the federation's metadata policy fails: ${error.message}`
+    // The chain reached an anchor, but a chain whose policy fails is invalid: it is not reported as trusted.
+    const trusted = findings.findIndex(({ code }) => code === `${PREFIX}.trusted`)
+    if (trusted >= 0) findings.splice(trusted, 1)
     findings.push(
       trustFinding(
         PREFIX,
-        'metadata_policy_ignored',
-        'info',
-        'the chain carries a metadata_policy, which medusa does not apply',
-        `${FEDERATION} §6.1`,
+        'chain_invalid',
+        'error',
+        `the verifier ${entityId}: chain invalid: ${reason}; medusa goes on with the metadata the policy was not applied to`,
+        `${FEDERATION} §6.1.4`,
       ),
     )
+    trust = { status: 'invalid', reason, checkedAt }
+    metadata = chainMetadata(statements, VERIFIER_METADATA).metadata
   }
   if (!metadata) {
     throw refuse(`${entityId} publishes no ${VERIFIER_METADATA} metadata in its federation`, 'invalid_request')
@@ -187,51 +209,4 @@ export async function checkFederatedRequest(
     )
   }
   return { publicJwk, entityId, kid, clientMetadata: metadata, trust, findings }
-}
-
-/** The Entity Identifiers of DCQL `trusted_authorities` of type `openid_federation`, with the queries naming each. */
-export function federationAuthorities(dcqlQuery: unknown): Map<string, string[]> {
-  const authorities = new Map<string, string[]>()
-  const credentials = isObject(dcqlQuery) && Array.isArray(dcqlQuery.credentials) ? dcqlQuery.credentials : []
-  for (const query of credentials) {
-    if (!isObject(query) || !Array.isArray(query.trusted_authorities)) continue
-    for (const authority of query.trusted_authorities) {
-      if (!isObject(authority) || authority.type !== 'openid_federation' || !Array.isArray(authority.values)) continue
-      for (const value of authority.values) {
-        if (typeof value !== 'string') continue
-        authorities.set(value, [...(authorities.get(value) ?? []), String(query.id)])
-      }
-    }
-  }
-  return authorities
-}
-
-/**
- * Resolves each `openid_federation` trusted authority a DCQL query names to the wallet's federation trust anchors,
- * reported as findings `trust.authority.*`: whether medusa can tell what the verifier means by it.
- */
-export async function trustedAuthorityFindings(
-  dcqlQuery: unknown,
-  federation: VerifierFederationOptions,
-): Promise<Finding[]> {
-  const authorities = federationAuthorities(dcqlQuery)
-  if (authorities.size === 0) return []
-  if (federation.anchors.size === 0) {
-    return [
-      trustFinding(
-        AUTHORITY_PREFIX,
-        'anchors_not_configured',
-        'info',
-        `trusted authorities ${[...authorities.keys()].join(', ')} were not resolved: no OpenID Federation trust anchors configured`,
-      ),
-    ]
-  }
-  const checkedAt = new Date((federation.now ?? Date.now)()).toISOString()
-  const findings: Finding[] = []
-  for (const [entityId, queryIds] of authorities) {
-    const resolution = await resolveTrustChain(entityId, federation)
-    const subject = `the trusted authority ${entityId} of ${queryIds.map((id) => `query ${id}`).join(', ')}`
-    findings.push(...resolutionReport(AUTHORITY_PREFIX, subject, resolution, checkedAt).findings)
-  }
-  return findings
 }
