@@ -577,10 +577,7 @@ function aggregationFor(
 /** Fetches a Status List Aggregation: `application/json` holding `status_lists`, an array of URIs. */
 async function fetchAggregation(agent: MedusaAgent, uri: string): Promise<string[]> {
   if (!URL.canParse(uri)) throw new StatusCheckError(`The status list aggregation uri is not a URL: ${uri}`)
-  const { protocol } = new URL(uri)
-  if (protocol !== 'https:' && !(protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
-    throw new StatusCheckError(`The status list aggregation uri is not https: ${uri}`)
-  }
+  assertFetchable(agent, uri, 'status list aggregation')
   let response: Response
   try {
     response = await agent.config.agentDependencies.fetch(uri, {
@@ -655,13 +652,30 @@ export interface StatusChecker {
   ): Promise<Map<SdJwtVcRecord | MdocRecord, StatusOnReceipt>>
 }
 
-/** Refuses a status list `uri` medusa may not fetch: anything but https, or http without `allowInsecureHttp`. */
-function assertFetchable(agent: MedusaAgent, uri: string): void {
+/**
+ * Refuses a `uri` medusa may not fetch: anything but https, or http without `allowInsecureHttp`. Nothing is sent, so
+ * no status is established (reported as a warning, see `insecureUri`): the draft has no https requirement.
+ */
+function assertFetchable(agent: MedusaAgent, uri: string, what = 'status list'): void {
   const { protocol } = new URL(uri)
   if (protocol !== 'https:' && !(protocol === 'http:' && agent.config.allowInsecureHttpUrls)) {
-    throw new StatusCheckError(`The status list uri is not https: ${uri}`, { code: 'status.uri_insecure' })
+    throw new StatusCheckError(
+      `The ${what} uri is not https and plain http is not allowed, so it is not fetched: ${uri}`,
+      {
+        code: 'status.uri_insecure',
+      },
+    )
   }
 }
+
+/**
+ * The warning for a status list (or aggregation) `uri` that is not https, fetched or not. Medusa policy, not the
+ * draft's: the token is signed, "without relying on other factors such as transport security or web PKI" (§11).
+ */
+const insecureUri = (uri: string, what = 'status list'): Finding[] =>
+  URL.canParse(uri) && new URL(uri).protocol !== 'https:'
+    ? [statusFinding('uri_insecure', 'warning', `the ${what} uri is not https: ${uri}`)]
+    : []
 
 const hex = (value: number) => `0x${value.toString(16).padStart(2, '0')}`
 
@@ -684,11 +698,13 @@ const signerNotLinked = (signer: StatusListSigner) =>
 
 /** The finding for a status that could not be established: the reference, the fetch or the token failed. */
 const unknownStatus = (error: unknown) =>
-  must(
-    error instanceof StatusCheckError ? error.code.replace(/^status\./, '') : 'unverifiable',
-    errorMessage(error),
-    tsl('§8.3'),
-  )
+  error instanceof StatusCheckError && error.code === 'status.uri_insecure'
+    ? statusFinding('uri_insecure', 'warning', errorMessage(error))
+    : must(
+        error instanceof StatusCheckError ? error.code.replace(/^status\./, '') : 'unverifiable',
+        errorMessage(error),
+        tsl('§8.3'),
+      )
 
 /**
  * The credential record metadata key under which the wallet keeps what the status check on receipt found, as
@@ -781,6 +797,7 @@ export function createStatusChecker(
         const signerLinkedToIssuer = linked(record, established.key)
         const findings = recorder.report(
           ...[
+            ...insecureUri(reference.uri),
             ...(established.value === 0 ? [] : [notValid(established.value, reference)]),
             ...established.findings,
             ...(signerLinkedToIssuer ? [] : [signerNotLinked(established.signer)]),
@@ -803,24 +820,28 @@ export function createStatusChecker(
           )
         }
         if (advertised) {
+          findings.push(...recorder.report(...insecureUri(advertised.uri, 'status list aggregation').map(inStatusStep)))
           // Its failure stays on the step, not on the check: the status is established already.
           aggregation = await recorder
             .step('status', () => fetchAggregation(agent, advertised.uri))
             .then(
               (statusLists) => ({ ...advertised, statusLists }),
               (error: unknown) => {
-                findings.push(
-                  ...recorder.report(
-                    inStatusStep(
-                      statusFinding(
-                        'aggregation_unavailable',
-                        'warning',
-                        `the status list aggregation could not be fetched: ${errorMessage(error)}`,
-                        tsl('§9'),
+                // Not fetched because it is not https: the uri_insecure warning above says so already.
+                if (!(error instanceof StatusCheckError && error.code === 'status.uri_insecure')) {
+                  findings.push(
+                    ...recorder.report(
+                      inStatusStep(
+                        statusFinding(
+                          'aggregation_unavailable',
+                          'warning',
+                          `the status list aggregation could not be fetched: ${errorMessage(error)}`,
+                          tsl('§9'),
+                        ),
                       ),
                     ),
-                  ),
-                )
+                  )
+                }
                 return {
                   ...advertised,
                   error: { name: error instanceof Error ? error.name : 'Error', message: errorMessage(error) },
@@ -883,6 +904,7 @@ export function createStatusChecker(
         value,
         signerLinkedToIssuer,
         findings: [
+          ...insecureUri(reference.uri),
           ...(value === 0 ? [] : [notValid(value, reference)]),
           ...findings,
           ...(signerLinkedToIssuer ? [] : [signerNotLinked(signer)]),

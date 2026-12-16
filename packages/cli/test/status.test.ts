@@ -88,15 +88,17 @@ describe('credentials status', { timeout: 20_000 }, () => {
     expect(result.code).toBe(0)
     // Reported: a status that is not VALID never fails the check without strict mode. The unlinked signer is info,
     // below the default level.
+    // The test server is plain http: the uri is fetched (--insecure-http) and reported as a warning.
+    const insecure = 'warning: status: the status list uri is not https: http:[^ ]+ \\[status\\.uri_insecure\\]\\n'
     const notValid =
       "error: status: The credential's status is INVALID \\(0x01\\) in http:[^ ]+ at index 1 \\[status\\.not_valid\\] \\(draft-ietf-oauth-status-list-16 §8\\.3\\)\\n"
-    expect(result.stderr).toMatch(new RegExp(`^${notValid}$`))
+    expect(result.stderr).toMatch(new RegExp(`^${insecure}${notValid}$`))
     const config = join(dir, 'info.json')
     await writeFile(config, JSON.stringify({ findings: { level: 'info' } }))
     const all = await runCli(['--insecure-http', '--config-file', config, 'credentials', 'status', id], env)
     expect(all.stderr).toMatch(
       new RegExp(
-        `^config: ${config}\\n${notValid}info: status: the status list is not signed by the credential's issuer key: [\\w-]+ \\[status\\.signer_not_linked\\] \\(draft-ietf-oauth-status-list-16 §11\\.3\\)\\n$`,
+        `^config: ${config}\\n${insecure}${notValid}info: status: the status list is not signed by the credential's issuer key: [\\w-]+ \\[status\\.signer_not_linked\\] \\(draft-ietf-oauth-status-list-16 §11\\.3\\)\\n$`,
       ),
     )
     const errorsOnly = join(dir, 'error.json')
@@ -129,7 +131,10 @@ describe('credentials status', { timeout: 20_000 }, () => {
     const result = await runCli(['--insecure-http', 'credentials', 'status', id, '--aggregation'], env)
 
     expect(result.code).toBe(0)
-    expect(result.stderr).not.toContain('aggregation')
+    // Only the warnings that the uris are plain http: nothing about the aggregation going wrong.
+    expect(result.stderr).toMatch(
+      /^warning: status: the status list uri is not https: http:[^ ]+ \[status\.uri_insecure\]\nwarning: status: the status list aggregation uri is not https: http:[^ ]+ \[status\.uri_insecure\]\n$/,
+    )
     expect(JSON.parse(result.stdout)).toMatchObject({
       status: 'VALID',
       list: { aggregationUri },
@@ -211,11 +216,11 @@ describe('credentials status', { timeout: 20_000 }, () => {
     )
   })
 
-  it('refuses a plain-http list without --insecure-http, and a credential with no reference', async () => {
+  it('does not fetch a plain-http list without --insecure-http, and a credential with no reference', async () => {
     const id = await imported({ status_list: { uri, idx: 0 } })
     expect(await runCli(['credentials', 'status', id], env)).toMatchObject({
       code: 1,
-      stderr: `error: StatusCheckError: The status list uri is not https: ${uri}\n`,
+      stderr: `error: StatusCheckError: The status list uri is not https and plain http is not allowed, so it is not fetched: ${uri}\n`,
     })
 
     const plain = await imported()
