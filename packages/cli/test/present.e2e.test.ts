@@ -254,24 +254,45 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
       verification: { errorResponse: { error: 'access_denied', payload: { error: 'access_denied' } } },
     })
   })
-  it('refuses a request whose signature does not verify, and tells the verifier with --notify-verifier', async (context) => {
+  it('presents to a request whose signature does not verify, reporting it, and refuses it in strict mode for trust', async (context) => {
     context.skip(fcafDisabled !== undefined, fcafDisabled)
+    await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
     const session = await createPresentationSession({
       dcql_query: SD_JWT_PID_DCQL,
       request_behavior: { signature: 'corrupt' },
     })
 
-    const presented = await runCli([...httpFlags, 'present', session.deeplink, '--notify-verifier'], env)
+    const presented = await runCli([...httpFlags, 'present', session.deeplink], env)
 
-    expect(presented.code).toBe(1)
-    expect(presented.stdout).toBe('')
-    const [line, ...detail] = presented.stderr.split('\n')
-    expect(line).toMatch(/^error: PresentationRequestError \[invalid_request_object\]: .* \(exchanges show [\w-]+\)$/)
+    expect(presented.code).toBe(0)
+    expect(presented.stderr).toMatch(
+      /^verifier: x509_hash:\S+ \(x509_hash\): invalid: [^\n]+\nerror: trust: [^\n]*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)\nprofile: HAIP 1\.0: met \(\d+\/\d+\)\n$/,
+    )
+    expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
+    await expectValidated(session.session_id)
+
+    // `--strict` turns strict mode on; the areas it covers come from the config only.
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ strict: { enabled: false, areas: ['trust'] } }))
+    const strict = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      request_behavior: { signature: 'corrupt' },
+    })
+
+    const refused = await runCli([...httpFlags, '--strict', 'present', strict.deeplink, '--notify-verifier'], env)
+
+    expect(refused.code).toBe(1)
+    expect(refused.stdout).toBe('')
+    const [config, line, finding, ...detail] = refused.stderr.split('\n')
+    expect(config).toBe(`config: ${join(dir, 'config.json')}`)
+    expect(line).toMatch(
+      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.signature_invalid\] \(exchanges show [\w-]+\)$/,
+    )
+    expect(finding).toMatch(/^error: trust: .*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)$/)
     expect(JSON.parse(detail.join('\n'))).toMatchObject({
       errorCode: 'invalid_request_object',
       sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 200 } },
     })
-    expect(walletError(await getPresentationSession(session.session_id))).toBe('invalid_request_object')
+    expect(walletError(await getPresentationSession(strict.session_id))).toBe('invalid_request_object')
   })
 
   it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
