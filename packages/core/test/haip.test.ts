@@ -9,9 +9,10 @@ import {
   openWallet,
   type ProfileReport,
   type ResolvedPresentationRequest,
+  StrictModeError,
   type Wallet,
 } from '../src/index.js'
-import { haipFindings, haipReport } from '../src/presentation/haip.js'
+import { haipFindings, haipReport, isHaipRequestUri } from '../src/presentation/haip.js'
 import { FakeIssuer } from './support/fake-issuer.js'
 import {
   FAKE_MDOC_PID_QUERY,
@@ -212,6 +213,74 @@ describe('HAIP 1.0 report', () => {
     expect(result.findings.every(({ severity }) => severity !== 'error')).toBe(true)
   })
 
+  describe('a request declared HAIP by haip-vp://', () => {
+    const declared = (uri: string) => uri.replace(/^openid4vp:/, 'haip-vp:')
+
+    async function anchoredRequest() {
+      return declared(
+        (
+          await verifier.request({
+            ...HAIP_REQUEST,
+            header: { x5c: [verifier.certificateBase64, verifier.rootCertificateBase64] },
+          })
+        ).uri,
+      )
+    }
+
+    it('reports a rule the request breaks as an error when it is resolved, once, and presents outside strict mode', async () => {
+      await setUp()
+      const request = await wallet.presentation.resolveRequest(await anchoredRequest())
+
+      expect(request.findings.filter(({ code }) => code.startsWith('haip.'))).toEqual([
+        {
+          code: 'haip.x5c_no_trust_anchor',
+          severity: 'error',
+          message: 'HAIP 1.0, declared by haip-vp://: x5c includes the trust anchor CN=Medusa Test Verifier CA, C=NL',
+          spec: 'OpenID4VC HAIP 1.0 §5',
+          step: 'request',
+          area: 'presentation',
+        },
+      ])
+
+      const result = await wallet.presentation.present(request)
+
+      const exchange = await exchangeOf(result.exchangeId)
+      expect(exchange.status).toBe('succeeded')
+      expect(verifier.responses).toHaveLength(1)
+      expect(
+        exchange.findings
+          .filter(({ code }) => code.startsWith('haip.'))
+          .map(({ code, severity, step }) => [code, severity, step]),
+      ).toEqual([
+        ['haip.x5c_no_trust_anchor', 'error', 'request'],
+        ['haip.not_met', 'info', 'presentation'],
+      ])
+    })
+
+    it('is refused by strict mode for presentation before anything is sent', async () => {
+      await setUp({ strict: true })
+
+      const error = await wallet.presentation.resolveRequest(await anchoredRequest()).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(StrictModeError)
+      expect((error as StrictModeError).findings.map(({ code }) => code)).toEqual(['haip.x5c_no_trust_anchor'])
+      expect(verifier.responses).toHaveLength(0)
+    })
+
+    it('is presented in strict mode when it follows every rule', async () => {
+      await setUp({ strict: true })
+      const request = await wallet.presentation.resolveRequest(declared((await verifier.request(HAIP_REQUEST)).uri))
+
+      const result = await wallet.presentation.present(request)
+
+      const exchange = await exchangeOf(result.exchangeId)
+      expect(exchange.profiles?.haip?.met).toBe(true)
+      expect(exchange.findings.filter(({ code }) => code.startsWith('haip.')).map(({ code }) => code)).toEqual([
+        'haip.met',
+      ])
+    })
+  })
+
   it('profiles a decline: what was sent is an Error Response, so holder binding is left out', async () => {
     await setUp()
     const request = await wallet.presentation.resolveRequest((await verifier.request(HAIP_REQUEST)).uri)
@@ -304,6 +373,27 @@ describe('haipReport', () => {
     const report = haipReport({ request: request(), sent: 'presentation', encryption, vpToken: { pid: [sdJwt(true)] } })
     expect(unmet(report)).toEqual([])
     expect(haipFindings(report).map(({ code, severity }) => [code, severity])).toEqual([['haip.met', 'info']])
+  })
+
+  it('makes each rule not met an error when the request declared HAIP by haip-vp://', () => {
+    const report: ProfileReport = {
+      met: false,
+      items: [
+        { rule: 'response_mode', met: false, spec: 'OpenID4VC HAIP 1.0 §5.1', detail: 'response_mode direct_post' },
+        { rule: 'dcql_query', met: true, spec: 'OpenID4VC HAIP 1.0 §5', detail: 'the request carries a dcql_query' },
+      ],
+    }
+    expect(haipFindings(report).map(({ code, severity }) => [code, severity])).toEqual([
+      ['haip.not_met', 'info'],
+      ['haip.response_mode', 'warning'],
+    ])
+    expect(haipFindings(report, true).map(({ code, severity }) => [code, severity])).toEqual([
+      ['haip.not_met', 'info'],
+      ['haip.response_mode', 'error'],
+    ])
+    expect(isHaipRequestUri(' HAIP-VP://?request_uri=x')).toBe(true)
+    expect(isHaipRequestUri('openid4vp://?request_uri=x')).toBe(false)
+    expect(isHaipRequestUri(undefined)).toBe(false)
   })
 
   it('reports a response_type other than vp_token, no dcql_query, enc values not both listed and a reused key', () => {
