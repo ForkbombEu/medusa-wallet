@@ -3,7 +3,9 @@ import {
   type Credential,
   type Finding,
   type FindingSeverity,
+  IssuanceError,
   type IssuerTrust as IssuerTrustResult,
+  OfferResolutionError,
   type ProofType,
   type ResolvedOffer,
   TxCodeRequiredError,
@@ -93,6 +95,15 @@ let issuerTrust = $state.raw<{ trust: IssuerTrustResult; log: string } | undefin
  * none of which failed it, with its log.
  */
 let found = $state.raw<{ findings: Finding[]; log: string } | undefined>()
+/**
+ * What the issuer was found with before anything was received: the issuer assessment of the resolved offer, shown
+ * while the offer waits for a choice or a code; after a failure, every finding the error carries (the assessment's,
+ * trust, what the flow found). A success shows them with the rest of the issuance's (`found`).
+ */
+const assessed = $derived.by((): Finding[] | undefined => {
+  if (error instanceof OfferResolutionError || error instanceof IssuanceError) return error.findings
+  return offer && received.length === 0 ? offer.findings : undefined
+})
 
 function reset() {
   offer = undefined
@@ -405,6 +416,11 @@ const txHint = $derived.by(() => {
       <Alert variant="warning" title="No login waiting">
         The issuer sent the browser back here, but this tab has no authorization code flow waiting for it, so nothing was received. Paste the offer again.
       </Alert>
+    {/if}
+
+    {#if assessed}
+      <!-- A failure links to its log below the error already. -->
+      <Findings findings={assessed} level={findingsLevel} title="What the issuer was found with" />
     {/if}
 
     {#if txSpec}
