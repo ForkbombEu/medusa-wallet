@@ -94,6 +94,10 @@ Each message is a native `<details>`: its summary is the method, the URL, the st
 
 The log keeps tokens, codes and credentials in clear, like the rest of the store.
 
+## Issuer assessment
+
+Resolving an offer assesses the issuer first (`docs/architecture.md`, Issuer assessment): core fetches the offer by reference, the Credential Issuer Metadata and the Authorization Server Metadata through the proxy, once each, and reports every problem as a finding of area Issuance (`vci.*`, `haip.vci.*`; `STANDARDS.md`). **Receive** shows them, from the level chosen in Settings, in a **What the issuer was found with** alert: on the offer review, while an offer that lists several credentials waits for the choice or one that needs a transaction code waits for it, before anything is requested; when the offer cannot be resolved, beside the `OfferResolutionError` (Credo stops at the first problem its parsing meets, the alert lists them all); when the issuance fails, with every finding the error carries (assessment, issuer trust, what the flow found). After a success they are part of **What the issuance was found with**. With **Strict mode** on for **Issuance**, an error finding refuses the issuance before any PAR or token request (`StrictModeError`). An offer that needs no choice and no code is received at once, as before: its findings show during and after the issuance, not before.
+
 ## Issuer trust
 
 On every issuance, while **Check issuer trust** is on (Settings, Federation), core resolves the issuer's OpenID Federation trust chain to the configured trust anchors, through the proxy like every other request, and keeps the result on the exchange (`docs/architecture.md`, Issuer trust). It is report only: the wallet receives from the issuer whatever it says. The app shows it in three places, with the DESIGN.md Alert, one component (`IssuerTrust.svelte`, wording in `src/lib/trust.ts`):

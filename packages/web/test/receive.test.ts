@@ -631,6 +631,65 @@ describe('Receive', () => {
     expect(screen.queryByText('The issuer was not notified')).toBeNull()
   })
 
+  const noIssuer = finding({
+    code: 'vci.as_metadata.issuer_missing',
+    severity: 'error',
+    message: 'https://issuer.example: the Authorization Server Metadata has no issuer',
+    spec: 'RFC 8414 §2',
+    step: 'offer',
+    area: 'issuance',
+  })
+  const noAttestation = finding({
+    code: 'haip.vci.wallet_attestation_not_advertised',
+    severity: 'info',
+    message: 'https://issuer.example does not list attest_jwt_client_auth',
+    spec: 'OpenID4VC HAIP 1.0 §4.4.1',
+    step: 'offer',
+    area: 'issuance',
+  })
+
+  it('shows the issuer assessment on the offer review, before the credentials are requested', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue({ ...twoConfigurations(), findings: [noIssuer, noAttestation] })
+    await paste()
+
+    const alert = (await screen.findByText('What the issuer was found with')).closest('.alert') as HTMLElement
+    expect(stub.receivePreAuthorized).not.toHaveBeenCalled()
+    expect(alert.textContent).toContain(
+      'Error · Issuance: https://issuer.example: the Authorization Server Metadata has no issuer',
+    )
+    expect(alert.textContent).toContain('vci.as_metadata.issuer_missing · RFC 8414 §2')
+    expect(alert.textContent).not.toContain('attest_jwt_client_auth')
+    expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
+  })
+
+  it('shows what the assessment found when the offer cannot be resolved', async () => {
+    const { stub } = setup()
+    const failure = new OfferResolutionError('Could not resolve the credential offer: Validation of metadata failed')
+    failure.findings = [noIssuer]
+    stub.resolveOffer.mockRejectedValue(failure)
+    await paste()
+
+    expect(await screen.findByText('OfferResolutionError')).toBeTruthy()
+    const alert = screen.getByText('What the issuer was found with').closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain('vci.as_metadata.issuer_missing')
+  })
+
+  it('shows the findings a failed issuance carries, once', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer({ findings: [noIssuer] }))
+    const failure = new IssuanceError('Token request failed', { error: 'invalid_grant' })
+    failure.findings = [noIssuer, finding({ code: 'trust.not_in_federation', area: 'trust', step: 'federation' })]
+    stub.receivePreAuthorized.mockRejectedValue(failure)
+    await paste()
+
+    expect(await screen.findByText('IssuanceError')).toBeTruthy()
+    expect(screen.getAllByText('What the issuer was found with')).toHaveLength(1)
+    const alert = screen.getByText('What the issuer was found with').closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain('vci.as_metadata.issuer_missing')
+    expect(alert.textContent).toContain('trust.not_in_federation')
+  })
+
   it('links a failed receive to the log of its exchange, the newest one', async () => {
     const { stub } = setup()
     stub.resolveOffer.mockResolvedValue(offer())
