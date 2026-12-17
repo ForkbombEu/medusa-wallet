@@ -56,7 +56,7 @@ const DELIVERIES: Array<[Delivery, Scheme]> = [
  */
 const KNOWN_VERIFIER_FAILURES: Partial<Record<Scheme, string>> = {
   // The hosted verifier certificate has a URI SAN and no dNSName SAN (`/openid4vp/client-identifiers` lists no
-  // x509_san_dns): creating the session fails in Credo's verifier, `HTTP 500 ... there are no SAN-DNS names`.
+  // x509_san_dns): capture-wallet refuses to create the session, `HTTP 400 {"error":"x509_san_dns_requires_dns_san"}`.
   x509_san_dns: 'the hosted verifier certificate has no dNSName SAN',
 }
 
@@ -159,7 +159,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         const failure = KNOWN_VERIFIER_FAILURES[scheme]
         if (scheme === 'x509_san_dns') {
           it(`${name}: fails on the verifier's side, ${failure}`, async () => {
-            await expect(createPresentationSession(options)).rejects.toThrow(/HTTP 500 .*no SAN-DNS names/)
+            await expect(createPresentationSession(options)).rejects.toThrow(/HTTP 400 .*x509_san_dns_requires_dns_san/)
           })
           continue
         }

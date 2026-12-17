@@ -244,9 +244,12 @@ export async function receivesAndStores(
 
   const issued = await getSession(session.session_id)
   expect(issued.status).toBe('credential_issued')
-  // What the issuer checked of the proof medusa sent.
+  // What the issuer checked of the proof medusa sent: `attestation` when asked for, or when the configuration offers
+  // no other proof type (medusa then sends it unasked, STANDARDS.md).
+  const proofTypes = Object.keys(issuerCase.configuration.proof_types_supported ?? {})
+  const attestationOnly = proofTypes.length > 0 && proofTypes.every((type) => type === 'attestation')
   expect(issued.checks).toMatchObject(
-    receiveOptions.proofType === 'attestation'
+    receiveOptions.proofType === 'attestation' || attestationOnly
       ? {
           proof_attestation_present: true,
           proof_jwt_present: false,
