@@ -22,7 +22,9 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  * - `presentation`: answering it: building the presentation and POSTing the Authorization Response to `response_uri`,
  *   or the Authorization Error Response of a decline or, when the caller asked for it, of a failure; and the
  *   verifier's answer.
- * - `offer`: resolving the credential offer and the issuer and authorization server metadata.
+ * - `offer`: resolving the credential offer and the issuer and authorization server metadata: the issuer assessment
+ *   fetches each document once and checks it (its findings are in this step), then Credo resolves the offer from
+ *   those answers.
  * - `federation`: resolving the issuer's OpenID Federation trust chain (entity statements). Report only: whatever it
  *   finds, kept in `Exchange.issuerTrust`, the flow goes on.
  * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).

@@ -33,6 +33,7 @@ function credoOffer(
 }
 
 const PRE_AUTHORIZED = 'urn:ietf:params:oauth:grant-type:pre-authorized_code'
+const NO_ASSESSMENT = { findings: [], documents: [] }
 
 describe('issuance', () => {
   let dir: string
@@ -56,6 +57,7 @@ describe('issuance', () => {
         },
         authorization_code: { issuer_state: 'state-1' },
       }),
+      NO_ASSESSMENT,
     )
 
     expect(offer).toEqual({
@@ -65,15 +67,17 @@ describe('issuance', () => {
         preAuthorizedCode: { txCode: { inputMode: 'numeric', length: 6, description: 'PIN from the email' } },
         authorizationCode: { issuerState: 'state-1' },
       },
+      findings: [],
+      documents: [],
     })
   })
 
   it('rejects an offer that names no credential configuration', () => {
-    expect(() => toResolvedOffer(credoOffer({}, []))).toThrow(OfferResolutionError)
+    expect(() => toResolvedOffer(credoOffer({}, []), NO_ASSESSMENT)).toThrow(OfferResolutionError)
   })
 
   it('rejects an offer naming a configuration the issuer metadata does not define', () => {
-    expect(() => toResolvedOffer(credoOffer({}, ['pid-sd-jwt', 'unknown']))).toThrow(/unknown/)
+    expect(() => toResolvedOffer(credoOffer({}, ['pid-sd-jwt', 'unknown']), NO_ASSESSMENT)).toThrow(/unknown/)
   })
 
   it('rejects an offer that is not a credential offer', async () => {
@@ -81,13 +85,16 @@ describe('issuance', () => {
   })
 
   it('asks for the transaction code before contacting the issuer', async () => {
-    const offer = toResolvedOffer(credoOffer({ [PRE_AUTHORIZED]: { 'pre-authorized_code': 'code', tx_code: {} } }))
+    const offer = toResolvedOffer(
+      credoOffer({ [PRE_AUTHORIZED]: { 'pre-authorized_code': 'code', tx_code: {} } }),
+      NO_ASSESSMENT,
+    )
 
     await expect(wallet.issuance.receivePreAuthorized(offer)).rejects.toBeInstanceOf(TxCodeRequiredError)
   })
 
   it('refuses the pre-authorized flow when the offer has no such grant', async () => {
-    const offer = toResolvedOffer(credoOffer({ authorization_code: {} }))
+    const offer = toResolvedOffer(credoOffer({ authorization_code: {} }), NO_ASSESSMENT)
 
     await expect(wallet.issuance.receivePreAuthorized(offer)).rejects.toBeInstanceOf(IssuanceError)
   })
@@ -97,12 +104,14 @@ describe('issuance', () => {
       credentialIssuer: 'x',
       credentialConfigurations: [],
       grants: { preAuthorizedCode: { txCode: undefined } },
+      findings: [],
+      documents: [],
     }
 
     await expect(wallet.issuance.receivePreAuthorized(forged)).rejects.toBeInstanceOf(TypeError)
   })
   it('refuses the authorization code flow when the offer has no such grant', async () => {
-    const offer = toResolvedOffer(credoOffer({ [PRE_AUTHORIZED]: { 'pre-authorized_code': 'code' } }))
+    const offer = toResolvedOffer(credoOffer({ [PRE_AUTHORIZED]: { 'pre-authorized_code': 'code' } }), NO_ASSESSMENT)
 
     await expect(wallet.issuance.startAuthorization(offer)).rejects.toThrow(/no authorization_code grant/)
   })

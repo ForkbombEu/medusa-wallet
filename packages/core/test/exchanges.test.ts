@@ -19,6 +19,7 @@ import {
   TxCodeRequiredError,
   type Wallet,
 } from '../src/index.js'
+import { createDocumentReplay } from '../src/issuance/assessment.js'
 import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
@@ -379,7 +380,8 @@ describe('exchange log storage failure', () => {
     const recorder = createExchangeRecorder(platform.dependencies.fetch)
     const encryption = createCredentialEncryption(recorder)
     const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
-    const agent = createAgent({ platform }, authorizationDetails.fetch)
+    const documents = createDocumentReplay(authorizationDetails.fetch)
+    const agent = createAgent({ platform }, documents.fetch)
     await agent.initialize()
     const broken = new Error('storage is down')
     const store = {
@@ -393,6 +395,7 @@ describe('exchange log storage failure', () => {
         store,
         encryption,
         authorizationDetails,
+        documents,
         checkStatusOnReceipt: async () => new Map(),
         strict: STRICT_OFF,
       })

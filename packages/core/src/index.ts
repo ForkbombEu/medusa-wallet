@@ -75,6 +75,8 @@ export {
   type StrictMode,
   strictRefusals,
 } from './findings.js'
+export type { AssessedDocument } from './issuance/assessment.js'
+export type { DocumentKind } from './issuance/assessment-checks.js'
 export {
   type AuthorizationOptions,
   type AuthorizationSession,

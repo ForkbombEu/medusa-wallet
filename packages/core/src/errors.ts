@@ -25,9 +25,15 @@ export class UnsupportedCredentialError extends MedusaError {
   override name = 'UnsupportedCredentialError'
 }
 
-/** The credential offer could not be parsed, fetched, or its issuer metadata resolved. */
+/**
+ * The credential offer could not be parsed, fetched, or its issuer metadata resolved. `findings` are what the issuer
+ * assessment found before the resolution failed (see `STANDARDS.md`, Findings and strict mode), and `exchangeId` names
+ * the issuance exchange that logged it.
+ */
 export class OfferResolutionError extends MedusaError {
   override name = 'OfferResolutionError'
+  exchangeId: string | undefined = undefined
+  findings: Finding[] = []
 }
 
 /** The offer requires a transaction code (tx_code) and none was given. */
@@ -39,9 +45,15 @@ export class TxCodeRequiredError extends MedusaError {
   }
 }
 
-/** A token or credential request was rejected; `response` holds what the issuer sent, when known. */
+/**
+ * A token or credential request was rejected; `response` holds what the issuer sent, when known. Once the flow call
+ * fails, `exchangeId` names the issuance exchange that logged it and `findings` are every finding of that exchange, the
+ * issuer assessment's included.
+ */
 export class IssuanceError extends MedusaError {
   override name = 'IssuanceError'
+  exchangeId: string | undefined = undefined
+  findings: Finding[] = []
 
   constructor(
     message: string,
@@ -83,7 +95,8 @@ export class StatusCheckError extends MedusaError {
 
 /**
  * Strict mode (`WalletOptions.strict`) is on for the area of at least one `error` finding, so the flow is refused, on
- * the protocol's failure path: an issuance stores nothing and tells the issuer `credential_failure`; a status check
+ * the protocol's failure path: an issuance refused for its issuer assessment (or federation trust) sends no PAR or
+ * token request; one refused later stores nothing and tells the issuer `credential_failure`; a status check
  * fails; a presentation request is not answered, and the verifier hears an Error Response only with
  * `notifyVerifier`. `findings` are those it was refused for (every finding stays in the exchange log); `exchangeId`
  * names the exchange that logged it; `status` is the status a refused on-demand check established; `errorCode` is the

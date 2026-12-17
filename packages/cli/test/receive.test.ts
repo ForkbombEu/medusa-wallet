@@ -33,6 +33,8 @@ const offer = (grants: ResolvedOffer['grants']): ResolvedOffer => ({
   credentialIssuer: 'https://issuer.medusa.test',
   credentialConfigurations: [],
   grants,
+  findings: [],
+  documents: [],
 })
 const preAuthorizedCode = { txCode: undefined }
 const authorizationCode = { issuerState: 'state-1' }

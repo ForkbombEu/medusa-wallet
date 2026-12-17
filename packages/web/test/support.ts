@@ -34,6 +34,8 @@ export function offer(overrides: Partial<ResolvedOffer> = {}): ResolvedOffer {
     credentialIssuer: 'https://issuer.example',
     credentialConfigurations: [{ id: 'pid-sd-jwt', format: 'dc+sd-jwt', type: 'urn:eudi:pid:1' }],
     grants: { preAuthorizedCode: { txCode: undefined } },
+    findings: [],
+    documents: [],
     ...overrides,
   }
 }
