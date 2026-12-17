@@ -282,17 +282,33 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(refused.code).toBe(1)
     expect(refused.stdout).toBe('')
-    const [config, line, finding, ...detail] = refused.stderr.split('\n')
+    const [config, profile, line, finding, ...detail] = refused.stderr.split('\n')
     expect(config).toBe(`config: ${join(dir, 'config.json')}`)
-    expect(line).toMatch(
-      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.signature_invalid\] \(exchanges show [\w-]+\)$/,
-    )
+    // The refusal was told to the verifier, so its HAIP 1.0 report comes before the error.
+    expect(profile).toBe('profile: HAIP 1.0: met (12/12)')
+    const exchangeId = line?.match(
+      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.signature_invalid\] \(exchanges show ([\w-]+)\)$/,
+    )?.[1]
+    expect(exchangeId).toBeDefined()
     expect(finding).toMatch(/^error: trust: .*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)$/)
+
+    // capture-wallet bug (`walletAuthorizationResponsePayload`, `src/openid4vp/credo-verifier.ts`): it takes a
+    // decrypted `direct_post.jwt` payload holding exactly two `.` for a JWT, fails to decode it and drops it, so the
+    // Error Response is answered 400 and the session records no wallet error. This payload holds two, both in
+    // `trust.verifier.signature_invalid`. The test turns red the day capture-wallet is fixed: then expect 200 and
+    // `invalid_request_object` recorded.
+    const shown = JSON.parse((await runCli(['exchanges', 'show', exchangeId as string], env)).stdout) as Exchange
+    const payload = shown.verification?.errorResponse?.payload
+    expect(payload).toMatchObject({ error: 'invalid_request_object' })
+    expect(JSON.stringify(payload).split('.')).toHaveLength(3)
     expect(JSON.parse(detail.join('\n'))).toMatchObject({
       errorCode: 'invalid_request_object',
-      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 200 } },
+      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 400 } },
     })
-    expect(walletError(await getPresentationSession(strict.session_id))).toBe('invalid_request_object')
+    const recorded = await getPresentationSession(strict.session_id)
+    expect(recorded.status).toBe('presentation_invalid')
+    expect(recorded.raw?.presentation_response).toBeDefined()
+    expect(walletError(recorded)).toBeUndefined()
   })
 
   it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
