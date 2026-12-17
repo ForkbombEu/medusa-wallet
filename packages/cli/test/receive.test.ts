@@ -343,7 +343,8 @@ describe('pending authorization', () => {
     const result = await runCli(['receive', '--complete', `${DEFAULT_REDIRECT_URI}?code=1`], env)
 
     expect(result.code).toBe(1)
-    expect(result.stderr).toMatch(/^error: IssuanceError: /)
+    // The findings the failure carries come first (trust, from the session's offer), then the error.
+    expect(result.stderr).toMatch(/^warning: trust: .*\nerror: IssuanceError: /s)
     await expect(loadPendingAuthorization(dir)).rejects.toThrow(/No pending authorization/)
   })
 })

@@ -6,7 +6,7 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 
 - Results go to **stdout** as JSON (`credentials show --raw` prints the raw credential). mdoc byte values are rendered as base64url.
 - Errors go to **stderr** as `error: <ErrorName>: <message>`, followed by `(exchanges show <id>)` when an exchange logged the failure; a presentation failure puts its OpenID4VP 1.0 §8.5 error code after the name, `error: <ErrorName> [<code>]: <message>`. Issuer error bodies follow as JSON under `response`; presentation failures add a JSON object with `errorCode`, `response` and `sentErrorResponse` (see Presenting).
-- Findings (what medusa noticed about an issuer, a verifier or a status list; see `STANDARDS.md`, Findings and strict mode) go to **stderr**, one line each, `<severity>: <area>: <message> [<code>] (<spec>)`, e.g. `error: status: the Status List Token expired at … [status.list_expired] (draft-ietf-oauth-status-list-16 §8.3)`, for those from the config's `findings.level` up (default `warning`: warnings and errors). A finding line never changes the exit code by itself: without strict mode an `error` finding is a report, and the exit code stays `0`. Every finding is in the exchange log whatever the level (`exchanges show <id>`, `findings`).
+- Findings (what medusa noticed about an issuer, a verifier or a status list; see `STANDARDS.md`, Findings and strict mode) go to **stderr**, one line each, `<severity>: <area>: <message> [<code>] (<spec>)`, e.g. `error: status: the Status List Token expired at … [status.list_expired] (draft-ietf-oauth-status-list-16 §8.3)`, for those from the config's `findings.level` up (default `warning`: warnings and errors). A failed `receive` or `offer inspect` prints the findings its failure carries (the issuer assessment's, trust, what the flow found) from the level up before the error line. A finding line never changes the exit code by itself: without strict mode an `error` finding is a report, and the exit code stays `0`. Every finding is in the exchange log whatever the level (`exchanges show <id>`, `findings`).
 - Exit codes: `0` success, `1` the operation failed (issuer or verifier rejected, credential not found, ...), `2` usage error (bad arguments, an unreadable config or trust anchor file).
 
 ## Configuration
@@ -79,7 +79,7 @@ The CLI never writes a config file: put one at `<wallet-dir>/config.json` (by de
 
 ### Strict mode
 
-medusa reports by default: what it finds is printed and logged, and no flow fails for it. `--strict` (or `"strict": { "enabled": true, … }` in the config file; `--no-strict` turns it off over the config) refuses a flow for an `error` finding of an area in the config's `strict.areas` (default `["status"]`): the command exits `1` with `error: StrictModeError: Strict mode (<areas>) refuses it: <message> [<code>]; … (exchanges show <id>)`, followed by one finding line for each finding it was refused for, whatever the level; stdout stays empty. The flag turns strict mode on or off; which areas it covers is chosen in the config only. Each area refuses along its protocol's failure path: `status` stores nothing and tells the issuer `credential_failure` on receipt, and fails `credentials status`; `trust` refuses an issuer whose federation chain is invalid before any request to it; `issuance` stores nothing and tells the issuer `credential_failure`; `presentation` answers nothing, and tells the verifier (an Error Response) only with `--notify-verifier`. Warnings and info never refuse. `--enforce-status` and `--no-enforce-status`, which did this for status alone before any release, are gone: they are usage errors (exit `2`).
+medusa reports by default: what it finds is printed and logged, and no flow fails for it. `--strict` (or `"strict": { "enabled": true, … }` in the config file; `--no-strict` turns it off over the config) refuses a flow for an `error` finding of an area in the config's `strict.areas` (default `["status"]`): the command exits `1` with `error: StrictModeError: Strict mode (<areas>) refuses it: <message> [<code>]; … (exchanges show <id>)`, followed by one finding line for each finding it was refused for, whatever the level; stdout stays empty. The flag turns strict mode on or off; which areas it covers is chosen in the config only. Each area refuses along its protocol's failure path: `status` stores nothing and tells the issuer `credential_failure` on receipt, and fails `credentials status`; `trust` refuses an issuer whose federation chain is invalid before any request to it; `issuance` refuses an `error` of the issuer assessment before any PAR or token request, and otherwise stores nothing and tells the issuer `credential_failure`; `presentation` answers nothing, and tells the verifier (an Error Response) only with `--notify-verifier`. Warnings and info never refuse. `--enforce-status` and `--no-enforce-status`, which did this for status alone before any release, are gone: they are usage errors (exit `2`).
 
 ```sh
 task run -- --strict receive "$OFFER"
@@ -93,7 +93,7 @@ The flags decide over any config. `--trust-anchor` gives the anchors: given once
 
 | Command                          | Description                                                                                                                                       |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `offer inspect <offer>`          | Resolve an offer and its issuer metadata without requesting anything                                                                              |
+| `offer inspect <offer>`          | Resolve an offer and its issuer metadata and assess the issuer (see Issuer assessment), without requesting anything                               |
 | `receive <offer> [options]`      | Run the offer's issuance flow and store every credential returned (see below)                                                                     |
 | `receive --complete <url>`       | Finish an authorization begun with `receive <offer> --start` (see below)                                                                          |
 | `present inspect <request>`      | Resolve an OpenID4VP request and match it against the wallet without answering it                                                                 |
@@ -136,6 +136,23 @@ task run -- receive "$OFFER" --manual-login
 #         https://issuer.example/authorize?client_id=medusa-wallet&request_uri=…
 #         then paste the URL you were redirected to (https://medusa-wallet.invalid/callback...):
 # stdin:  https://medusa-wallet.invalid/callback?iss=…&code=…
+```
+
+### Issuer assessment
+
+Before anything else, resolving an offer assesses the issuer: medusa fetches the offer (by reference), the Credential Issuer Metadata and the Authorization Server Metadata itself, once each, and checks them against OpenID4VCI 1.0, RFC 8414 and HAIP 1.0 (see `docs/architecture.md`, Issuer assessment; every code with its severity and section in `STANDARDS.md`). Every problem is a finding of area `issuance` (`vci.offer.*`, `vci.issuer_metadata.*`, `vci.as_metadata.*`, `haip.vci.*`), all of them at once, where Credo alone stops at the first one its parsing meets. `offer inspect` runs it alone: stdout prints the resolved offer with `findings` and `documents` (each URL fetched, its status and content type, or why there is none); stderr sums it up and lists the findings from the level up:
+
+```text
+assessment: 2 errors, 1 warning, 1 info, in 2 documents fetched
+error: issuance: the Credential Issuer Metadata has no credential_issuer [vci.issuer_metadata.credential_issuer_missing] (OpenID4VCI 1.0 §12.2.4)
+error: issuance: https://issuer.example: the Authorization Server Metadata has no issuer [vci.as_metadata.issuer_missing] (RFC 8414 §2)
+warning: issuance: https://issuer.example has no dpop_signing_alg_values_supported [haip.vci.dpop_missing] (OpenID4VC HAIP 1.0 §4)
+```
+
+When Credo cannot resolve the offer (as for both errors above), the command still fails with `OfferResolutionError` and exit `1`, the findings printed before it. `receive` prints them with the rest of the issuance's findings, after a success or before a failure. HAIP findings are errors for a `haip-vci://` offer, warnings otherwise. With `--strict` and `issuance` among the config's `strict.areas`, an `error` finding refuses `receive` and `receive --start` with `StrictModeError` before any PAR or token request (`receive --complete` checks again before the token request); `offer inspect` never refuses.
+
+```sh
+task run -- offer inspect "$OFFER"
 ```
 
 ### Proof types

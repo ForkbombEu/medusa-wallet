@@ -3,9 +3,11 @@ import {
   type Finding,
   type FindingSeverity,
   formatFinding,
+  IssuanceError,
   type IssuerTrust,
   isFindingShown,
   NoMatchingCredentialError,
+  OfferResolutionError,
   PresentationError,
   PresentationRequestError,
   StatusCheckError,
@@ -40,9 +42,30 @@ export function trustNote(trust: IssuerTrust, exchangeId: string): string {
   return `trust: ${describeIssuerTrust(trust)} (exchanges show ${exchangeId})\n`
 }
 
-/** The exchange that logged a failure, for `exchanges show`: status checks and presentations name it. */
+/**
+ * The stderr line that sums up the issuer assessment of a resolved offer: how many findings of each severity, and how
+ * many documents it fetched. Each finding from `level` up follows on a line of its own (`findingLines`).
+ */
+export function assessmentNote(findings: readonly Finding[], documents: number): string {
+  const count = (severity: Finding['severity']) => findings.filter((finding) => finding.severity === severity).length
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  return `assessment: ${plural(count('error'), 'error')}, ${plural(count('warning'), 'warning')}, ${count('info')} info, in ${plural(documents, 'document')} fetched\n`
+}
+
+/**
+ * The findings a failed issuance carries, from `level` up: what the issuer assessment and the flow found before the
+ * failure (`OfferResolutionError`, `IssuanceError`). Empty for any other error.
+ */
+export function failureFindings(error: unknown, level: FindingSeverity): string {
+  if (!(error instanceof OfferResolutionError || error instanceof IssuanceError)) return ''
+  return findingLines(error.findings, level)
+}
+
+/** The exchange that logged a failure, for `exchanges show`: status checks, presentations and issuances name it. */
 export function loggedExchange(error: Error): string | undefined {
   if (
+    error instanceof OfferResolutionError ||
+    error instanceof IssuanceError ||
     error instanceof StatusCheckError ||
     error instanceof StrictModeError ||
     error instanceof PresentationRequestError ||
