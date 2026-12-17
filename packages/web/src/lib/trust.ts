@@ -56,9 +56,17 @@ const VERIFIER_REPORT_ONLY =
 
 /**
  * How an alert shows whether the wallet trusts whoever signed a presentation request, through its verifier trust
- * anchors or its federation's.
+ * anchors or its federation's, or by its client id.
  */
 export function verifierTrustView(trust: VerifierTrust): TrustView {
+  if (trust.status === 'trusted' && trust.clientId) {
+    return {
+      variant: 'success',
+      title: `Verifier trusted by its client id, ${trust.anchor}`,
+      detail:
+        "The request is signed by a key bound to its client id, one of the wallet's trusted client identifiers (Settings).",
+    }
+  }
   if (trust.status === 'trusted') {
     return {
       variant: 'success',

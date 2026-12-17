@@ -21,6 +21,7 @@ import {
   parseScopes,
   parseTrustAnchor,
   parseVerifierTrustAnchor,
+  parseVerifierTrustedClientId,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
@@ -29,6 +30,7 @@ import {
   trustAnchorInputProblem,
   verifierAnchorView,
   verifierTrustAnchorInputProblem,
+  verifierTrustedClientIdInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
 import { trustView, verifierTrustView } from '../src/lib/trust.js'
@@ -59,6 +61,7 @@ describe('settings', () => {
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       verifierTrustAnchors: [],
+      verifierTrustedClientIds: [],
       findingsLevel: 'warning',
       strict: false,
       strictAreas: ['status'],
@@ -66,6 +69,7 @@ describe('settings', () => {
       scopes: {},
     })
     expect(DEFAULT_SETTINGS.verifierTrustAnchors).toEqual(defaults.verifier.trustAnchors)
+    expect(DEFAULT_SETTINGS.verifierTrustedClientIds).toEqual(defaults.verifier.trustedClientIds)
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
     expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
@@ -85,6 +89,7 @@ describe('settings', () => {
       federation: false,
       trustAnchors: [anchor],
       verifierTrustAnchors: [selfSignedCertificate()],
+      verifierTrustedClientIds: ['x509_san_dns:verifier.example'],
       findingsLevel: 'info' as const,
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
@@ -182,6 +187,26 @@ describe('settings', () => {
     expect(verifierAnchorView('AAAA')).toEqual({ anchor: 'AAAA' })
   })
 
+  it('reads a verifier trusted client id, refusing one medusa cannot trust or already there', () => {
+    expect(parseVerifierTrustedClientId('  x509_san_dns:verifier.example \n')).toBe('x509_san_dns:verifier.example')
+    expect(verifierTrustedClientIdInputProblem('')).toBe("Enter the verifier's client id, prefix included.")
+    expect(verifierTrustedClientIdInputProblem('verifier.example')).toMatch(
+      /^No client identifier prefix medusa can trust \(x509_hash, .*\)\.$/,
+    )
+    expect(verifierTrustedClientIdInputProblem('redirect_uri:https://verifier.example/cb')).toBe(
+      'A redirect_uri client id cannot be trusted: such a request cannot be signed, so nothing authenticates it.',
+    )
+    expect(
+      verifierTrustedClientIdInputProblem('x509_san_dns:verifier.example', ['x509_san_dns:verifier.example']),
+    ).toBe('x509_san_dns:verifier.example is a trusted client id already.')
+  })
+
+  it('falls back to no trusted client ids when a stored one cannot be trusted', () => {
+    const verifierTrustedClientIds = ['x509_san_dns:verifier.example', 'redirect_uri:https://verifier.example/cb']
+    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustedClientIds }) })
+    expect(loadSettings(storage).verifierTrustedClientIds).toEqual([])
+  })
+
   it('falls back to no verifier trust anchors when a stored one is no certificate', () => {
     const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustAnchors: ['AAAA'] }) })
     expect(loadSettings(storage).verifierTrustAnchors).toEqual([])
@@ -195,6 +220,7 @@ describe('settings', () => {
         federation: 'no',
         trustAnchors: {},
         verifierTrustAnchors: 'none',
+        verifierTrustedClientIds: 'none',
         findingsLevel: 'debug',
         strict: 'on',
         strictAreas: 'status',
@@ -634,6 +660,16 @@ describe('verifier trust view', () => {
     expect(verifierTrustView({ status: 'invalid', reason: 'CN=Leaf expired', checkedAt })).toMatchObject({
       variant: 'warning',
       title: 'Verifier invalid',
+    })
+  })
+
+  it('says when the verifier is trusted by its client id', () => {
+    const anchor = 'x509_san_dns:verifier.example'
+    expect(verifierTrustView({ status: 'trusted', anchor, clientId: true, checkedAt })).toEqual({
+      variant: 'success',
+      title: 'Verifier trusted by its client id, x509_san_dns:verifier.example',
+      detail:
+        "The request is signed by a key bound to its client id, one of the wallet's trusted client identifiers (Settings).",
     })
   })
 })

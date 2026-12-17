@@ -197,6 +197,7 @@ describe('Settings', () => {
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       verifierTrustAnchors: [],
+      verifierTrustedClientIds: [],
       findingsLevel: 'info',
       strict: true,
       // In the order of core's areas, whatever order they were chosen in.
@@ -349,6 +350,38 @@ describe('Settings', () => {
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
     expect(loadSettings().verifierTrustAnchors).toEqual([certificate])
+  })
+
+  it('adds and removes trusted verifier client ids in Settings, refusing duplicates, and restores none', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('No trusted client identifiers')).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Verifier trust' })
+    const field = within(section).getByLabelText('Client identifier') as HTMLInputElement
+    const add = within(section).getByRole('button', { name: 'Add client id' }) as HTMLButtonElement
+    await user.type(field, 'redirect_uri:https://verifier.example/cb')
+    expect(within(section).getByText(/^A redirect_uri client id cannot be trusted/)).toBeTruthy()
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(add.disabled).toBe(true)
+    await user.clear(field)
+    await user.type(field, 'x509_san_dns:verifier.example')
+    await user.click(add)
+    // Enter adds the client id, and does not save the settings.
+    await user.type(field, 'x509_hash:Uvo3HtuIxuhC92rShpgqcT3YXwrqRxWEviRiA0OZszk{Enter}')
+    expect(localStorage.getItem(SETTINGS_KEY)).toBeNull()
+    expect(within(section).getByRole('cell', { name: 'x509_san_dns:verifier.example' })).toBeTruthy()
+    await user.type(field, 'x509_san_dns:verifier.example')
+    expect(within(section).getByText('x509_san_dns:verifier.example is a trusted client id already.')).toBeTruthy()
+    await user.clear(field)
+    await user.click(within(section).getByRole('button', { name: 'Remove x509_san_dns:verifier.example' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().verifierTrustedClientIds).toEqual(['x509_hash:Uvo3HtuIxuhC92rShpgqcT3YXwrqRxWEviRiA0OZszk'])
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(screen.getByText('No trusted client identifiers')).toBeTruthy()
   })
 
   it('refuses an invalid proxy URL', async () => {

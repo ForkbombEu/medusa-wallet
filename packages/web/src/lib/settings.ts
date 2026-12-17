@@ -10,6 +10,7 @@ import {
   type StrictMode,
   trustAnchorProblem,
   verifierTrustAnchorProblem,
+  verifierTrustedClientIdProblem,
 } from '@medusa-wallet/core'
 import { type CertificateSummary, summarizeCertificate } from './x509.js'
 
@@ -27,6 +28,12 @@ export interface Settings {
    * `verifierTrustAnchors`): what a request's `x5c` chain, or its Verifier Attestation's, must reach. Report only.
    */
   verifierTrustAnchors: readonly string[]
+  /**
+   * The client ids, prefix included, of verifiers trusted by name (core `verifierTrustedClientIds`, OpenID4VP 1.0
+   * §5.9.3): a request that authenticates one of them is trusted (an `x509_san_dns` or
+   * `verifier_attestation` one only when a verifier trust anchor vouches for its certificate or attester). Report only.
+   */
+  verifierTrustedClientIds: readonly string[]
   /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
   findingsLevel: FindingSeverity
   /** Strict mode (core `strict`): refuse a flow for an error finding of one of `strictAreas`. Off, only report. */
@@ -54,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
   verifierTrustAnchors: defaults.verifier.trustAnchors as string[],
+  verifierTrustedClientIds: defaults.verifier.trustedClientIds as string[],
   findingsLevel: defaults.findings.level as FindingSeverity,
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
@@ -164,6 +172,15 @@ function storedVerifierAnchors(value: unknown): string[] | undefined {
   return valid ? (value as string[]) : undefined
 }
 
+/** Stored verifier trusted client ids, when every one can still be trusted; otherwise none of them. */
+function storedTrustedClientIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const valid = value.every(
+    (clientId) => typeof clientId === 'string' && verifierTrustedClientIdProblem(clientId) === undefined,
+  )
+  return valid ? (value as string[]) : undefined
+}
+
 export function loadSettings(storage: Storage | undefined = defaultStorage()): Settings {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
@@ -174,6 +191,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       federation,
       trustAnchors,
       verifierTrustAnchors,
+      verifierTrustedClientIds,
       findingsLevel,
       requestUriPost,
       scopes,
@@ -185,6 +203,8 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
       verifierTrustAnchors: storedVerifierAnchors(verifierTrustAnchors) ?? DEFAULT_SETTINGS.verifierTrustAnchors,
+      verifierTrustedClientIds:
+        storedTrustedClientIds(verifierTrustedClientIds) ?? DEFAULT_SETTINGS.verifierTrustedClientIds,
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
       requestUriPost: storedRequestUriPost(requestUriPost),
@@ -318,6 +338,32 @@ export function parseVerifierTrustAnchor(text: string, anchors: readonly string[
 export function verifierTrustAnchorInputProblem(text: string, anchors: readonly string[] = []): string | undefined {
   try {
     parseVerifierTrustAnchor(text, anchors)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/**
+ * The verifier trusted client id the Settings add form holds: a full client id, prefix included, trimmed. Throws with
+ * the reason when it is not one medusa can trust, or when `clientIds` already holds it.
+ */
+export function parseVerifierTrustedClientId(text: string, clientIds: readonly string[] = []): string {
+  const clientId = text.trim()
+  if (clientId === '') throw new Error("Enter the verifier's client id, prefix included.")
+  const problem = verifierTrustedClientIdProblem(clientId)
+  if (problem) throw new Error(sentence(problem))
+  if (clientIds.includes(clientId)) throw new Error(`${clientId} is a trusted client id already.`)
+  return clientId
+}
+
+/** Why the add form does not hold a new verifier trusted client id, or undefined when it does. */
+export function verifierTrustedClientIdInputProblem(
+  text: string,
+  clientIds: readonly string[] = [],
+): string | undefined {
+  try {
+    parseVerifierTrustedClientId(text, clientIds)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
