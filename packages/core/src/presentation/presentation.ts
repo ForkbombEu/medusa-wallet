@@ -15,7 +15,7 @@ import {
 } from './checks.js'
 import { defaultPresentationChoice } from './choice.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
-import { profileExchange } from './haip.js'
+import { haipRequestFindings, isHaipRequestUri, profileExchange } from './haip.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
 import { stateFor, toResolvedRequest } from './request.js'
 import {
@@ -416,6 +416,7 @@ export function createPresentation(
               )
             }
             request.findings.push(...(await checkRequest(request, credo, exchange)))
+            if (isHaipRequestUri(uri)) request.findings.push(...haipRequestFindings(request))
             if (userAgent === 'runtime') request.findings.push(browserHeadersFinding())
             recorder.report(...request.findings)
             return request

@@ -10,9 +10,11 @@ import type {
 
 /*
  * The OpenID4VC High Assurance Interoperability Profile (HAIP) 1.0 report of a verification exchange: whether what
- * the verifier asked for, and what medusa sent it, follow HAIP's rules for OpenID4VP (redirect flows). Report only:
- * it never refuses a flow, strict mode or not. Its findings are `info` or `warning`, never `error`, since breaking a
- * profile breaks no MUST of OpenID4VP 1.0 itself. A rule that does not apply to the exchange (an unsigned request has no
+ * the verifier asked for, and what medusa sent it, follow HAIP's rules for OpenID4VP (redirect flows). A rule not met
+ * is an `error` when the verifier declared the profile, by sending its request as `haip-vp://` (§5.1): the request's
+ * own rules are then also checked when it is resolved, so strict mode for `presentation` refuses it before anything is
+ * sent. Otherwise it is a `warning`, since breaking a profile the verifier never claimed breaks no MUST of OpenID4VP
+ * 1.0 itself. A rule that does not apply to the exchange (an unsigned request has no
  * signer to judge, an Error Response no key binding) or that it says nothing about (no `trusted_authorities`, no
  * `redirect_uri` answered) is left out, not counted as met.
  */
@@ -88,6 +90,11 @@ export interface HaipInput {
   findings?: readonly Finding[] | undefined
 }
 
+/** Whether an authorization request URI declares HAIP 1.0: the `haip-vp://` scheme (§5.1). */
+export function isHaipRequestUri(uri: string | undefined): boolean {
+  return uri?.trim().toLowerCase().startsWith('haip-vp:') === true
+}
+
 const item = (rule: HaipRule, met: boolean, detail: string): ProfileItem => ({
   rule,
   met,
@@ -114,7 +121,7 @@ export function isSelfSigned(certificate: SignerCertificate): boolean {
   }
 }
 
-function requestItems({ request }: HaipInput): ProfileItem[] {
+function requestItems(request: ResolvedPresentationRequest): ProfileItem[] {
   const { signer } = request.verifier
   const delivery = request.requestDelivery
   const byReference = delivery.type === 'by_reference'
@@ -317,7 +324,7 @@ function redirectItems({ redirectUri }: HaipInput): ProfileItem[] {
 /** The HAIP 1.0 report of one answered request. */
 export function haipReport(input: HaipInput): ProfileReport {
   const items = [
-    ...requestItems(input),
+    ...requestItems(input.request),
     ...encryptionItems(input),
     ...holderBindingItems(input),
     ...redirectItems(input),
@@ -325,8 +332,11 @@ export function haipReport(input: HaipInput): ProfileReport {
   return { met: items.every((entry) => entry.met), items }
 }
 
-/** The report as findings: a summary (`info`), and a `warning` for each rule not met; step `presentation`. */
-export function haipFindings(report: ProfileReport): Finding[] {
+/**
+ * The report as findings: a summary (`info`), and for each rule not met a `warning`, or an `error` when the request
+ * declared HAIP (`declared`, see isHaipRequestUri); step `presentation`.
+ */
+export function haipFindings(report: ProfileReport, declared = false): Finding[] {
   const unmet = report.items.filter((entry) => !entry.met)
   const summary: Finding = {
     code: report.met ? 'haip.met' : 'haip.not_met',
@@ -343,7 +353,7 @@ export function haipFindings(report: ProfileReport): Finding[] {
     ...unmet.map(
       (entry): Finding => ({
         code: `haip.${entry.rule}`,
-        severity: 'warning',
+        severity: declared ? 'error' : 'warning',
         message: `HAIP 1.0: ${entry.detail}`,
         spec: entry.spec,
         step: 'presentation',
@@ -351,6 +361,26 @@ export function haipFindings(report: ProfileReport): Finding[] {
       }),
     ),
   ]
+}
+
+/**
+ * The rules of a `haip-vp://` request that the request alone decides (`response_type`, `dcql_query`, the signed
+ * `request_uri`, the response mode, the client identifier prefix, `x5c`, the signing algorithm, the formats and
+ * `trusted_authorities`), each one not met as an `error` of step `request`, found when the request is resolved.
+ */
+export function haipRequestFindings(request: ResolvedPresentationRequest): Finding[] {
+  return requestItems(request)
+    .filter((entry) => !entry.met)
+    .map(
+      (entry): Finding => ({
+        code: `haip.${entry.rule}`,
+        severity: 'error',
+        message: `HAIP 1.0, declared by haip-vp://: ${entry.detail}`,
+        spec: entry.spec,
+        step: 'request',
+        area: 'presentation',
+      }),
+    )
 }
 
 /** One line for a report: `HAIP 1.0: met (13/13)` or `HAIP 1.0: not met (12/13): <rules>`. */
@@ -379,5 +409,8 @@ export function profileExchange(exchange: Exchange, request: ResolvedPresentatio
     findings: exchange.findings,
   })
   exchange.profiles = { ...exchange.profiles, haip: report }
-  return haipFindings(report)
+  const declared = isHaipRequestUri(exchange.request)
+  // A haip-vp:// request's own rules were already reported when it was resolved (haipRequestFindings).
+  const reported = new Set(exchange.findings.filter(({ step }) => step === 'request').map(({ code }) => code))
+  return haipFindings(report, declared).filter(({ code }) => !(declared && reported.has(code)))
 }
