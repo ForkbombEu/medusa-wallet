@@ -38,9 +38,9 @@ export const PRESENTATION_ERROR_CODES: readonly PresentationErrorCode[] = [
 export const PRESENTED_FORMATS: readonly CredentialFormat[] = ['dc+sd-jwt', 'mso_mdoc']
 
 /**
- * The client identifier prefixes (OpenID4VP 1.0 §5.9) medusa presents to. Resolving a request under any other
- * (`verifier_attestation`, `openid_federation`, a pre-registered client id without a prefix) fails with
- * PresentationRequestError.
+ * The client identifier prefixes (OpenID4VP 1.0 §5.9) medusa presents to. `pre-registered` is a client id without a
+ * prefix (§5.9.2): medusa knows no pre-registered verifier, and reports one (`trust.verifier.pre_registered_unknown`).
+ * Resolving a request under any other (`x509_san_uri`, `origin`) fails with PresentationRequestError.
  */
 export type VerifierClientIdPrefix =
   | 'x509_san_dns'
@@ -49,6 +49,7 @@ export type VerifierClientIdPrefix =
   | 'redirect_uri'
   | 'verifier_attestation'
   | 'openid_federation'
+  | 'pre-registered'
 
 /**
  * A claims path pointer as a DCQL query carries it (OpenID4VP 1.0 §7): an object key (string), an array position
@@ -115,23 +116,28 @@ export interface PresentationRequestSigner {
   /** For `federation`: the verifier's Entity Identifier and the `kid` of the key. */
   entityId?: string
   kid?: string
-  /** RFC 7638 JWK thumbprint (SHA-256, base64url) of the key that signed the request. */
-  thumbprint: string
+  /**
+   * RFC 7638 JWK thumbprint (SHA-256, base64url) of the key the signer names, whether the request verifies with it or
+   * not (its findings say); absent when no key could be had: a DID that does not resolve, a Verifier Attestation
+   * without `cnf`, a federation `kid` its metadata does not list.
+   */
+  thumbprint?: string
 }
 
 /**
  * Whether medusa trusts whoever signed the request, checked apart from issuers (`WalletOptions.verifierTrustAnchors`
  * for X.509 chains and Verifier Attestations, `federationTrustAnchors` for `openid_federation`). Report only: whatever
- * it says, the request can be presented to; what it rests on is in the request's findings of area `trust`. A Request
- * Object signature or a client id binding that does not verify is not a verdict but a failed resolution
- * (PresentationRequestError).
+ * it says, the request can be presented to; what it rests on is in the request's findings of area `trust`.
  * - `trusted`: an X.509 chain (the request's, or its Verifier Attestation's) that verifies up to a verifier trust
  *   anchor, or an OpenID Federation trust chain up to a federation trust anchor.
  * - `unknown`: nothing vouches for the verifier: no anchors configured, a chain up to a root no anchor is, an unsigned
- *   request (`redirect_uri`), a request signed by a DID or a bare key, or a verifier in no known federation; with
- *   `unreachable`, its federation could not be fetched.
- * - `invalid`: the chain is broken: a certificate not signed by the next, one expired or not yet valid, an invalid
- *   federation statement, a Verifier Attestation whose signature does not verify.
+ *   request (`redirect_uri`), a request signed by a DID or a bare key, a pre-registered verifier, a verifier in no
+ *   known federation or one whose federation gives no metadata; with `unreachable`, its federation could not be
+ *   fetched.
+ * - `invalid`: the request does not authenticate its verifier, or the chain is broken: a Request Object signature
+ *   that does not verify, a client id its signer does not match, a Verifier Attestation missing, unreadable, without
+ *   `cnf` or whose signature does not verify, a federation `kid` missing or not listed, a certificate not signed by
+ *   the next, one expired or not yet valid, an invalid federation statement.
  */
 export type VerifierTrust =
   | {

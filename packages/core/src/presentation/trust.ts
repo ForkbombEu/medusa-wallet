@@ -18,7 +18,10 @@ export function signerCertificate(encoded: string): SignerCertificate {
   }
 }
 
-/** Who signed a Request Object, from what Credo verified it with: the `x5c` chain, a DID URL, or a bare key. */
+/**
+ * Who signed a DC API Request Object, from what Credo verified it with (`dc-api.ts`): the `x5c` chain, a DID URL, or a
+ * bare key. A request to a `response_uri` is verified by medusa (`resolve.ts`).
+ */
 export function requestSigner(signer: CredoSigner, alg: string): PresentationRequestSigner {
   const thumbprint = TypedArrayEncoder.toBase64Url(
     Kms.PublicJwk.fromUnknown(signer.publicJwk).getJwkThumbprint('sha-256'),

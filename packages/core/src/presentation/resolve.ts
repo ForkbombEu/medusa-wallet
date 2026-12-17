@@ -4,29 +4,59 @@ import {
   OpenId4VpHolderService,
   type OpenId4VpResolvedAuthorizationRequest,
 } from '@credo-ts/openid4vc'
-import { getOpenid4vpClientId, Openid4vpClient } from '@openid4vc/openid4vp'
+import {
+  getOpenid4vpClientId,
+  isOpenid4vpAuthorizationRequestDcApi,
+  isOpenid4vpAuthorizationRequestIae,
+  Openid4vpClient,
+  parseAuthorizationRequestVersion,
+  parseTransactionData,
+  validateOpenid4vpAuthorizationRequestPayload,
+} from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
-import type { PresentationRequestSigner, VerifierTrust } from './types.js'
+import { checkRequestObject, type RequestObject, readRequestObject } from './request-object.js'
+import { signerCertificate } from './trust.js'
+import type { PresentationRequestSigner, VerifierClientIdPrefix, VerifierTrust } from './types.js'
 import { checkAttestedRequest } from './verifier-attestation.js'
+import {
+  didBinding,
+  redirectUriBinding,
+  signatureInvalid,
+  UNAUTHENTICATED,
+  x509HashBinding,
+  x509SanDnsBinding,
+} from './verifier-binding.js'
 import { checkFederatedRequest, type VerifierFederationOptions } from './verifier-federation.js'
-import { checkX509Chain } from './verifier-x509.js'
+import { checkX509Chain, trustFinding } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
 
 /**
  * Resolves an OpenID4VP authorization request as Credo 0.7.5's holder does (`OpenId4VpHolderService
- * .resolveAuthorizationRequest`: the `@openid4vc/openid4vp` client with Credo's callbacks, then the DCQL query against
- * the wallet's credentials), with two differences, because Credo refuses what medusa has to report on:
+ * .resolveAuthorizationRequest`: the request resolved by `@openid4vc/openid4vp`, then the DCQL query against the
+ * wallet's credentials), but without the library's `resolveOpenid4vpAuthorizationRequest`, which throws on what medusa
+ * has to report on: a Request Object signature that does not verify, a client id its signer does not match, a
+ * pre-registered verifier, and the `verifier_attestation` and `openid_federation` prefixes Credo refuses. medusa takes
+ * its steps itself, with the library's exported pieces where they report nothing:
  *
- * - The Request Object's signature is verified by medusa's own `verifyJwt` callback. An `x5c` request is verified with
- *   its leaf key and its chain is checked apart (`verifier-x509.ts`), as findings: Credo would refuse a broken or
- *   expired chain outright and accept any root. `verifier_attestation` (`verifier-attestation.ts`) and
- *   `openid_federation` (`verifier-federation.ts`) requests, whose signer Credo cannot verify, are verified with the key
- *   the attestation or the federation gives. `did` and `jwk` signers go to Credo's callback unchanged.
- * - It accepts the client id prefixes `verifier_attestation` and `openid_federation`, which Credo throws on after
- *   verification, and refuses a pre-registered verifier (a client id without prefix) up front with `invalid_request`:
- *   medusa has no pre-registration.
+ * - The Request Object is fetched with GET and decoded (`request-object.ts`), and refused when unusable whoever signed
+ *   it: unreadable, expired, of another `typ`, or under another `client_id` than the request's.
+ * - The payload is parsed and validated by the library (`parseOpenid4vpAuthorizationRequest`,
+ *   `validateOpenid4vpAuthorizationRequestPayload`, `parseAuthorizationRequestVersion`, `getOpenid4vpClientId`,
+ *   `parseTransactionData`), whose failures fail the resolution.
+ * - What authenticates the verifier is checked by medusa and reported, never refused: the signature, with the key the
+ *   prefix names (an `x5c` leaf, `verifier-x509.ts` checking its chain apart; a Verifier Attestation's `cnf` key,
+ *   `verifier-attestation.ts`; the federation key its `kid` names, `verifier-federation.ts`; a DID through Credo's
+ *   callback), and the client id binding (`verifier-binding.ts`). Each failure is an `error` finding of area `trust`,
+ *   and makes `verifier.trust` `invalid`; a pre-registered verifier, which medusa knows none of, is one too
+ *   (`trust.verifier.pre_registered_unknown`). Strict mode for `trust` refuses them (`presentation.ts`).
+ * - What a prefix requires of the request's form stays a failure (`invalid_request`): a prefix medusa does not
+ *   answer, a signed `redirect_uri` request, an unsigned request under a prefix that needs a signature, a request
+ *   whose header names no key its prefix allows.
+ *
+ * The resolved request keeps Credo's `OpenId4VpResolvedAuthorizationRequest` shape and the effective client id as sent,
+ * so Credo's holder answers it, and the presentation is bound to that client id whatever the checks found.
  *
  * For a `request_uri_method=post` request, `walletNonce` is the `wallet_nonce` the Request Object carries back:
  * `@openid4vc/openid4vp` 0.6.0 refuses a request whose `wallet_nonce` differs from the one it expects, so it is told
@@ -34,7 +64,8 @@ import { verifyWithJwk } from './verify-jws.js'
  *
  * For `openid_federation` the resolved request carries the federation's `openid_credential_verifier` metadata as its
  * `client_metadata` (§5.9.3 has the wallet ignore the request's), so Credo encrypts the response to the keys the
- * federation vouches for; `withVerifierMetadata` hands Credo the same metadata when it answers.
+ * federation vouches for; `withVerifierMetadata` hands Credo the same metadata when it answers. Without such metadata
+ * the request's `client_metadata` is left out all the same.
  */
 
 export interface VerifierTrustOptions {
@@ -48,7 +79,7 @@ export interface VerifierTrustOptions {
 export interface VerifierCheck {
   trust: VerifierTrust
   findings: Finding[]
-  /** For `verifier_attestation` and `openid_federation`: the signer as medusa verified it. */
+  /** Who signed the Request Object, as medusa read it; absent for an unsigned request. */
   signer?: PresentationRequestSigner
   /** For `openid_federation`: the metadata the federation gives, in place of the request's `client_metadata`. */
   clientMetadata?: Record<string, unknown>
@@ -59,149 +90,300 @@ export interface ResolvedAuthorizationRequest {
   verifier: VerifierCheck
 }
 
-type VerifyJwt = ReturnType<typeof getOid4vcCallbacks>['verifyJwt']
+/** The client id prefixes medusa answers: OpenID4VP 1.0 §5.9.2 and §5.9.3, `x509_san_uri` and `origin` aside. */
+export const VERIFIER_CLIENT_ID_PREFIXES: readonly VerifierClientIdPrefix[] = [
+  'x509_san_dns',
+  'x509_hash',
+  'decentralized_identifier',
+  'redirect_uri',
+  'verifier_attestation',
+  'openid_federation',
+  'pre-registered',
+]
+
+type Callbacks = ReturnType<typeof getOid4vcCallbacks>
 
 const thumbprint = (publicJwk: Record<string, unknown>) =>
   TypedArrayEncoder.toBase64Url(Kms.PublicJwk.fromUnknown(publicJwk).getJwkThumbprint('sha-256'))
 
-/** The client id prefix and identifier, as `@openid4vc/openid4vp` reads them; undefined when it cannot. */
-function clientIdOf(payload: Record<string, unknown>) {
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const refuse = (message: string) => new PresentationRequestError(message, 'invalid_request')
+
+/** The DID URL a Request Object's `kid` names: a DID URL, or a fragment of its `iss` DID. */
+function didUrlOf({ header, payload }: RequestObject): string | undefined {
+  const kid = header.kid
+  if (typeof kid !== 'string') return undefined
+  if (kid.startsWith('did:')) return kid
+  if (kid.startsWith('#') && typeof payload.iss === 'string' && payload.iss.startsWith('did:')) {
+    return `${payload.iss}${kid}`
+  }
+  return undefined
+}
+
+/** The `x5c` of a Request Object's header, leaf first; empty without one. */
+const x5cOf = ({ header }: RequestObject): string[] =>
+  Array.isArray(header.x5c) ? header.x5c.filter((item): item is string => typeof item === 'string') : []
+
+/** The leaf of an `x5c`; an unreadable one fails the resolution, as nothing can be checked without it. */
+function leafOf(x5c: readonly string[]): X509Certificate {
   try {
-    return getOpenid4vpClientId({
-      clientId: payload.client_id as string | undefined,
-      legacyClientIdScheme: payload.client_id_scheme as string | undefined,
-      responseMode: payload.response_mode as string | undefined,
-    } as Parameters<typeof getOpenid4vpClientId>[0])
-  } catch {
-    return undefined
+    return X509Certificate.fromEncodedCertificate(x5c[0] as string)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw refuse(`The signing certificate of the Request Object cannot be read: ${reason}`)
   }
 }
 
-const refusePreRegistered = (clientId: unknown) =>
-  new PresentationRequestError(
-    `medusa answers no pre-registered verifiers: client id ${String(clientId)} has no client identifier prefix`,
-    'invalid_request',
-  )
+/** Verifies a Request Object signed by a DID through Credo's callback: its key, or why it does not verify. */
+async function verifyWithDid(
+  callbacks: Callbacks,
+  requestObject: RequestObject,
+  didUrl: string,
+): Promise<{ publicJwk?: Record<string, unknown>; failure?: string }> {
+  const { header, payload, compact } = requestObject
+  try {
+    const result = await callbacks.verifyJwt({ method: 'did', didUrl, alg: String(header.alg) }, {
+      header,
+      payload,
+      compact,
+    } as never)
+    if (result.verified) return { publicJwk: result.signerJwk as unknown as Record<string, unknown> }
+    return { failure: `the Request Object does not verify with the key of ${didUrl}` }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { failure: `the Request Object does not verify with the key of ${didUrl}: ${reason}` }
+  }
+}
 
-/** What the trust of an unsigned request, or one signed by a DID or a bare key, rests on: nothing medusa checks. */
-export function uncheckedVerifier(
-  signer: OpenId4VpResolvedAuthorizationRequest['signedAuthorizationRequest'],
-): VerifierCheck {
-  const checkedAt = new Date().toISOString()
-  if (!signer) return { trust: { status: 'unknown', reason: 'the request is not signed', checkedAt }, findings: [] }
-  if (signer.signer.method === 'did') {
-    const reason = `the request is signed by a DID (${signer.signer.didUrl}), not a certificate`
-    return { trust: { status: 'unknown', reason, checkedAt }, findings: [] }
+/** An `x5c` signer: its leaf key verifies the Request Object or not; its chain is checked apart. */
+async function x5cSigner(
+  agentContext: AgentContext,
+  requestObject: RequestObject,
+  x5c: readonly string[],
+  findings: Finding[],
+): Promise<PresentationRequestSigner> {
+  const publicJwk = leafOf(x5c).publicJwk.toJson() as Record<string, unknown>
+  if (!(await verifyWithJwk(agentContext, requestObject.compact, publicJwk))) {
+    findings.push(signatureInvalid('the Request Object signature does not verify with the key of its x5c leaf'))
   }
   return {
-    trust: { status: 'unknown', reason: 'the request is signed by a bare key, not a certificate', checkedAt },
-    findings: [],
+    method: 'x5c',
+    alg: String(requestObject.header.alg),
+    chain: x5c.map(signerCertificate),
+    thumbprint: thumbprint(publicJwk),
   }
+}
+
+/** A DID signer: Credo resolves the DID and verifies the Request Object with the key `kid` names. */
+async function didSigner(
+  callbacks: Callbacks,
+  requestObject: RequestObject,
+  didUrl: string,
+  findings: Finding[],
+): Promise<PresentationRequestSigner> {
+  const { publicJwk, failure } = await verifyWithDid(callbacks, requestObject, didUrl)
+  if (failure) findings.push(signatureInvalid(failure))
+  return {
+    method: 'did',
+    alg: String(requestObject.header.alg),
+    didUrl,
+    ...(publicJwk && { thumbprint: thumbprint(publicJwk) }),
+  }
+}
+
+interface VerifierCheckOptions {
+  prefix: VerifierClientIdPrefix
+  /** The client id without its prefix. */
+  identifier: string
+  payload: Record<string, unknown>
+  requestObject?: RequestObject
+  trust: VerifierTrustOptions
+}
+
+/**
+ * What authenticates the verifier, under its client id prefix: the Request Object's signature, the client id binding,
+ * and the trust in its signer. Reports, never refuses, except what the prefix requires of the request's form.
+ */
+async function checkVerifier(
+  agentContext: AgentContext,
+  callbacks: Callbacks,
+  { prefix, identifier, payload, requestObject, trust: { anchors, federation } }: VerifierCheckOptions,
+): Promise<VerifierCheck> {
+  const checkedAt = new Date().toISOString()
+  const findings: Finding[] = []
+  const unknown = (reason: string): VerifierTrust => ({ status: 'unknown', reason, checkedAt })
+
+  if (prefix === 'redirect_uri') {
+    if (requestObject) {
+      throw refuse('A request under client id prefix redirect_uri must not be signed (OpenID4VP 1.0 §5.9.3)')
+    }
+    findings.push(...redirectUriBinding(identifier, payload))
+    return { trust: unknown('the request is not signed'), findings }
+  }
+  if (prefix === 'pre-registered') {
+    findings.push(
+      trustFinding(
+        'trust.verifier',
+        'pre_registered_unknown',
+        'error',
+        `the client id ${identifier} has no prefix, so it names a pre-registered verifier, and medusa knows none`,
+        'OpenID4VP 1.0 §5.9.2',
+      ),
+    )
+    const reason = 'a pre-registered verifier, which medusa knows none of'
+    if (!requestObject) return { trust: unknown(reason), findings }
+    // Its keys come with its registration; the header's own key, when it names one, still says who signed it.
+    const x5c = x5cOf(requestObject)
+    const didUrl = didUrlOf(requestObject)
+    const jwk = requestObject.header.jwk
+    let signer: PresentationRequestSigner | undefined
+    if (x5c.length > 0) signer = await x5cSigner(agentContext, requestObject, x5c, findings)
+    else if (didUrl) signer = await didSigner(callbacks, requestObject, didUrl, findings)
+    else if (isObject(jwk)) {
+      if (!(await verifyWithJwk(agentContext, requestObject.compact, jwk))) {
+        findings.push(signatureInvalid('the Request Object signature does not verify with the jwk in its header'))
+      }
+      signer = { method: 'jwk', alg: String(requestObject.header.alg), thumbprint: thumbprint(jwk) }
+    }
+    return { trust: unknown(reason), findings, ...(signer && { signer }) }
+  }
+  if (!requestObject) {
+    throw refuse(`A request under client id prefix ${prefix} must be signed (OpenID4VP 1.0 §5.9.3)`)
+  }
+  const alg = String(requestObject.header.alg)
+  const { compact, header } = requestObject
+
+  if (prefix === 'verifier_attestation') {
+    const result = await checkAttestedRequest(agentContext, {
+      compact,
+      header,
+      payload,
+      clientIdentifier: identifier,
+      anchors,
+    })
+    return {
+      trust: result.trust,
+      findings: result.findings,
+      signer: {
+        method: 'verifier_attestation',
+        alg,
+        ...(result.attestation && { attestation: result.attestation }),
+        ...(result.publicJwk && { thumbprint: thumbprint(result.publicJwk) }),
+      },
+    }
+  }
+  if (prefix === 'openid_federation') {
+    const result = await checkFederatedRequest(agentContext, {
+      compact,
+      header,
+      payload,
+      entityId: identifier,
+      federation,
+    })
+    return {
+      trust: result.trust,
+      findings: result.findings,
+      signer: {
+        method: 'federation',
+        alg,
+        entityId: result.entityId,
+        ...(result.kid !== undefined && { kid: result.kid }),
+        ...(result.publicJwk && { thumbprint: thumbprint(result.publicJwk) }),
+      },
+      ...(result.clientMetadata && { clientMetadata: result.clientMetadata }),
+    }
+  }
+  if (prefix === 'decentralized_identifier') {
+    const didUrl = didUrlOf(requestObject)
+    if (!didUrl) throw refuse('A decentralized_identifier Request Object names no DID key in its kid')
+    const signer = await didSigner(callbacks, requestObject, didUrl, findings)
+    findings.push(...didBinding(identifier, didUrl))
+    return { trust: unknown(`the request is signed by a DID (${didUrl}), not a certificate`), findings, signer }
+  }
+
+  // x509_san_dns, x509_hash
+  const x5c = x5cOf(requestObject)
+  if (x5c.length === 0) throw refuse(`A ${prefix} Request Object carries no x5c in its header`)
+  const signer = await x5cSigner(agentContext, requestObject, x5c, findings)
+  findings.push(
+    ...(prefix === 'x509_hash'
+      ? await x509HashBinding(identifier, x5c[0] as string, callbacks.hash)
+      : x509SanDnsBinding(identifier, leafOf(x5c), payload)),
+  )
+  const chain = await checkX509Chain(agentContext, x5c, { prefix: 'trust.verifier', what: 'the request', anchors })
+  findings.push(...chain.findings)
+  return { trust: chain.trust, findings, signer }
 }
 
 export async function resolveAuthorizationRequest(
   agentContext: AgentContext,
   uri: string,
-  { anchors, federation }: VerifierTrustOptions,
+  trustOptions: VerifierTrustOptions,
   walletNonce?: unknown,
 ): Promise<ResolvedAuthorizationRequest> {
   const callbacks = getOid4vcCallbacks(agentContext, { isVerifyOpenId4VpAuthorizationRequest: true })
-  let check: VerifierCheck | undefined
-  // A refusal medusa raised inside the callback, which the library wraps in its own error.
-  let refusal: PresentationRequestError | undefined
-
-  const verifyJwt: VerifyJwt = async (signer, jwt) => {
-    const header = jwt.header as Record<string, unknown>
-    const payload = jwt.payload as Record<string, unknown>
-    const clientId = clientIdOf(payload)
-    const alg = String(header.alg)
-    try {
-      if (clientId?.clientIdPrefix === 'pre-registered') throw refusePreRegistered(payload.client_id)
-      if (clientId?.clientIdPrefix === 'verifier_attestation') {
-        const result = await checkAttestedRequest(agentContext, {
-          compact: jwt.compact,
-          header,
-          payload,
-          clientIdentifier: clientId.clientIdIdentifier,
-          anchors,
-        })
-        check = {
-          trust: result.trust,
-          findings: result.findings,
-          signer: {
-            method: 'verifier_attestation',
-            alg,
-            attestation: result.attestation,
-            thumbprint: thumbprint(result.publicJwk),
-          },
-        }
-        return { verified: true, signerJwk: result.publicJwk as never }
-      }
-      if (clientId?.clientIdPrefix === 'openid_federation') {
-        const result = await checkFederatedRequest(agentContext, {
-          compact: jwt.compact,
-          header,
-          payload,
-          entityId: clientId.clientIdIdentifier,
-          federation,
-        })
-        check = {
-          trust: result.trust,
-          findings: result.findings,
-          signer: {
-            method: 'federation',
-            alg,
-            entityId: result.entityId,
-            kid: result.kid,
-            thumbprint: thumbprint(result.publicJwk),
-          },
-          clientMetadata: result.clientMetadata,
-        }
-        return { verified: true, signerJwk: result.publicJwk as never }
-      }
-      if (signer.method === 'x5c') {
-        const leaf = X509Certificate.fromEncodedCertificate(signer.x5c[0] as string)
-        const publicJwk = leaf.publicJwk.toJson() as Record<string, unknown>
-        if (!(await verifyWithJwk(agentContext, jwt.compact, publicJwk))) return { verified: false }
-        const chain = await checkX509Chain(agentContext, signer.x5c, {
-          prefix: 'trust.verifier',
-          what: 'the request',
-          anchors,
-        })
-        check = { trust: chain.trust, findings: chain.findings }
-        return { verified: true, signerJwk: publicJwk as never }
-      }
-      return await callbacks.verifyJwt(signer, jwt)
-    } catch (error) {
-      if (error instanceof PresentationRequestError) refusal = error
-      throw error
-    }
+  const client = new Openid4vpClient({ callbacks })
+  const parameters = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: uri }).params as Record<
+    string,
+    unknown
+  >
+  const requestObject =
+    'request' in parameters || 'request_uri' in parameters
+      ? await readRequestObject(agentContext.config.agentDependencies.fetch, parameters)
+      : undefined
+  const parsed = requestObject
+    ? (client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: requestObject.payload }).params as Record<
+        string,
+        unknown
+      >)
+    : parameters
+  const typed = parsed as Parameters<typeof validateOpenid4vpAuthorizationRequestPayload>[0]['params']
+  if (isOpenid4vpAuthorizationRequestDcApi(typed) || isOpenid4vpAuthorizationRequestIae(typed)) {
+    throw refuse(
+      `medusa answers with response_mode direct_post or direct_post.jwt, not ${String(parsed.response_mode)}`,
+    )
+  }
+  if (typeof parsed.client_id !== 'string') throw refuse('The request has no client_id')
+  validateOpenid4vpAuthorizationRequestPayload({
+    params: typed,
+    walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
+  })
+  const version = parseAuthorizationRequestVersion(typed)
+  if (requestObject) checkRequestObject(requestObject, parameters, version)
+  const clientId = getOpenid4vpClientId({
+    clientId: parsed.client_id,
+    legacyClientIdScheme: parsed.client_id_scheme as never,
+    responseMode: parsed.response_mode as never,
+    version,
+  })
+  const prefix = clientId.clientIdPrefix as VerifierClientIdPrefix
+  if (!VERIFIER_CLIENT_ID_PREFIXES.includes(prefix)) {
+    throw refuse(`medusa does not answer verifiers with client id prefix ${clientId.clientIdPrefix}`)
   }
 
-  const client = new Openid4vpClient({ callbacks: { ...callbacks, verifyJwt } })
-  let verified: Awaited<ReturnType<typeof client.resolveOpenId4vpAuthorizationRequest>>
-  try {
-    const { params } = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: uri })
-    const parameters = params as Record<string, unknown>
-    if (typeof parameters.client_id === 'string' && parameters.client_id_scheme === undefined) {
-      if (!parameters.client_id.includes(':')) throw refusePreRegistered(parameters.client_id)
-    }
-    verified = await client.resolveOpenId4vpAuthorizationRequest({
-      authorizationRequestPayload: params,
-      responseMode: { type: 'direct_post' },
-      ...(typeof walletNonce === 'string' && { wallet: { expectedNonce: walletNonce } }),
-    })
-  } catch (error) {
-    throw refusal ?? error
-  }
-  if (verified.client.prefix === 'pre-registered') throw refusePreRegistered(verified.client.effective)
+  const check = await checkVerifier(agentContext, callbacks, {
+    prefix,
+    identifier: clientId.clientIdIdentifier,
+    payload: parsed,
+    ...(requestObject && { requestObject }),
+    trust: trustOptions,
+  })
+  // A signature or a binding that fails leaves the verifier unauthenticated, whatever vouches for its signer.
+  const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
+  const verifier: VerifierCheck = failed
+    ? { ...check, trust: { status: 'invalid', reason: failed.message, checkedAt: check.trust.checkedAt } }
+    : check
 
-  const { authorizationRequestPayload, jar, dcql, transactionData } = verified
+  const transactionData = parsed.transaction_data
+    ? parseTransactionData({ transactionData: parsed.transaction_data as string[] })
+    : undefined
   let dcqlResult: OpenId4VpResolvedAuthorizationRequest['dcql']
   let matchedTransactionData: OpenId4VpResolvedAuthorizationRequest['transactionData']
-  if (dcql?.query) {
+  if (parsed.dcql_query) {
     const service = agentContext.dependencyManager.resolve(DcqlService)
-    const query = service.validateDcqlQuery(dcql.query)
+    const query = service.validateDcqlQuery(parsed.dcql_query as never)
     const queryResult = await service.getCredentialsForRequest(agentContext, query)
     dcqlResult = { queryResult }
     const queryIds = new Set(query.credentials.map(({ id }) => id))
@@ -222,18 +404,23 @@ export async function resolveAuthorizationRequest(
     }))
   }
 
-  const verifier =
-    check ??
-    uncheckedVerifier(jar ? { signer: jar.signer, payload: jar.jwt.payload, header: jar.jwt.header } : undefined)
+  // §5.9.3: for openid_federation the federation's metadata, never the request's, even when it gives none.
+  const { client_metadata: _ignored, ...withoutMetadata } = parsed
+  const authorizationRequestPayload =
+    prefix === 'openid_federation'
+      ? { ...withoutMetadata, ...(verifier.clientMetadata && { client_metadata: verifier.clientMetadata }) }
+      : parsed
   const credo = {
-    authorizationRequestPayload: verifier.clientMetadata
-      ? { ...authorizationRequestPayload, client_metadata: verifier.clientMetadata }
-      : authorizationRequestPayload,
+    authorizationRequestPayload,
     origin: undefined,
-    signedAuthorizationRequest: jar
-      ? { signer: jar.signer, payload: jar.jwt.payload, header: jar.jwt.header }
+    signedAuthorizationRequest: requestObject
+      ? {
+          signer: { method: verifier.signer?.method, alg: verifier.signer?.alg },
+          payload: requestObject.payload,
+          header: requestObject.header,
+        }
       : undefined,
-    verifier: { clientIdPrefix: verified.client.prefix, effectiveClientId: verified.client.effective },
+    verifier: { clientIdPrefix: prefix, effectiveClientId: clientId.effectiveClientId },
     transactionData: matchedTransactionData,
     presentationExchange: undefined,
     dcql: dcqlResult,
@@ -267,5 +454,24 @@ export async function withVerifierMetadata<T>(
     return await task()
   } finally {
     Reflect.deleteProperty(service, 'getOpenid4vpClient')
+  }
+}
+
+/**
+ * What the trust of an unsigned request, or one signed by a DID or a bare key, rests on: nothing medusa checks. For a
+ * DC API request, which Credo resolves (`dc-api.ts`).
+ */
+export function uncheckedVerifier(
+  signer: OpenId4VpResolvedAuthorizationRequest['signedAuthorizationRequest'],
+): VerifierCheck {
+  const checkedAt = new Date().toISOString()
+  if (!signer) return { trust: { status: 'unknown', reason: 'the request is not signed', checkedAt }, findings: [] }
+  if (signer.signer.method === 'did') {
+    const reason = `the request is signed by a DID (${signer.signer.didUrl}), not a certificate`
+    return { trust: { status: 'unknown', reason, checkedAt }, findings: [] }
+  }
+  return {
+    trust: { status: 'unknown', reason: 'the request is signed by a bare key, not a certificate', checkedAt },
+    findings: [],
   }
 }

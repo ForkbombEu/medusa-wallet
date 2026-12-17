@@ -76,36 +76,6 @@ const LONG_AGO = 1_000_000_000
 
 const REFUSED: Refused[] = [
   {
-    name: 'a Request Object whose signature does not verify, by reference',
-    options: { request_behavior: { signature: 'corrupt' } },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
-    name: 'a Request Object whose signature does not verify, by value',
-    options: { request_delivery: 'by_value', request_behavior: { signature: 'corrupt' } },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
-    name: 'a Request Object whose signature does not verify, under decentralized_identifier',
-    options: { client_id_scheme: 'decentralized_identifier', request_behavior: { signature: 'corrupt' } },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
-    name: 'a Request Object signed with a key unrelated to its x5c certificate',
-    options: { request_behavior: { signing_key: 'unrelated' } },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
-    name: 'a Request Object signed with a key unrelated to its DID',
-    options: { client_id_scheme: 'decentralized_identifier', request_behavior: { signing_key: 'unrelated' } },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
     // capture-wallet answers 500 with the Request Object as the body, so medusa reads the response_uri all the same.
     name: 'a request_uri answering HTTP 500',
     options: { request_behavior: { request_uri_response: { status: 500 } } },
@@ -164,38 +134,10 @@ const REFUSED: Refused[] = [
     told: true,
   },
   {
-    name: 'an x509_hash client id that is not the hash of the signing certificate',
-    options: {
-      request_mutation: {
-        request_object: { set: { '/client_id': `x509_hash:${'A'.repeat(43)}` } },
-        outer_request: { set: { '/client_id': `x509_hash:${'A'.repeat(43)}` } },
-      },
-    },
-    code: 'invalid_request',
-    told: true,
-  },
-  {
     name: 'an outer client_id other than the Request Object one',
     options: { request_mutation: { outer_request: { set: { '/client_id': `x509_hash:${'A'.repeat(43)}` } } } },
     code: 'invalid_request',
     told: true,
-  },
-  {
-    name: 'a verifier_attestation client id with no Verifier Attestation in the jwt header',
-    options: {
-      request_mutation: {
-        request_object: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
-        outer_request: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
-      },
-    },
-    code: 'invalid_request_object',
-    told: true,
-  },
-  {
-    name: 'a direct_post.jwt request without a key to encrypt to',
-    options: { request_mutation: { request_object: { unset: ['/client_metadata/jwks'] } } },
-    code: 'invalid_request',
-    told: false,
   },
   {
     name: 'transaction_data that is not base64url-encoded JSON',
@@ -211,19 +153,115 @@ const REFUSED: Refused[] = [
   },
 ]
 
-/** A request medusa resolves, reporting what it breaks: presented all the same, refused in strict mode. */
+/**
+ * A request medusa resolves, reporting what it breaks: presented all the same where it can be, refused in strict mode
+ * for the finding's area.
+ */
 interface Reported {
   name: string
   options: Partial<PresentationSessionOptions>
   finding: string
   severity: FindingSeverity
-  /** What capture-wallet makes of the presentation medusa sends all the same. */
-  verifier: 'presentation_validated' | 'presentation_invalid'
+  /** Default `presentation`. */
+  area?: 'presentation' | 'trust'
+  /**
+   * What capture-wallet makes of the presentation medusa sends all the same; `not_presented` when medusa cannot send
+   * one (`present` fails before anything is sent).
+   */
+  verifier: 'presentation_validated' | 'presentation_invalid' | 'not_presented'
   /** For an `error` finding: the code strict mode refuses the request with (`strictErrorCode`). */
   strictCode?: PresentationErrorCode
+  /** Whether strict mode's Error Response can reach the verifier; default true. */
+  strictTold?: boolean
 }
 
+/** An x509_hash client id that is no certificate's hash. */
+const NOT_THE_HASH = `x509_hash:${'A'.repeat(43)}`
+
 const REPORTED: Reported[] = [
+  {
+    name: 'a Request Object whose signature does not verify, by reference',
+    options: { request_behavior: { signature: 'corrupt' } },
+    finding: 'trust.verifier.signature_invalid',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_validated',
+    strictCode: 'invalid_request_object',
+  },
+  {
+    name: 'a Request Object whose signature does not verify, by value',
+    options: { request_delivery: 'by_value', request_behavior: { signature: 'corrupt' } },
+    finding: 'trust.verifier.signature_invalid',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_validated',
+    strictCode: 'invalid_request_object',
+  },
+  {
+    name: 'a Request Object whose signature does not verify, under decentralized_identifier',
+    options: { client_id_scheme: 'decentralized_identifier', request_behavior: { signature: 'corrupt' } },
+    finding: 'trust.verifier.signature_invalid',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_validated',
+    strictCode: 'invalid_request_object',
+  },
+  {
+    name: 'a Request Object signed with a key unrelated to its x5c certificate',
+    options: { request_behavior: { signing_key: 'unrelated' } },
+    finding: 'trust.verifier.signature_invalid',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_validated',
+    strictCode: 'invalid_request_object',
+  },
+  {
+    name: 'a Request Object signed with a key unrelated to its DID',
+    options: { client_id_scheme: 'decentralized_identifier', request_behavior: { signing_key: 'unrelated' } },
+    finding: 'trust.verifier.signature_invalid',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_validated',
+    strictCode: 'invalid_request_object',
+  },
+  {
+    // Presented under the client id as sent, which is not the one capture-wallet generated and checks the KB-JWT for.
+    name: 'an x509_hash client id that is not the hash of the signing certificate',
+    options: {
+      request_mutation: {
+        request_object: { set: { '/client_id': NOT_THE_HASH } },
+        outer_request: { set: { '/client_id': NOT_THE_HASH } },
+      },
+    },
+    finding: 'trust.verifier.client_id_mismatch',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_invalid',
+    strictCode: 'invalid_request',
+  },
+  {
+    name: 'a verifier_attestation client id with no Verifier Attestation in the jwt header',
+    options: {
+      request_mutation: {
+        request_object: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
+        outer_request: { set: { '/client_id': 'verifier_attestation:medusa-e2e' } },
+      },
+    },
+    finding: 'trust.verifier_attestation.missing',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_invalid',
+    strictCode: 'invalid_request',
+  },
+  {
+    name: 'a direct_post.jwt request without a key to encrypt to',
+    options: { request_mutation: { request_object: { unset: ['/client_metadata/jwks'] } } },
+    finding: 'vp.client_metadata.encryption_key_missing',
+    severity: 'error',
+    verifier: 'not_presented',
+    strictCode: 'invalid_request',
+    strictTold: false,
+  },
   {
     name: 'a Request Object aud other than https://self-issued.me/v2',
     options: { request_mutation: { request_object: { set: { '/aud': 'https://verifier.invalid' } } } },
@@ -376,6 +414,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
   let dir: string
   let wallet: Wallet
   let strictWallet: Wallet
+  let strictTrustWallet: Wallet
   let pid: Credential
   // Why FCAF scenarios cannot run, or undefined when they can.
   let fcafDisabled: string | undefined
@@ -387,11 +426,16 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       platform: nodePlatform({ path: join(dir, 'wallet.db') }),
       allowInsecureHttp,
     })
-    // Strict mode refuses at resolveRequest, before matching: this wallet holds no credential.
+    // Strict mode refuses at resolveRequest, before matching: these wallets hold no credential.
     strictWallet = await openWallet({
       platform: nodePlatform({ path: join(dir, 'strict.db') }),
       allowInsecureHttp,
       strict: { enabled: true, areas: ['presentation'] },
+    })
+    strictTrustWallet = await openWallet({
+      platform: nodePlatform({ path: join(dir, 'strict-trust.db') }),
+      allowInsecureHttp,
+      strict: { enabled: true, areas: ['trust'] },
     })
     const session = await createIssuanceSession({
       issuer_configuration_id: ISSUER,
@@ -410,6 +454,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
   afterAll(async () => {
     await wallet?.close()
     await strictWallet?.close()
+    await strictTrustWallet?.close()
     if (dir) await rm(dir, { recursive: true, force: true })
   })
 
@@ -509,17 +554,32 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     })
 
     describe('reported requests', () => {
-      for (const { name, options, finding, severity, verifier, strictCode } of REPORTED) {
+      for (const {
+        name,
+        options,
+        finding,
+        severity,
+        area = 'presentation',
+        verifier,
+        strictCode,
+        strictTold = true,
+      } of REPORTED) {
         it(`reports ${name} (${finding}, ${severity}) and presents all the same`, async (context) => {
           const created = await session(context, options)
 
           const request = await wallet.presentation.resolveRequest(created.deeplink)
           expect(request.findings).toContainEqual(
-            expect.objectContaining({ code: finding, severity, area: 'presentation', step: 'request' }),
+            expect.objectContaining({ code: finding, severity, area, step: 'request' }),
           )
           const outcome = await wallet.presentation.present(request).catch((caught: unknown) => caught)
 
           await expectApplied(created.session_id, options)
+          if (verifier === 'not_presented') {
+            // medusa could not build a response the verifier can read: it fails before sending anything.
+            expect(outcome).toBeInstanceOf(PresentationError)
+            expect(outcome).toMatchObject({ errorCode: 'invalid_request', response: undefined })
+            return
+          }
           const recorded = await getPresentationSession(created.session_id)
           expect(recorded.status).toBe(verifier)
           if (verifier === 'presentation_validated') {
@@ -535,22 +595,28 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         })
 
         if (strictCode === undefined) continue
-        it(`refuses ${name} in strict mode with ${strictCode}, and tells the verifier`, async (context) => {
+        const strictFor = () => (area === 'trust' ? strictTrustWallet : strictWallet)
+        it(`refuses ${name} in strict mode for ${area} with ${strictCode}${strictTold ? ', and tells the verifier' : ''}`, async (context) => {
           const created = await session(context, options)
 
-          const error = await strictWallet.presentation
-            .resolveRequest(created.deeplink, { notifyVerifier: true })
+          const error = await strictFor()
+            .presentation.resolveRequest(created.deeplink, { notifyVerifier: true })
             .catch((caught: unknown) => caught)
 
           expect(error).toBeInstanceOf(StrictModeError)
           const refused = error as StrictModeError
           expect(refused.findings).toContainEqual(expect.objectContaining({ code: finding, severity: 'error' }))
           expect(refused.errorCode).toBe(strictCode)
-          expect(await strictWallet.exchanges.get(refused.exchangeId as string)).toMatchObject({
+          expect(await strictFor().exchanges.get(refused.exchangeId as string)).toMatchObject({
             status: 'failed',
             error: { name: 'StrictModeError', code: strictCode },
           })
-          await expectVerifierTold(strictWallet, refused, created.session_id, strictCode)
+          if (strictTold) {
+            await expectVerifierTold(strictFor(), refused, created.session_id, strictCode)
+          } else {
+            // No key to encrypt the Error Response to either.
+            expect(refused.sentErrorResponse).toMatchObject({ error: strictCode, failure: expect.any(String) })
+          }
         })
       }
     })
@@ -595,7 +661,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
      */
     describe('another certificate chain', () => {
       let anchoredWallet: Wallet
-      let strictTrustWallet: Wallet
+      let strictAnchoredWallet: Wallet
 
       beforeAll(async () => {
         const created = await createPresentationSession(BASE)
@@ -611,8 +677,8 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           allowInsecureHttp,
           verifierTrustAnchors: [anchor],
         })
-        strictTrustWallet = await openWallet({
-          platform: nodePlatform({ path: join(dir, 'strict-trust.db') }),
+        strictAnchoredWallet = await openWallet({
+          platform: nodePlatform({ path: join(dir, 'strict-anchored.db') }),
           allowInsecureHttp,
           verifierTrustAnchors: [anchor],
           strict: { enabled: true, areas: ['trust'] },
@@ -620,7 +686,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       }, 60_000)
       afterAll(async () => {
         await anchoredWallet?.close()
-        await strictTrustWallet?.close()
+        await strictAnchoredWallet?.close()
       })
 
       const trustFindings = (request: { findings: readonly { code: string; severity: string; area: string }[] }) =>
@@ -636,7 +702,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         ])
 
         const strict = await createPresentationSession(BASE)
-        const strictRequest = await strictTrustWallet.presentation.resolveRequest(strict.deeplink)
+        const strictRequest = await strictAnchoredWallet.presentation.resolveRequest(strict.deeplink)
         expect(strictRequest.verifier.trust.status).toBe('trusted')
       })
 
@@ -658,7 +724,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         it(`refuses a request signed under a ${chain} chain in strict mode for trust with invalid_request, and tells the verifier`, async (context) => {
           const created = await session(context, { request_behavior: { certificate_chain: chain } })
 
-          const error = await strictTrustWallet.presentation
+          const error = await strictAnchoredWallet.presentation
             .resolveRequest(created.deeplink, { notifyVerifier: true })
             .catch((caught: unknown) => caught)
 
@@ -666,7 +732,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           const refused = error as StrictModeError
           expect(refused.findings.map(({ code }) => code)).toEqual([strictFinding])
           expect(refused.errorCode).toBe('invalid_request')
-          await expectVerifierTold(strictTrustWallet, refused, created.session_id, 'invalid_request')
+          await expectVerifierTold(strictAnchoredWallet, refused, created.session_id, 'invalid_request')
         })
       }
 

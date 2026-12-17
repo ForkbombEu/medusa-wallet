@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   type Finding,
   openWallet,
-  PresentationRequestError,
   type ResolvedPresentationRequest,
   StrictModeError,
   verifierTrustAnchorProblem,
@@ -341,16 +340,51 @@ describe('verifier trust', () => {
       expect(request.verifier.trust.status).toBe('unknown')
     })
 
-    it('refuses a Request Object the attestation cnf key does not verify as invalid_request_object', async () => {
-      const error = await resolve({
-        clientIdPrefix: 'verifier_attestation',
-        attestation: { claims: { cnf: { jwk: { ...verifier.encryptionPublicJwk, alg: 'ES256', use: 'sig' } } } },
-      }).catch((caught: unknown) => caught)
-      expect(error).toBeInstanceOf(PresentationRequestError)
-      expect(error).toMatchObject({
-        errorCode: 'invalid_request_object',
-        message: expect.stringContaining('not signed by the cnf key'),
+    it('reports a Request Object the attestation cnf key does not verify, refused in strict mode as invalid_request_object', async () => {
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+      const attestation = { claims: { cnf: { jwk: { ...verifier.encryptionPublicJwk, alg: 'ES256', use: 'sig' } } } }
+      const request = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
+      expect(trustFindings(request)).toContainEqual({ code: 'trust.verifier.signature_invalid', severity: 'error' })
+      expect(request.verifier.trust).toMatchObject({
+        status: 'invalid',
+        reason: expect.stringContaining('not signed by the cnf key'),
       })
+      // The attestation itself is reported all the same.
+      expect(request.verifier.signer?.attestation).toMatchObject({ iss: FAKE_ATTESTER })
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({
+        verifierTrustAnchors: [verifier.rootCertificateBase64],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const refused = await resolve({ clientIdPrefix: 'verifier_attestation', attestation }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(refused).toBeInstanceOf(StrictModeError)
+      expect(refused).toMatchObject({ errorCode: 'invalid_request_object' })
+    })
+
+    it.each<[string, Omit<FakeRequestOptions, 'dcqlQuery'>, string]>([
+      ['a jwt header that is not a JWT', { header: { jwt: 'not a jwt' } }, 'malformed'],
+      ['an attestation without cnf', { attestation: { claims: { cnf: undefined } } }, 'cnf_missing'],
+    ])('reports %s as unauthenticated, presented all the same', async (_case, options, code) => {
+      await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+      const request = await resolve({ clientIdPrefix: 'verifier_attestation', ...options })
+      expect(trustFindings(request)).toContainEqual({ code: `trust.verifier_attestation.${code}`, severity: 'error' })
+      expect(request.findings.find((finding) => finding.code === `trust.verifier_attestation.${code}`)?.spec).toBe(
+        'OpenID4VP 1.0 §12',
+      )
+      expect(request.verifier.trust.status).toBe('invalid')
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({
+        verifierTrustAnchors: [verifier.rootCertificateBase64],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const refused = await resolve({ clientIdPrefix: 'verifier_attestation', ...options }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request' })
     })
   })
 
@@ -429,15 +463,68 @@ describe('verifier trust', () => {
       await expect(resolve({ clientIdPrefix: 'openid_federation' })).rejects.toBeInstanceOf(StrictModeError)
     })
 
-    it('refuses a Request Object signed by a key its metadata does not list as invalid_request_object', async () => {
+    it('reports a Request Object signed by a key its metadata does not list, refused in strict mode as invalid_request', async () => {
       await anchored()
-      const error = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: 'unknown-key' } }).catch(
+      const request = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: 'unknown-key' } })
+      expect(trustFindings(request)).toContainEqual({
+        code: 'trust.verifier.federation_key_missing',
+        severity: 'error',
+      })
+      expect(request.verifier).toMatchObject({
+        signer: { method: 'federation', entityId: FAKE_VERIFIER, kid: 'unknown-key' },
+        trust: { status: 'invalid', reason: expect.stringContaining('no key with kid unknown-key') },
+      })
+      expect(request.verifier.signer?.thumbprint).toBeUndefined()
+      // The federation's metadata stands in for the request's all the same.
+      expect(request.raw.client_metadata).toEqual(verifier.federationMetadata())
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({
+        federationTrustAnchors: [{ entityId: ANCHOR, jwks: { keys: [anchor.jwk] } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const refused = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: 'unknown-key' } }).catch(
         (caught: unknown) => caught,
       )
-      expect(error).toMatchObject({
-        errorCode: 'invalid_request_object',
-        message: expect.stringContaining('no key with kid unknown-key'),
+      expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request' })
+    })
+
+    it('reports a Request Object the key its kid names does not verify, refused in strict mode as invalid_request_object', async () => {
+      // The metadata lists the encryption key under the signing kid: the Request Object does not verify with it.
+      const encryption = { ...verifier.encryptionPublicJwk, kid: 'verifier-sig' }
+      federation.configuration(entity, [anchor], {
+        metadata: { openid_credential_verifier: { ...verifier.federationMetadata(), jwks: { keys: [encryption] } } },
       })
+      await anchored()
+      const request = await resolve({ clientIdPrefix: 'openid_federation' })
+      expect(trustFindings(request)).toContainEqual({ code: 'trust.verifier.signature_invalid', severity: 'error' })
+      expect(request.verifier.trust.status).toBe('invalid')
+
+      await open({
+        federationTrustAnchors: [{ entityId: ANCHOR, jwks: { keys: [anchor.jwk] } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const refused = await resolve({ clientIdPrefix: 'openid_federation' }).catch((caught: unknown) => caught)
+      expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request_object' })
+    })
+
+    it('reports a verifier whose federation gives no metadata, its request presented without client_metadata', async () => {
+      federation.routes.delete(`${FAKE_VERIFIER}/.well-known/openid-federation`)
+      const request = await resolve({ clientIdPrefix: 'openid_federation' })
+      expect(trustFindings(request)).toContainEqual({
+        code: 'trust.verifier.federation_metadata_missing',
+        severity: 'error',
+      })
+      expect(request.verifier.trust).toMatchObject({
+        status: 'unknown',
+        reason: expect.stringContaining('no metadata'),
+      })
+      expect(request.raw.client_metadata).toBeUndefined()
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({ strict: { enabled: true, areas: ['trust'] } })
+      const refused = await resolve({ clientIdPrefix: 'openid_federation' }).catch((caught: unknown) => caught)
+      expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request' })
     })
 
     it('applies the federation metadata policy to the verifier metadata', async () => {
@@ -488,15 +575,26 @@ describe('verifier trust', () => {
     })
   })
 
-  it('refuses a pre-registered verifier with a signed request as invalid_request', async () => {
+  it('reports a pre-registered verifier with a signed request, its signature checked with the key it names', async () => {
     const { requestObject } = await verifier.request({
       dcqlQuery: FAKE_SD_JWT_PID_QUERY,
       delivery: 'by_value',
       parameters: { client_id: 'medusa-test-verifier' },
     })
     const uri = `openid4vp://?${new URLSearchParams({ client_id: 'medusa-test-verifier', request: requestObject ?? '' })}`
-    const error = await (wallet as Wallet).presentation.resolveRequest(uri).catch((caught: unknown) => caught)
-    expect(error).toMatchObject({ errorCode: 'invalid_request', message: expect.stringContaining('pre-registered') })
+    const request = await (wallet as Wallet).presentation.resolveRequest(uri)
+    expect(request.verifier).toMatchObject({
+      clientIdPrefix: 'pre-registered',
+      clientId: 'medusa-test-verifier',
+      signer: { method: 'x5c', thumbprint: expect.any(String) },
+      trust: { status: 'unknown', reason: expect.stringContaining('pre-registered') },
+    })
+    expect(trustFindings(request)).toEqual([{ code: 'trust.verifier.pre_registered_unknown', severity: 'error' }])
+    await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+    await open({ strict: { enabled: true, areas: ['trust'] } })
+    const refused = await (wallet as Wallet).presentation.resolveRequest(uri).catch((caught: unknown) => caught)
+    expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request' })
   })
 })
 

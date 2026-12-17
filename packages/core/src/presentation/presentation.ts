@@ -19,7 +19,7 @@ import { answeredPayload, dcqlShapeFindings, requestDcql, valuesFindings } from 
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
 import { haipRequestFindings, isHaipRequestUri, profileExchange } from './haip.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
-import { stateFor, toResolvedRequest } from './request.js'
+import { requestFinding, stateFor, toResolvedRequest } from './request.js'
 import {
   decodeRequestUnverified,
   describeRequestFailure,
@@ -145,13 +145,16 @@ export interface PresentationExchanges {
 
 /**
  * The OpenID4VP 1.0 §8.5 code a request refused by strict mode maps to: `invalid_transaction_data` for a
- * `transaction_data` finding, `invalid_request_object` for one about the Request Object, `invalid_request` otherwise:
- * `client_metadata` and the verifier's trust (area `trust`) included, since §8.5 gives `invalid_client` to
- * `client_metadata` conflicts with metadata the wallet knows only.
+ * `transaction_data` finding, `invalid_request_object` for one about the Request Object (a signature that does not
+ * verify, `trust.verifier.signature_invalid`, included), `invalid_request` otherwise: `client_metadata`, a client id
+ * its signer does not match, a pre-registered verifier and the verifier's trust (area `trust`) included, since §8.5
+ * gives `invalid_client` to `client_metadata` conflicts with metadata the wallet knows only.
  */
 export function strictErrorCode(findings: readonly Finding[]): PresentationErrorCode {
   if (findings.some((finding) => finding.code.startsWith('vp.transaction_data.'))) return 'invalid_transaction_data'
-  if (findings.some((finding) => finding.code.startsWith('vp.request_object.'))) return 'invalid_request_object'
+  const aboutRequestObject = ({ code }: Finding) =>
+    code.startsWith('vp.request_object.') || code === 'trust.verifier.signature_invalid'
+  if (findings.some(aboutRequestObject)) return 'invalid_request_object'
   // §8.5 gives `invalid_client` to client_metadata conflicts only; a verifier that does not meet its Client Identifier
   // Prefix's trust requirements is `invalid_request` ("requirements of a certain prefix were violated").
   return 'invalid_request'
@@ -174,6 +177,10 @@ const refusedByDcql = (error: unknown): boolean =>
     refusedByDcql(error.cause))
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const VP = 'OpenID4VP 1.0'
+const NO_ENCRYPTION_KEY =
+  'the request gives no key to encrypt a direct_post.jwt response to: client_metadata.jwks has no ECDH-ES key'
 
 /**
  * Credo 0.7.5's OpenID4VP holder resolves, matches and presents; core adds what it lacks: the domain mapping, the
@@ -465,12 +472,11 @@ export function createPresentation(
             request.raw = JSON.parse(JSON.stringify(credo.authorizationRequestPayload)) as Record<string, unknown>
             request.findings.unshift(...(post?.findings ?? []))
             markEndpoints(request)
-            // Credo resolves it and fails only when presenting: no response could reach the verifier (§8.3).
+            // No response could reach the verifier (§8.3): reported, and `present` fails before sending anything.
             const clientMetadata = (credo.authorizationRequestPayload as Record<string, unknown>).client_metadata
             if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, clientMetadata)) {
-              throw new PresentationRequestError(
-                'The request gives no key to encrypt a direct_post.jwt response to: client_metadata.jwks has no ECDH-ES key',
-                'invalid_request',
+              request.findings.push(
+                requestFinding('client_metadata.encryption_key_missing', 'error', NO_ENCRYPTION_KEY, `${VP} §8.3`),
               )
             }
             request.findings.push(
@@ -525,6 +531,11 @@ export function createPresentation(
             // A request no credential can satisfy fails as such, whatever the choice.
             const fallback: PresentationChoice = defaultPresentationChoice(request)
             plan = planPresentation(request, state, options.choice ?? fallback)
+            if (request.responseMode === 'direct_post.jwt' && !responseEncryptionJwk(agent, payload.client_metadata)) {
+              throw new PresentationError(`Could not present: ${NO_ENCRYPTION_KEY}`, undefined, {
+                errorCode: 'invalid_request',
+              })
+            }
           } catch (error) {
             throw await presentFailure(error, exchange, payload, options.notifyVerifier === true)
           }
