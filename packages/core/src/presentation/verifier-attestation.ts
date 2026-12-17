@@ -1,18 +1,19 @@
 import { type AgentContext, X509Certificate } from '@credo-ts/core'
-import { PresentationRequestError } from '../errors.js'
 import { type DecodedJws, decodeJws } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
 import { signerCertificate } from './trust.js'
 import type { VerifierAttestationSummary, VerifierTrust } from './types.js'
+import { signatureInvalid } from './verifier-binding.js'
 import { checkX509Chain, trustFinding } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
 
 /**
  * The `verifier_attestation` client identifier prefix (OpenID4VP 1.0 §5.9.3, §12): the Request Object carries a
  * Verifier Attestation JWT in its `jwt` JOSE header, issued by a party the wallet trusts, binding the client id (`sub`)
- * to a key (`cnf.jwk`) the Request Object is signed with. That signature is what authenticates the request, so a
- * request without an attestation, without a `cnf` key, or not signed by it fails to resolve (`invalid_request_object`);
- * everything else about the attestation is a finding of area `trust`, code `trust.verifier_attestation.*`.
+ * to a key (`cnf.jwk`) the Request Object is signed with. That signature is what authenticates the request: a request
+ * without an attestation (`trust.verifier_attestation.missing`), with one that is not a JWT (`.malformed`) or has no
+ * `cnf` key (`.cnf_missing`), or not signed by that key (`trust.verifier.signature_invalid`) is unauthenticated, an
+ * error. Everything else about the attestation is a finding of area `trust`, code `trust.verifier_attestation.*`.
  */
 
 export const VERIFIER_ATTESTATION_TYPE = 'verifier-attestation+jwt'
@@ -28,9 +29,10 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export interface AttestedRequestCheck {
-  /** The `cnf` key that verified the Request Object. */
-  publicJwk: Record<string, unknown>
-  attestation: VerifierAttestationSummary
+  /** The attestation's `cnf` key, the Request Object verified with it or not; absent without one. */
+  publicJwk?: Record<string, unknown>
+  /** Absent without an attestation that reads as a JWT. */
+  attestation?: VerifierAttestationSummary
   trust: VerifierTrust
   findings: Finding[]
 }
@@ -45,8 +47,6 @@ export interface AttestedRequestOptions {
   anchors: readonly X509Certificate[]
   now?: Date
 }
-
-const refuse = (message: string) => new PresentationRequestError(message, 'invalid_request_object')
 
 /** The attestation's own signature and its issuer's chain: what makes `iss` someone the wallet trusts. */
 async function attestationSignature(
@@ -123,34 +123,47 @@ async function attestationSignature(
 }
 
 /**
- * Checks a `verifier_attestation` Request Object: verifies it with the attestation's `cnf` key (or throws
- * PresentationRequestError), and reports the attestation: `typ`, signature and issuer trust, `sub`, `exp`, `nbf`,
- * `iat`, and `redirect_uris`.
+ * Checks a `verifier_attestation` Request Object: verifies it with the attestation's `cnf` key, and reports the
+ * attestation: `typ`, signature and issuer trust, `sub`, `exp`, `nbf`, `iat`, and `redirect_uris`. Throws nothing: a
+ * request it cannot authenticate is reported, with `trust` `invalid`.
  */
 export async function checkAttestedRequest(
   agentContext: AgentContext,
   { compact, header, payload, clientIdentifier, anchors, now = new Date() }: AttestedRequestOptions,
 ): Promise<AttestedRequestCheck> {
+  const findings: Finding[] = []
+  const finding = (code: string, severity: Finding['severity'], message: string, spec = SPEC) =>
+    findings.push(trustFinding(PREFIX, code, severity, message, spec))
+  const unauthenticated = (reason: string): AttestedRequestCheck => ({
+    trust: { status: 'invalid', reason, checkedAt: now.toISOString() },
+    findings,
+  })
+
   const jwt = header.jwt
   if (typeof jwt !== 'string') {
-    throw refuse('A verifier_attestation request carries no Verifier Attestation JWT in its jwt header')
+    const reason = 'the verifier_attestation request carries no Verifier Attestation JWT in its jwt header'
+    finding('missing', 'error', reason, BINDING_SPEC)
+    return unauthenticated(reason)
   }
   let attestation: DecodedJws
   try {
     attestation = decodeJws(jwt)
   } catch (error) {
-    throw refuse(`The Verifier Attestation in the jwt header is not a JWT: ${errorMessage(error)}`)
+    const reason = `the Verifier Attestation in the jwt header is not a JWT: ${errorMessage(error)}`
+    finding('malformed', 'error', reason)
+    return unauthenticated(reason)
   }
   const cnf = attestation.payload.cnf
   const publicJwk = isObject(cnf) && isObject(cnf.jwk) ? cnf.jwk : undefined
-  if (!publicJwk) throw refuse('The Verifier Attestation has no cnf.jwk to verify the Request Object with')
-  if (!(await verifyWithJwk(agentContext, compact, publicJwk))) {
-    throw refuse('The Request Object is not signed by the cnf key of its Verifier Attestation')
+  // Without its key, or not signed by it, the request is unauthenticated: the attestation is reported all the same.
+  let failure: string | undefined
+  if (!publicJwk) {
+    failure = 'the Verifier Attestation has no cnf.jwk to verify the Request Object with'
+    finding('cnf_missing', 'error', failure)
+  } else if (!(await verifyWithJwk(agentContext, compact, publicJwk))) {
+    failure = 'the Request Object is not signed by the cnf key of its Verifier Attestation'
+    findings.push(signatureInvalid(failure))
   }
-
-  const findings: Finding[] = []
-  const finding = (code: string, severity: Finding['severity'], message: string, spec = SPEC) =>
-    findings.push(trustFinding(PREFIX, code, severity, message, spec))
   const claims = attestation.payload
   if (attestation.header.typ !== VERIFIER_ATTESTATION_TYPE) {
     finding(
@@ -210,7 +223,7 @@ export async function checkAttestedRequest(
 
   const signature = await attestationSignature(agentContext, attestation, jwt, anchors, now, findings)
   return {
-    publicJwk,
+    ...(publicJwk && { publicJwk }),
     attestation: {
       ...(typeof claims.iss === 'string' && { iss: claims.iss }),
       ...(typeof claims.sub === 'string' && { sub: claims.sub }),
@@ -219,7 +232,7 @@ export async function checkAttestedRequest(
       ...(signature.chain && { chain: signature.chain }),
       jwt,
     },
-    trust: signature.trust,
+    trust: failure ? { status: 'invalid', reason: failure, checkedAt: now.toISOString() } : signature.trust,
     findings,
   }
 }

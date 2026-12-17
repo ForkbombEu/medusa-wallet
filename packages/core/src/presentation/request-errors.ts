@@ -127,17 +127,6 @@ function oauthErrorResponse(error: unknown): OauthErrorResponse | undefined {
   return isObject(response) ? response : undefined
 }
 
-// The error and its causes, outermost first.
-function causes(error: unknown): unknown[] {
-  const chain: unknown[] = []
-  let current = error
-  while (current !== undefined && chain.length < 10) {
-    chain.push(current)
-    current = current instanceof Error ? current.cause : undefined
-  }
-  return chain
-}
-
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** What went wrong, in one line: the OAuth `error_description` when the library gave one, else the message. */
@@ -168,26 +157,26 @@ function transactionDataProblem(request: Record<string, unknown>): boolean {
   })
 }
 
+// The client id prefixes medusa answers, as written in a client id (`did:` and `https:` the older spellings).
+const ANSWERED_PREFIX =
+  /^(x509_san_dns|x509_hash|decentralized_identifier|did|redirect_uri|verifier_attestation|openid_federation|https?):/
+
 /**
- * Whether a client id has a prefix medusa does not answer: `verifier_attestation`, `openid_federation` (or an
- * `https:` URL), or none at all (a pre-registered verifier). Its failure is `invalid_request`, whatever else breaks.
+ * Whether a client id has a prefix medusa does not answer (`x509_san_uri`, `origin`...). Its failure is
+ * `invalid_request`, whatever else breaks. A client id without a prefix (pre-registered) is answered, and reported.
  */
 function unsupportedPrefix(clientId: unknown): boolean {
-  if (typeof clientId !== 'string') return false
-  if (!clientId.includes(':')) return true
-  return /^(verifier_attestation|openid_federation|https?):/.test(clientId)
+  if (typeof clientId !== 'string' || !clientId.includes(':')) return false
+  return !ANSWERED_PREFIX.test(clientId)
 }
-
-const isCertificateFailure = (error: unknown) =>
-  error instanceof Error && /X509|certificate/i.test(`${error.name} ${error.constructor.name} ${error.message}`)
 
 /**
  * The OpenID4VP 1.0 §8.5 code a failure to resolve maps to, from the error thrown and the request as decoded
- * without verifying it (`decodeRequestUnverified`), when there is one. A client id its signer does not match, or a
- * certificate that fails the Request Object, is `invalid_request`: "the Client Identifier passed in the request did not
- * belong to its Client Identifier Prefix, or requirements of a certain prefix were violated". §8.5 gives
- * `invalid_client` only to `client_metadata` sent for a client whose metadata the wallet knows, which medusa, without
- * pre-registration, never sees.
+ * without verifying it (`decodeRequestUnverified`), when there is one. medusa raises its own failures with their code
+ * (PresentationRequestError); this settles what the libraries throw. A client id that fails its prefix is
+ * `invalid_request`: "the Client Identifier passed in the request did not belong to its Client Identifier Prefix, or
+ * requirements of a certain prefix were violated". §8.5 gives `invalid_client` only to `client_metadata` sent for a
+ * client whose metadata the wallet knows, which medusa, without pre-registration, never sees.
  */
 export function requestErrorCode(error: unknown, request: Record<string, unknown> | undefined): PresentationErrorCode {
   if (request) {
@@ -207,10 +196,6 @@ export function requestErrorCode(error: unknown, request: Record<string, unknown
     if (isCode(oauth.error)) return oauth.error
     // `invalid_request_uri` (RFC 9101), `server_error` and the like are no §8.5 code.
     return 'invalid_request'
-  }
-  const chain = causes(error)
-  if (chain.some((link) => link instanceof Error && link.constructor.name === 'Oauth2JwtVerificationError')) {
-    return chain.slice(1).some(isCertificateFailure) ? 'invalid_request' : 'invalid_request_object'
   }
   return 'invalid_request'
 }

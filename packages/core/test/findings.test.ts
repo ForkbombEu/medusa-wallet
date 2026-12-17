@@ -91,6 +91,25 @@ describe('findings', () => {
     expect(strictErrorCode([vp('vp.request.state_missing'), vp('vp.transaction_data.unknown_type')])).toBe(
       'invalid_transaction_data',
     )
+    expect(strictErrorCode([vp('vp.client_metadata.encryption_key_missing')])).toBe('invalid_request')
+  })
+
+  it('maps a verifier that does not authenticate to invalid_request_object for its signature, else invalid_request', () => {
+    const trust = (code: string) => finding({ code, area: 'trust', step: 'request' })
+    expect(strictErrorCode([trust('trust.verifier.signature_invalid')])).toBe('invalid_request_object')
+    expect(
+      strictErrorCode([trust('trust.verifier.client_id_mismatch'), trust('trust.verifier.signature_invalid')]),
+    ).toBe('invalid_request_object')
+    for (const code of [
+      'trust.verifier.client_id_mismatch',
+      'trust.verifier.pre_registered_unknown',
+      'trust.verifier_attestation.missing',
+      'trust.verifier_attestation.cnf_missing',
+      'trust.verifier.federation_key_missing',
+      'trust.verifier_attestation.signature_invalid',
+    ]) {
+      expect(strictErrorCode([trust(code)])).toBe('invalid_request')
+    }
   })
 })
 

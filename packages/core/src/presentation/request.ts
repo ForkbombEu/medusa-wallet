@@ -6,7 +6,6 @@ import { type CandidateRecord, matchDcqlQuery, type RawDcqlQuery } from './match
 import { requestParameters } from './request-errors.js'
 import type { RequestUriPostLog } from './request-uri-post.js'
 import type { VerifierCheck } from './resolve.js'
-import { requestSigner } from './trust.js'
 import type {
   PresentationRequestDelivery,
   PresentationResponseMode,
@@ -37,14 +36,6 @@ export function stateFor(request: ResolvedPresentationRequest): ResolvedRequestS
   return state
 }
 
-const PREFIXES: readonly VerifierClientIdPrefix[] = [
-  'x509_san_dns',
-  'x509_hash',
-  'decentralized_identifier',
-  'redirect_uri',
-  'verifier_attestation',
-  'openid_federation',
-]
 const RESPONSE_MODES: readonly PresentationResponseMode[] = ['direct_post', 'direct_post.jwt']
 
 // Plain JSON, so the request survives storage and printing.
@@ -74,9 +65,9 @@ export function requestFinding(code: string, severity: Finding['severity'], mess
 
 /** What the way the request was delivered says. */
 /**
- * Maps the request resolved and verified (`resolve.ts`) to the domain, with what medusa found about the verifier,
- * refusing what medusa does not answer: a client id prefix, response mode or response type it does not support, or a
- * request without a DCQL query.
+ * Maps the request resolved and verified (`resolve.ts`, which refuses a client id prefix medusa does not answer) to
+ * the domain, with what medusa found about the verifier, refusing what medusa does not answer: a response mode or
+ * response type it does not support, or a request without a DCQL query.
  */
 export function toResolvedRequest(
   check: VerifierCheck,
@@ -87,12 +78,6 @@ export function toResolvedRequest(
 ): ResolvedPresentationRequest {
   const payload = credo.authorizationRequestPayload as Record<string, unknown>
   const prefix = credo.verifier.clientIdPrefix
-  if (!(PREFIXES as readonly string[]).includes(prefix)) {
-    throw new PresentationRequestError(
-      `medusa does not answer verifiers with client id prefix ${prefix}`,
-      'invalid_request',
-    )
-  }
   const unsupported = responseTypeRefusal(payload.response_type)
   if (unsupported) throw unsupported
   const responseMode = payload.response_mode
@@ -121,9 +106,7 @@ export function toResolvedRequest(
     )
   }
 
-  const signed = credo.signedAuthorizationRequest
-  const signer =
-    check.signer ?? (signed ? requestSigner(signed.signer, String(signed.signer.alg ?? signed.header.alg)) : undefined)
+  const signer = check.signer
   const matching = matchDcqlQuery(dcqlQuery, queryResult)
   const delivery = requestDelivery(uri)
   if (post && delivery.type === 'by_reference') delivery.post = post

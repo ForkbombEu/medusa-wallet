@@ -11,8 +11,10 @@ import {
   NoMatchingCredentialError,
   openWallet,
   PresentationError,
+  type PresentationErrorCode,
   PresentationRequestError,
   type ResolvedPresentationRequest,
+  type StrictArea,
   StrictModeError,
   type Wallet,
   type WalletOptions,
@@ -153,6 +155,26 @@ describe('presentation', () => {
   async function resolve(options: FakeRequestOptions) {
     const { uri, payload } = await verifier.request(options)
     return { uri, payload, request: await wallet.presentation.resolveRequest(uri) }
+  }
+
+  // Builds a by-value request URI around a Request Object signed with other parameters than FakeVerifier's.
+  async function byValue(parameters: Record<string, unknown>, options: Partial<FakeRequestOptions> = {}) {
+    const { requestObject, payload } = await verifier.request({
+      dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+      delivery: 'by_value',
+      ...options,
+      parameters,
+    })
+    const query = new URLSearchParams({ client_id: String(payload.client_id), request: requestObject ?? '' })
+    return `openid4vp://?${query}`
+  }
+
+  // The same URI, its Request Object's signature altered.
+  function tampered(uri: string) {
+    const request = new URLSearchParams(uri.split('?')[1]).get('request') ?? ''
+    const [header, payload, signature] = request.split('.')
+    const altered = `${header}.${payload}.${signature?.startsWith('A') ? 'B' : 'A'}${signature?.slice(1)}`
+    return uri.replace(encodeURIComponent(request), encodeURIComponent(altered))
   }
 
   beforeEach(async () => {
@@ -370,20 +392,6 @@ describe('presentation', () => {
   })
 
   describe('resolution failures', () => {
-    // Builds a by-value request URI around a Request Object signed with other parameters than FakeVerifier's.
-    async function byValue(parameters: Record<string, unknown>, outerClientId?: string) {
-      const { requestObject, payload } = await verifier.request({
-        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
-        delivery: 'by_value',
-        parameters,
-      })
-      const query = new URLSearchParams({
-        client_id: outerClientId ?? String(payload.client_id),
-        request: requestObject ?? '',
-      })
-      return `openid4vp://?${query}`
-    }
-
     async function expectRefused(uri: string, errorCode: string, message?: RegExp) {
       const error = await wallet.presentation.resolveRequest(uri).then(
         () => undefined,
@@ -407,66 +415,20 @@ describe('presentation', () => {
       return { error: refused, exchange }
     }
 
-    it('refuses a verifier_attestation Request Object without a Verifier Attestation as invalid_request_object', async () => {
+    it('refuses an expired Request Object as invalid_request_object, whoever signed it', async () => {
       await expectRefused(
-        await byValue({ client_id: `verifier_attestation:${FAKE_VERIFIER_HOST}` }),
+        await byValue({ exp: Math.floor(Date.now() / 1000) - 60 }),
         'invalid_request_object',
-        /no Verifier Attestation JWT in its jwt header/,
+        /expired at/,
       )
     })
 
-    it('refuses an openid_federation Request Object that names no kid as invalid_request', async () => {
-      await expectRefused(await byValue({ client_id: `openid_federation:${FAKE_VERIFIER}` }), 'invalid_request', /kid/)
+    it('refuses a signed request under client id prefix redirect_uri as invalid_request', async () => {
+      await expectRefused(await byValue({ client_id: `redirect_uri:${FAKE_RESPONSE_URI}` }), 'invalid_request')
     })
 
-    it('refuses a pre-registered verifier as invalid_request', async () => {
-      const { uri } = await verifier.request({
-        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
-        delivery: 'plain',
-        parameters: { client_id: 'medusa-test-verifier' },
-      })
-      await expectRefused(uri, 'invalid_request')
-    })
-
-    it('refuses a Request Object whose signature does not verify as invalid_request_object', async () => {
-      const uri = await byValue({})
-      const request = new URLSearchParams(uri.split('?')[1]).get('request') ?? ''
-      const [header, payload, signature] = request.split('.')
-      const tampered = `${header}.${payload}.${signature?.startsWith('A') ? 'B' : 'A'}${signature?.slice(1)}`
-      await expectRefused(
-        uri.replace(encodeURIComponent(request), encodeURIComponent(tampered)),
-        'invalid_request_object',
-      )
-    })
-
-    it('refuses a Request Object whose x509_hash does not match its certificate as invalid_request', async () => {
-      await expectRefused(await byValue({ client_id: 'x509_hash:not-the-hash' }), 'invalid_request')
-    })
-
-    it('refuses a direct_post.jwt request whose client_metadata gives no key to encrypt to as invalid_request', async () => {
-      const { uri, payload } = await verifier.request({
-        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
-        delivery: 'by_value',
-        responseMode: 'direct_post.jwt',
-      })
-      const { jwks: _, ...withoutKeys } = payload.client_metadata as Record<string, unknown>
-      const { uri: bare } = await verifier.request({
-        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
-        delivery: 'by_value',
-        responseMode: 'direct_post.jwt',
-        parameters: { client_metadata: withoutKeys },
-      })
-      expect(uri).not.toBe(bare)
-      await expectRefused(bare, 'invalid_request', /no key to encrypt a direct_post\.jwt response to/)
-    })
-
-    it('refuses a redirect_uri client id that is not the response_uri as invalid_request', async () => {
-      const { uri } = await verifier.request({
-        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
-        delivery: 'plain',
-        parameters: { client_id: 'redirect_uri:https://elsewhere.medusa.test/response' },
-      })
-      await expectRefused(uri, 'invalid_request')
+    it('refuses a client id prefix medusa does not answer as invalid_request', async () => {
+      await expectRefused(await byValue({ client_id: `x509_san_uri:${FAKE_RESPONSE_URI}` }), 'invalid_request')
     })
 
     it('refuses a request_uri that answers 404 as invalid_request, with what it answered', async () => {
@@ -557,6 +519,194 @@ describe('presentation', () => {
         }
       },
     )
+  })
+
+  describe('requests that do not authenticate their verifier', () => {
+    /**
+     * Reported as an `error` finding of `area`, the request resolved and, unless `presents` is false, presented all the
+     * same; refused in strict mode for `area` with `strictCode`.
+     */
+    async function expectReported(
+      uri: string,
+      { code, area, strictCode }: { code: string; area: StrictArea; strictCode: PresentationErrorCode },
+    ) {
+      const request = await wallet.presentation.resolveRequest(uri)
+      expect(request.findings).toContainEqual(
+        expect.objectContaining({ code, severity: 'error', area, step: 'request' }),
+      )
+
+      await wallet.close()
+      await open({ strict: { enabled: true, areas: [area] } })
+      const refused = await wallet.presentation.resolveRequest(uri).catch((caught: unknown) => caught)
+      expect(refused).toBeInstanceOf(StrictModeError)
+      expect(refused).toMatchObject({ errorCode: strictCode })
+      expect((refused as StrictModeError).findings).toContainEqual(expect.objectContaining({ code }))
+      expect(await wallet.exchanges.get((refused as StrictModeError).exchangeId ?? '')).toMatchObject({
+        status: 'failed',
+        error: { name: 'StrictModeError', code: strictCode },
+      })
+      await wallet.close()
+      await open()
+      return wallet.presentation.resolveRequest(uri)
+    }
+
+    const kbJwtOf = (received: ReceivedResponse | undefined) =>
+      sdJwtPresentation(presentationOf(received, 'pid-sd-jwt')).kbJwt
+
+    it('presents to a verifier whose Request Object signature does not verify, refused in strict mode as invalid_request_object', async () => {
+      const uri = tampered(await byValue({}))
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.signature_invalid',
+        area: 'trust',
+        strictCode: 'invalid_request_object',
+      })
+      expect(request.verifier).toMatchObject({
+        clientIdPrefix: 'x509_san_dns',
+        clientId: `x509_san_dns:${FAKE_VERIFIER_HOST}`,
+        signer: { method: 'x5c', thumbprint: expect.any(String) },
+        trust: { status: 'invalid', reason: expect.stringContaining('does not verify with the key of its x5c leaf') },
+      })
+      expect(request.findings.find(({ code }) => code === 'trust.verifier.signature_invalid')?.spec).toBe(
+        'RFC 9101 §6.2',
+      )
+
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: `x509_san_dns:${FAKE_VERIFIER_HOST}` })
+    })
+
+    it('reports a DID Request Object whose signature does not verify', async () => {
+      const uri = tampered(await byValue({}, { clientIdPrefix: 'decentralized_identifier' }))
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.signature_invalid',
+        area: 'trust',
+        strictCode: 'invalid_request_object',
+      })
+      expect(request.verifier).toMatchObject({ signer: { method: 'did' }, trust: { status: 'invalid' } })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it.each<[string, Record<string, unknown>, FakeRequestOptions['clientIdPrefix']]>([
+      ['an x509_hash that is not the hash of its certificate', { client_id: 'x509_hash:not-the-hash' }, 'x509_hash'],
+      [
+        'an x509_san_dns name its certificate does not carry',
+        { client_id: 'x509_san_dns:elsewhere.medusa.test' },
+        'x509_san_dns',
+      ],
+      [
+        'a decentralized_identifier its signer is not',
+        { client_id: 'decentralized_identifier:did:example:elsewhere' },
+        'decentralized_identifier',
+      ],
+    ])(
+      'presents under %s, the client id as sent, refused in strict mode as invalid_request',
+      async (_case, parameters, clientIdPrefix) => {
+        const uri = await byValue(parameters, { ...(clientIdPrefix && { clientIdPrefix }) })
+        const request = await expectReported(uri, {
+          code: 'trust.verifier.client_id_mismatch',
+          area: 'trust',
+          strictCode: 'invalid_request',
+        })
+        expect(request.verifier).toMatchObject({ clientId: parameters.client_id, trust: { status: 'invalid' } })
+        expect(request.findings.find(({ code }) => code === 'trust.verifier.client_id_mismatch')?.spec).toBe(
+          'OpenID4VP 1.0 §5.9.3',
+        )
+
+        await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+        expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: parameters.client_id })
+      },
+    )
+
+    it('presents under a redirect_uri client id that is not the response_uri', async () => {
+      const { uri } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'plain',
+        parameters: { client_id: 'redirect_uri:https://elsewhere.medusa.test/response' },
+      })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.client_id_mismatch',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('presents under a verifier_attestation client id without a Verifier Attestation', async () => {
+      const uri = await byValue({ client_id: `verifier_attestation:${FAKE_VERIFIER_HOST}` })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier_attestation.missing',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toMatchObject({
+        signer: { method: 'verifier_attestation', alg: 'ES256' },
+        trust: { status: 'invalid', reason: expect.stringContaining('no Verifier Attestation JWT') },
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('presents under an openid_federation client id whose Request Object names no kid', async () => {
+      const uri = await byValue({ client_id: `openid_federation:${FAKE_VERIFIER}` })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.federation_kid_missing',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toMatchObject({ signer: { method: 'federation', entityId: FAKE_VERIFIER } })
+      // §5.9.3: the request's client_metadata is never used, even when the federation gives none.
+      expect(request.raw.client_metadata).toBeUndefined()
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('presents to a pre-registered verifier, which medusa knows none of', async () => {
+      const { uri } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'plain',
+        parameters: { client_id: 'medusa-test-verifier' },
+      })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.pre_registered_unknown',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toEqual({
+        clientIdPrefix: 'pre-registered',
+        clientId: 'medusa-test-verifier',
+        trust: { status: 'unknown', reason: expect.stringContaining('pre-registered'), checkedAt: expect.any(String) },
+      })
+      expect(request.findings.find(({ code }) => code === 'trust.verifier.pre_registered_unknown')?.spec).toBe(
+        'OpenID4VP 1.0 §5.9.2',
+      )
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: 'medusa-test-verifier' })
+    })
+
+    it('reports a direct_post.jwt request whose client_metadata gives no key to encrypt to, and cannot present it', async () => {
+      const { uri, payload } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'by_value',
+        responseMode: 'direct_post.jwt',
+      })
+      const { jwks: _, ...withoutKeys } = payload.client_metadata as Record<string, unknown>
+      const bare = await byValue({ client_metadata: withoutKeys }, { responseMode: 'direct_post.jwt' })
+      expect(uri).not.toBe(bare)
+      const request = await expectReported(bare, {
+        code: 'vp.client_metadata.encryption_key_missing',
+        area: 'presentation',
+        strictCode: 'invalid_request',
+      })
+      expect(request.findings.find(({ code }) => code === 'vp.client_metadata.encryption_key_missing')).toMatchObject({
+        message: expect.stringContaining('no key to encrypt a direct_post.jwt response to'),
+        spec: 'OpenID4VP 1.0 §8.3',
+      })
+
+      const error = await wallet.presentation.present(request).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(PresentationError)
+      expect(error).toMatchObject({
+        errorCode: 'invalid_request',
+        message: expect.stringContaining('no key to encrypt a direct_post.jwt response to'),
+      })
+      expect(verifier.responses).toEqual([])
+    })
   })
 
   describe('present', () => {
@@ -1068,10 +1218,10 @@ describe('presentation', () => {
         dcqlQuery: FAKE_SD_JWT_PID_QUERY,
         delivery: 'by_value',
         clientIdPrefix: 'x509_hash',
+        parameters: { exp: Math.floor(Date.now() / 1000) - 60 },
       })
-      const [header, claims, signature] = (requestObject ?? '').split('.')
-      const tampered = `${header}.${claims}.${signature?.startsWith('A') ? 'B' : 'A'}${signature?.slice(1)}`
-      const uri = `openid4vp://?${new URLSearchParams({ client_id: String(payload.client_id), request: tampered })}`
+      const expired = requestObject ?? ''
+      const uri = `openid4vp://?${new URLSearchParams({ client_id: String(payload.client_id), request: expired })}`
 
       const error = (await wallet.presentation
         .resolveRequest(uri, { notifyVerifier: true })
@@ -1081,9 +1231,9 @@ describe('presentation', () => {
       expect(exchange?.error).toMatchObject({ name: 'PresentationRequestError', code: 'invalid_request_object' })
       const log = exchange?.verification
       expect(log?.request).toMatchObject({
-        parameters: { client_id: payload.client_id, request: tampered },
+        parameters: { client_id: payload.client_id, request: expired },
         requestObject: {
-          jwt: tampered,
+          jwt: expired,
           header: { x5c: expect.any(Array) },
           chain: [{ subject: expect.any(String), der: expect.any(String) }],
         },
