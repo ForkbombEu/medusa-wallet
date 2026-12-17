@@ -28,6 +28,7 @@ import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
 import TrustAnchorKeys from './TrustAnchorKeys.svelte'
 import VerifierTrustAnchors from './VerifierTrustAnchors.svelte'
+import VerifierTrustedClientIds from './VerifierTrustedClientIds.svelte'
 
 interface Props {
   settings: Settings
@@ -49,6 +50,8 @@ let federation = $state(settings.federation)
 let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAnchors)
 // svelte-ignore state_referenced_locally
 let verifierTrustAnchors = $state.raw<readonly string[]>(settings.verifierTrustAnchors)
+// svelte-ignore state_referenced_locally
+let verifierTrustedClientIds = $state.raw<readonly string[]>(settings.verifierTrustedClientIds)
 // svelte-ignore state_referenced_locally
 let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
 // svelte-ignore state_referenced_locally
@@ -103,6 +106,7 @@ function save(event: SubmitEvent) {
     federation,
     trustAnchors,
     verifierTrustAnchors,
+    verifierTrustedClientIds,
     findingsLevel,
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
@@ -134,6 +138,7 @@ function restoreDefaults() {
   requestUriPost = { ...DEFAULT_SETTINGS.requestUriPost }
   scopes = scopesText(DEFAULT_SETTINGS.scopes)
   verifierTrustAnchors = DEFAULT_SETTINGS.verifierTrustAnchors
+  verifierTrustedClientIds = DEFAULT_SETTINGS.verifierTrustedClientIds
   restoreFederation()
 }
 
@@ -458,18 +463,21 @@ function onAnchorIdKey(event: KeyboardEvent) {
       <header class="section-intro">
         <div class="section-intro-heading">
           <h2 class="section-intro-title" id="verifier-trust-title">Verifier trust</h2>
-          <span class="count-chip" aria-label="{verifierTrustAnchors.length} verifier trust {verifierTrustAnchors.length === 1 ? 'anchor' : 'anchors'}">{verifierTrustAnchors.length}</span>
+          <span class="count-chip" aria-label="{verifierTrustAnchors.length} verifier trust {verifierTrustAnchors.length === 1 ? 'anchor' : 'anchors'}, {verifierTrustedClientIds.length} trusted client {verifierTrustedClientIds.length === 1 ? 'id' : 'ids'}">{verifierTrustAnchors.length + verifierTrustedClientIds.length}</span>
         </div>
         <div class="section-intro-description">
           <p>
             On every presentation request the wallet checks the certificate chain the request, or its verifier
             attestation, is signed with against these anchors, apart from issuers, and reports what it finds. A verifier
-            in an OpenID Federation is checked against the federation's anchors above. It refuses a verifier only in
-            strict mode for trust.
+            in an OpenID Federation is checked against the federation's anchors above. A verifier whose request
+            authenticates one of the trusted client identifiers is trusted by it (OpenID4VP 1.0 §5.9.3); an
+            x509_san_dns or verifier_attestation one counts only when an anchor vouches for its certificate or
+            attester. It refuses a verifier only in strict mode for trust.
           </p>
         </div>
       </header>
       <VerifierTrustAnchors bind:anchors={verifierTrustAnchors} onchange={edited} />
+      <VerifierTrustedClientIds bind:clientIds={verifierTrustedClientIds} onchange={edited} />
     </div>
   </section>
 

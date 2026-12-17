@@ -38,6 +38,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             // No anchors, no check: core knows no federation of its own.
             federationTrustAnchors: federation ? trustAnchors : [],
             verifierTrustAnchors: settings.verifierTrustAnchors,
+            verifierTrustedClientIds: settings.verifierTrustedClientIds,
             strict: strictModeOf(settings),
           }),
         )

@@ -163,6 +163,23 @@ describe('Verify', () => {
     expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
   })
 
+  it('says when the verifier is trusted by its client id', async () => {
+    const base = presentationRequest()
+    const clientId = 'x509_hash:verifier-hash'
+    setup(
+      presentationRequest({
+        verifier: {
+          ...base.verifier,
+          trust: { status: 'trusted', anchor: clientId, clientId: true, checkedAt: base.verifier.trust.checkedAt },
+        },
+      }),
+    )
+    await resolve()
+    const trust = screen.getByText(`Verifier trusted by its client id, ${clientId}`).closest('.alert') as HTMLElement
+    expect(trust.classList.contains('alert-success')).toBe(true)
+    expect(within(trust).getByText(/one of the wallet's trusted client identifiers \(Settings\)/)).toBeTruthy()
+  })
+
   it('shows who attested the verifier, and its trust findings, area trust', async () => {
     const base = presentationRequest()
     setup(

@@ -26,6 +26,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   federation: true,
   trustAnchors: [anchor],
   verifierTrustAnchors: [],
+  verifierTrustedClientIds: [],
   findingsLevel: 'warning',
   strict: false,
   strictAreas: ['status'],
@@ -56,6 +57,7 @@ describe('createWalletSource', () => {
       allowInsecureHttp: true,
       federationTrustAnchors: [anchor],
       verifierTrustAnchors: [],
+      verifierTrustedClientIds: [],
       strict: { enabled: false, areas: ['status'] },
     })
   })
@@ -64,6 +66,13 @@ describe('createWalletSource', () => {
     openWallet.mockResolvedValue(fakeWallet())
     await createWalletSource(() => settings('', { verifierTrustAnchors: ['MIIB'] })).get()
     expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ verifierTrustAnchors: ['MIIB'] }))
+  })
+
+  it('opens the wallet with the verifier trusted client ids of the settings', async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    const verifierTrustedClientIds = ['x509_san_dns:verifier.example']
+    await createWalletSource(() => settings('', { verifierTrustedClientIds })).get()
+    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ verifierTrustedClientIds }))
   })
 
   it('opens the wallet in strict mode for the chosen areas when the setting is on', async () => {
