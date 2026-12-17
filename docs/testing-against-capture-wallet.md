@@ -175,7 +175,7 @@ On the browser platform (WebCrypto keys, `browserPlatform` over fake-indexeddb, 
 
 The verifier-side failure is a test of its own that asserts exactly how the verifier fails, so it turns red the day capture-wallet is fixed; then move it back to the passing cells.
 
-- `x509_san_dns`: Credo's verifier refuses to sign a request whose client id is not a dNSName SAN of the certificate: `POST /openid4vp/sessions` answers `HTTP 500 {"error":"internal_error","message":"... there are no SAN-DNS names"}`. Against the fake verifier, whose certificate has one, medusa presents under `x509_san_dns` (`packages/core/test/presentation.test.ts`).
+- `x509_san_dns`: the hosted verifier certificate has no dNSName SAN, so capture-wallet refuses to create such a session: `POST /openid4vp/sessions` answers `HTTP 400 {"error":"x509_san_dns_requires_dns_san","error_description":"the verifier certificate has no dNSName subject alternative name ..."}` (it answered `HTTP 500 ... there are no SAN-DNS names` from Credo's verifier until December 2026). Against the fake verifier, whose certificate has one, medusa presents under `x509_san_dns` (`packages/core/test/presentation.test.ts`).
 
 Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered the request with a nonce of its own while the Credo verification session behind an unsigned request kept the nonce Credo generated, so the session's `checks.errors` read `Verify Error: Invalid Nonce` (SD-JWT VC) and `Unable to verify deviceAuth signature` (mdoc).
 
