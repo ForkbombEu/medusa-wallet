@@ -141,7 +141,8 @@ export function requestFacts(log: VerificationRequestLog): LogFact[] {
   const payload = log.payload ?? {}
   const signer = resolved?.verifier.signer
   return facts([
-    ['Verified', resolved ? 'Yes' : 'No: the request failed to resolve, so this is what it says, unverified'],
+    // Resolved is not verified: a signature or a client id that fails is one of its findings.
+    ['Resolved', resolved ? 'Yes' : 'No: the request failed to resolve, so this is what it says, unverified'],
     ['Client id', resolved?.verifier.clientId ?? payload.client_id ?? log.parameters.client_id],
     ['Client id prefix', resolved?.verifier.clientIdPrefix],
     ['Delivery', resolved && deliveryLabel(resolved.requestDelivery)],
@@ -191,7 +192,7 @@ export function requestUriPostFacts(post: RequestUriPostLog): LogFact[] {
   ])
 }
 
-/** The X.509 chain that signed the request, leaf first: verified once resolved, else as its header gave it. */
+/** The X.509 chain that signed the request, leaf first: as resolved, else as its header gave it. */
 export function signerChain(log: VerificationRequestLog): SignerCertificate[] {
   return log.resolved?.verifier.signer?.chain ?? log.requestObject?.chain ?? []
 }

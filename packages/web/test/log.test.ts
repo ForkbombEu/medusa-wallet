@@ -589,7 +589,7 @@ describe('ExchangeLog', () => {
     expect(within(sent).getByRole('row', { name: 'error access_denied' })).toBeTruthy()
     expect(within(sent).getByRole('group', { name: 'Error Response, as sent' }).textContent).toContain('st-1')
     const request = screen.getByRole('group', { name: 'Decoded request' })
-    expect(within(request).getByText('Not verified')).toBeTruthy()
+    expect(within(request).getByText('Not resolved')).toBeTruthy()
   })
 
   it('says so when the exchange is gone', async () => {

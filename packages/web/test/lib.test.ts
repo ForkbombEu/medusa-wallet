@@ -533,6 +533,18 @@ describe('trust anchor input', () => {
   })
 })
 
+describe('verifierTrustView', () => {
+  it('warns of a verifier the request does not authenticate, the wallet presenting all the same', () => {
+    const reason = 'the Request Object signature does not verify with the key of its x5c leaf'
+    expect(verifierTrustView({ status: 'invalid', reason, checkedAt: '' })).toEqual({
+      variant: 'warning',
+      title: 'Verifier invalid',
+      detail:
+        'The Request Object signature does not verify with the key of its x5c leaf. The wallet presents to the verifier either way, unless strict mode is on for trust: verifier trust is report only.',
+    })
+  })
+})
+
 describe('trustView', () => {
   const metadata = { matches: true, differences: [], policy: 'none' as const }
 
@@ -621,7 +633,7 @@ describe('verifier trust view', () => {
     )
     expect(verifierTrustView({ status: 'invalid', reason: 'CN=Leaf expired', checkedAt })).toMatchObject({
       variant: 'warning',
-      title: 'Verifier trust chain invalid',
+      title: 'Verifier invalid',
     })
   })
 })
