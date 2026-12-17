@@ -348,7 +348,7 @@ const POST_BEHAVIORS: Array<{
 /**
  * `certificate_chain`: what medusa reports of a request signed under another chain, by a wallet whose verifier trust
  * anchor is the verifier's own certificate (`verifier-x509.ts`), and the `error` finding strict mode for `trust`
- * refuses it for, if any.
+ * refuses it for, if any: HAIP's rules on the x5c are warnings for a verifier that did not declare HAIP.
  */
 const CHAINS: Array<{
   chain: 'unrelated_self_signed' | 'untrusted_root' | 'incomplete_chain'
@@ -358,18 +358,16 @@ const CHAINS: Array<{
   {
     chain: 'unrelated_self_signed',
     findings: [
-      { code: 'trust.verifier.x5c_self_signed_leaf', severity: 'error' },
+      { code: 'trust.verifier.x5c_self_signed_leaf', severity: 'warning' },
       { code: 'trust.verifier.untrusted', severity: 'warning' },
     ],
-    strictFinding: 'trust.verifier.x5c_self_signed_leaf',
   },
   {
     chain: 'untrusted_root',
     findings: [
-      { code: 'trust.verifier.x5c_includes_anchor', severity: 'error' },
+      { code: 'trust.verifier.x5c_includes_anchor', severity: 'warning' },
       { code: 'trust.verifier.untrusted', severity: 'warning' },
     ],
-    strictFinding: 'trust.verifier.x5c_includes_anchor',
   },
   { chain: 'incomplete_chain', findings: [{ code: 'trust.verifier.x5c_chain_incomplete', severity: 'warning' }] },
 ]
