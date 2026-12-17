@@ -127,7 +127,7 @@ There is no wallet key: the store is in clear, since this is a test wallet. The 
 | Function                                   | Example                                                                                   |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
 | Show help                                  | `task run -- --help`                                                                      |
-| Inspect an offer                           | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
+| Inspect an offer, assess its issuer        | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`               |
 | Receive credentials (pre-authorized)       | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                      |
 | Receive after logging in                   | `task run -- receive 'openid-credential-offer://…' --manual-login`                        |
 | Receive encrypted (JWE)                    | `task run -- receive 'openid-credential-offer://…' --encrypt`                             |

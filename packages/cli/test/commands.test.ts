@@ -44,7 +44,9 @@ describe('cli commands', () => {
 
     expect(result.code).toBe(1)
     expect(result.stdout).toBe('')
-    expect(result.stderr).toMatch(/^error: OfferResolutionError: /)
+    // What the issuer assessment found comes first, then the error.
+    expect(result.stderr).toMatch(/^error: issuance: the offer carries neither .*\[vci\.offer\.parameters\]/)
+    expect(result.stderr).toMatch(/\nerror: OfferResolutionError: /)
   })
 
   it('reports an unknown credential id', async () => {

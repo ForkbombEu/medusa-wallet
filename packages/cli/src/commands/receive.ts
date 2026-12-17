@@ -13,7 +13,7 @@ import {
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { findingLines, toJson, trustNote } from '../output.js'
+import { failureFindings, findingLines, toJson, trustNote } from '../output.js'
 import {
   deletePendingAuthorization,
   loadPendingAuthorization,
@@ -119,8 +119,18 @@ export async function reportIssuance(
   }
 }
 
+/** Runs `task`; when it fails, prints the findings the failure carries (the issuer assessment's included) first. */
+async function reportingFailure<T>(io: Io, level: FindingSeverity, task: () => Promise<T>): Promise<T> {
+  try {
+    return await task()
+  } catch (error) {
+    io.stderr(failureFindings(error, level))
+    throw error
+  }
+}
+
 async function receive(io: Io, wallet: Wallet, uri: string, flags: ReceiveFlags, level: FindingSeverity) {
-  const credentials = await receiveOffer(io, wallet, uri, flags)
+  const credentials = await reportingFailure(io, level, () => receiveOffer(io, wallet, uri, flags))
   await reportIssuance(io, wallet, credentials, level)
   return credentials
 }
@@ -148,9 +158,8 @@ async function receiveOffer(io: Io, wallet: Wallet, uri: string, flags: ReceiveF
 
 // `receive --start`: pushes the authorization request and keeps the session for `receive --complete`.
 async function start(io: Io, wallet: Wallet, dir: string, uri: string, flags: ReceiveFlags, level: FindingSeverity) {
-  const { authorizationUrl, session } = await wallet.issuance.startAuthorization(
-    await wallet.issuance.resolveOffer(uri),
-    authorizationOptions(flags),
+  const { authorizationUrl, session } = await reportingFailure(io, level, async () =>
+    wallet.issuance.startAuthorization(await wallet.issuance.resolveOffer(uri), authorizationOptions(flags)),
   )
   const replaced = await savePendingAuthorization(dir, session)
   if (replaced !== undefined) io.stderr(`warning: replaced the pending authorization for ${replaced}\n`)
@@ -172,7 +181,7 @@ async function complete(io: Io, flags: WalletFlags, dir: string, redirectUrl: st
   return withWallet(io, flags, async (wallet, { level }) => {
     let credentials: Credential[]
     try {
-      credentials = await wallet.issuance.completeAuthorization(session, redirectUrl)
+      credentials = await reportingFailure(io, level, () => wallet.issuance.completeAuthorization(session, redirectUrl))
     } finally {
       await deletePendingAuthorization(dir)
     }
