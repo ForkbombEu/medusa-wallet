@@ -12,6 +12,7 @@ import {
   describeIssuerTrust,
   type FederationJwk,
   type FederationTrustAnchor,
+  type Finding,
   fetchTrustAnchor,
   type IssuerTrust,
   jwkThumbprint,
@@ -30,6 +31,11 @@ import {
 } from './support/fake-federation.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
+
+// The findings of the flow itself, without the issuer assessment's (step `offer`), which a well-formed fake issuer
+// leaves too: the HAIP checks it does not meet.
+const beyondAssessment = (findings: readonly Finding[] | undefined) =>
+  findings?.filter((finding) => finding.step !== 'offer')
 
 // The anchor the frontends default to (`@medusa-wallet/config`), the Credimi test federation: core knows none.
 const defaults = createRequire(import.meta.url)('@medusa-wallet/config/defaults.json') as {
@@ -746,7 +752,7 @@ describe('issuer trust on an issuance', () => {
     const [exchange] = await wallet.exchanges.list()
     expect(exchange?.status).toBe('succeeded')
     expect(exchange?.issuerTrust).toMatchObject({ status: 'invalid', reason: expect.stringMatching(/expired at/) })
-    expect(exchange?.findings).toEqual([
+    expect(beyondAssessment(exchange?.findings)).toEqual([
       {
         code: 'trust.chain_invalid',
         severity: 'error',
@@ -762,7 +768,7 @@ describe('issuer trust on an issuance', () => {
     await receive()
 
     const [exchange] = await wallet.exchanges.list()
-    expect(exchange?.findings).toEqual([
+    expect(beyondAssessment(exchange?.findings)).toEqual([
       expect.objectContaining({ code: 'trust.trusted', severity: 'info', message: `trusted via ${anchor.id}` }),
     ])
   })
@@ -785,7 +791,7 @@ describe('issuer trust on an issuance', () => {
       status: 'trusted',
       metadata: { matches: true, differences: [], policy: 'applied' },
     })
-    expect(exchange?.findings.map(({ code, severity, spec }) => [code, severity, spec])).toEqual([
+    expect(beyondAssessment(exchange?.findings)?.map(({ code, severity, spec }) => [code, severity, spec])).toEqual([
       ['trust.trusted', 'info', 'OpenID Federation 1.0 §10'],
       ['trust.metadata_policy_applied', 'info', 'OpenID Federation 1.0 §6.1.4.2'],
     ])
@@ -805,7 +811,7 @@ describe('issuer trust on an issuance', () => {
         "the federation's metadata policy fails: metadata_policy on display: the parameter is essential and absent",
       metadata: { matches: true, differences: [], policy: 'failed' },
     })
-    expect(exchange?.findings).toEqual([
+    expect(beyondAssessment(exchange?.findings)).toEqual([
       {
         code: 'trust.chain_invalid',
         severity: 'error',

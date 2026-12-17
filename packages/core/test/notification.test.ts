@@ -6,12 +6,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createAgent } from '../src/agent.js'
 import { createExchangeRecorder } from '../src/exchanges/recorder.js'
 import { createExchangeStore } from '../src/exchanges/store.js'
-import { DEFAULT_REDIRECT_URI, type Exchange, openWallet, STRICT_OFF, type Wallet } from '../src/index.js'
+import { DEFAULT_REDIRECT_URI, type Exchange, type Finding, openWallet, STRICT_OFF, type Wallet } from '../src/index.js'
+import { createDocumentReplay } from '../src/issuance/assessment.js'
 import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
+
+// The findings of the flow itself, without the issuer assessment's (step `offer`), which a well-formed fake issuer
+// leaves too: the HAIP checks it does not meet.
+const beyondAssessment = (findings: readonly Finding[] | undefined) =>
+  findings?.filter((finding) => finding.step !== 'offer')
 
 const NOTIFICATION_ENDPOINT = `${FAKE_ISSUER}/notification`
 const CALLBACK = `${DEFAULT_REDIRECT_URI}?code=the-code&iss=${encodeURIComponent(FAKE_ISSUER)}`
@@ -163,7 +169,7 @@ describe('notification', () => {
       error: { name: 'IssuanceError', message: expect.stringMatching(/^Notification \(credential_accepted\) failed/) },
       messages: [{ response: { status: 400, body: '{"error":"invalid_notification_id"}' } }],
     })
-    expect(exchange?.findings).toEqual([
+    expect(beyondAssessment(exchange?.findings)).toEqual([
       {
         code: 'issuance.notification_failed',
         severity: 'warning',
@@ -214,7 +220,8 @@ describe('notification of a credential the wallet could not store', () => {
     const recorder = createExchangeRecorder(platform.dependencies.fetch)
     const encryption = createCredentialEncryption(recorder)
     const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
-    const agent = createAgent({ platform }, authorizationDetails.fetch)
+    const documents = createDocumentReplay(authorizationDetails.fetch)
+    const agent = createAgent({ platform }, documents.fetch)
     await agent.initialize()
     const store = createExchangeStore(agent)
     vi.spyOn(agent.sdJwtVc, 'store').mockRejectedValue(new Error('disk full'))
@@ -224,6 +231,7 @@ describe('notification of a credential the wallet could not store', () => {
         store,
         encryption,
         authorizationDetails,
+        documents,
         checkStatusOnReceipt: async () => new Map(),
         strict: STRICT_OFF,
       })
@@ -348,7 +356,7 @@ describe('credential_deleted', () => {
     const logged = await wallet.exchanges.get(notification?.exchangeId ?? '')
     expect(logged).toMatchObject({ kind: 'notification', status: 'failed', error: notification?.error })
     expect(notificationStep(logged)?.messages[0]?.response).toMatchObject({ status: 401 })
-    expect(logged?.findings).toEqual([
+    expect(beyondAssessment(logged?.findings)).toEqual([
       expect.objectContaining({ code: 'issuance.notification_failed', severity: 'warning', area: 'issuance' }),
     ])
   })

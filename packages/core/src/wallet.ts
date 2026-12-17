@@ -9,6 +9,7 @@ import { trustAnchorProblem, trustAnchors } from './federation/anchors.js'
 import { createIssuerTrustCheck } from './federation/issuer-trust.js'
 import type { FederationTrustAnchor } from './federation/types.js'
 import { STRICT_OFF, type StrictMode } from './findings.js'
+import { createDocumentReplay } from './issuance/assessment.js'
 import { createAuthorizationDetailsFetch } from './issuance/authorization-details.js'
 import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
@@ -51,7 +52,9 @@ export interface WalletOptions extends AgentOptions {
    * one of `areas` refuses the flow with StrictModeError, on the protocol's failure path: `status`, a received
    * credential whose status is not VALID or whose Status List Token breaks a MUST is not stored and the issuer hears
    * `credential_failure` (`credentials.checkStatus` fails too); `trust`, an issuer whose federation trust chain is
-   * invalid is not received from, and a request whose verifier trust breaks a MUST is not answered; `issuance`, an issuance error finding; `presentation`, a request that breaks a MUST
+   * invalid is not received from, and a request whose verifier trust breaks a MUST is not answered; `issuance`, an
+   * issuer whose offer or metadata breaks a MUST (the issuer assessment of `issuance.resolveOffer`) is refused before
+   * any PAR or token request, and any other issuance error finding; `presentation`, a request that breaks a MUST
    * of OpenID4VP 1.0 is not answered.
    */
   strict?: StrictMode
@@ -94,8 +97,10 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const encryption = createCredentialEncryption(recorder)
   // Above encryption, so an encrypted credential request carries its credential_identifier.
   const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
+  // Credo's requests for a document the issuer assessment fetched are answered without a second request.
+  const documents = createDocumentReplay(authorizationDetails.fetch)
   // Above everything else, so the log shows what a verifier endpoint really receives.
-  const transport = createVerifierTransport(authorizationDetails.fetch, options.platform.userAgent)
+  const transport = createVerifierTransport(documents.fetch, options.platform.userAgent)
   const agent = createAgent(options, transport.fetch)
   try {
     await agent.initialize()
@@ -125,6 +130,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       store,
       encryption,
       authorizationDetails,
+      documents,
       checkStatusOnReceipt: status.checkOnReceipt,
       strict,
       ...(anchors.length > 0 && {

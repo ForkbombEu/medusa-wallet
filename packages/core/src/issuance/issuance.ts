@@ -23,6 +23,7 @@ import type { IssuerTrustCheck } from '../federation/issuer-trust.js'
 import { type StrictMode, strictRefusals } from '../findings.js'
 import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
+import { assessIssuer, type DocumentReplay } from './assessment.js'
 import {
   type AuthorizationOptions,
   type AuthorizationSession,
@@ -59,7 +60,13 @@ export interface ReceivePreAuthorizedOptions {
 }
 
 export interface Issuance {
-  /** Parses an offer (by value or by reference, any offer scheme) and resolves the issuer metadata. */
+  /**
+   * Parses an offer (by value or by reference, any offer scheme) and resolves the issuer metadata. First, the issuer
+   * assessment checks the offer and the metadata documents on its own and reports every problem in
+   * `ResolvedOffer.findings`; it never fails the resolution, which fails only where Credo cannot go on
+   * (OfferResolutionError, carrying the findings). Strict mode for `issuance` refuses an `error` finding in the flow
+   * calls below, before any PAR or token request.
+   */
   resolveOffer(offerUri: string): Promise<ResolvedOffer>
   /** Runs the pre-authorized code flow and stores every credential the issuer returns. */
   receivePreAuthorized(offer: ResolvedOffer, options?: ReceivePreAuthorizedOptions): Promise<Credential[]>
@@ -111,6 +118,8 @@ export interface IssuanceExchanges {
   encryption: CredentialEncryption
   /** The wallet's fetch layer that adds `authorization_details` and `credential_identifier` to requests. */
   authorizationDetails: AuthorizationDetailsFetch
+  /** The wallet's fetch layer that answers Credo's requests for the documents the issuer assessment fetched. */
+  documents: DocumentReplay
   /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. Absent
    * when the wallet has no trust anchors: no check. */
   issuerTrust?: IssuerTrustCheck
@@ -119,7 +128,10 @@ export interface IssuanceExchanges {
    * step of the issuance exchange; throws StrictModeError only with strict mode on for `status`.
    */
   checkStatusOnReceipt: StatusChecker['checkOnReceipt']
-  /** Strict mode: an `error` finding of an area it is on for refuses the issuance (StrictModeError). */
+  /**
+   * Strict mode: an `error` finding of an area it is on for refuses the issuance (StrictModeError); for the issuer
+   * assessment (`issuance`) and federation trust (`trust`), before any request that changes state on the issuer.
+   */
   strict: StrictMode
 }
 
@@ -135,6 +147,7 @@ export function createIssuance(
     store: exchanges,
     encryption,
     authorizationDetails: details,
+    documents,
     issuerTrust,
     checkStatusOnReceipt,
     strict,
@@ -151,14 +164,17 @@ export function createIssuance(
     return keyAttester
   }
   /**
-   * Resolves the issuer's federation trust (when the wallet has anchors) and reports it as findings of area `trust`;
-   * with strict mode on for `trust`, an invalid chain refuses the issuance before any request to the issuer.
+   * What each flow call does before any request that changes state on the issuer (a PAR or token request): resolves
+   * the issuer's federation trust (when the wallet has anchors and `exchange` has none yet) and reports it as findings
+   * of area `trust`; then, with strict mode on, refuses the issuance for an `error` finding of its areas found so far:
+   * an invalid chain (`trust`) or the issuer assessment's, reported when the offer was resolved (`issuance`).
    */
-  async function checkIssuerTrust(exchange: Exchange, offer: CredoOffer): Promise<void> {
-    if (!issuerTrust) return
-    await issuerTrust(exchange, offer)
-    if (!exchange.issuerTrust) return
-    const refused = strictRefusals(strict, recorder.report(...issuerTrustFindings(exchange.issuerTrust)))
+  async function preflight(exchange: Exchange, offer: CredoOffer): Promise<void> {
+    if (issuerTrust && !exchange.issuerTrust) {
+      await issuerTrust(exchange, offer)
+      if (exchange.issuerTrust) recorder.report(...issuerTrustFindings(exchange.issuerTrust))
+    }
+    const refused = strictRefusals(strict, exchange.findings)
     if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
   }
 
@@ -192,6 +208,11 @@ export function createIssuance(
         return result
       } catch (error) {
         settle(exchange, error)
+        // The error tells where it was logged and what the issuer was found with, the assessment's findings included.
+        if (error instanceof IssuanceError) {
+          error.exchangeId = exchange.id
+          error.findings = [...exchange.findings]
+        }
         throw error
       } finally {
         await persist(exchange)
@@ -482,8 +503,17 @@ export function createIssuance(
       return recorder.record(exchange, async () => {
         try {
           const offer = await recorder.step('offer', async () => {
+            // medusa's own checks first, which never throw, so every problem is reported even when Credo fails below.
+            const assessment = await assessIssuer(offerUri, {
+              fetch: agent.config.agentDependencies.fetch,
+              allowInsecureHttp: agent.config.allowInsecureHttpUrls,
+            })
+            const findings = recorder.report(...assessment.findings)
             try {
-              return toResolvedOffer(await holder.resolveCredentialOffer(offerUri.trim()))
+              const credo = await documents.during(assessment.answers, () =>
+                holder.resolveCredentialOffer(offerUri.trim()),
+              )
+              return toResolvedOffer(credo, { findings, documents: assessment.documents })
             } catch (cause) {
               throw new OfferResolutionError(`Could not resolve the credential offer: ${errorMessage(cause)}`, {
                 cause,
@@ -495,6 +525,10 @@ export function createIssuance(
           return offer
         } catch (error) {
           settle(exchange, error)
+          if (error instanceof OfferResolutionError) {
+            error.exchangeId = exchange.id
+            error.findings = [...exchange.findings]
+          }
           await persist(exchange)
           throw error
         }
@@ -505,7 +539,7 @@ export function createIssuance(
       const resolvedCredentialOffer = credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
-        await checkIssuerTrust(exchange, resolvedCredentialOffer)
+        await preflight(exchange, resolvedCredentialOffer)
         const preAuthorized = offer.grants.preAuthorizedCode
         if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
         if (options.proofType) {
@@ -538,7 +572,7 @@ export function createIssuance(
       return run(
         exchange,
         async () => {
-          await checkIssuerTrust(exchange, credoOfferFor(offer))
+          await preflight(exchange, credoOfferFor(offer))
           const { authorizationUrl, session } = await authorize(offer, options)
           return { authorizationUrl, session: { ...session, exchangeId: exchange.id } }
         },
@@ -554,10 +588,8 @@ export function createIssuance(
       }
       const exchange = await resume(session)
       return run(exchange, async () => {
-        // Checked by startAuthorization, unless its exchange is gone.
-        if (!exchange.issuerTrust) {
-          await checkIssuerTrust(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
-        }
+        // Trust was resolved by startAuthorization, unless its exchange is gone; strict mode is checked again.
+        await preflight(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
         return complete(exchange, session, redirectUrl)
       })
     },
@@ -566,7 +598,7 @@ export function createIssuance(
       credoOfferFor(offer)
       const exchange = exchangeFor(offer)
       return run(exchange, async () => {
-        await checkIssuerTrust(exchange, credoOfferFor(offer))
+        await preflight(exchange, credoOfferFor(offer))
         const { authorizationUrl, session } = await authorize(offer, options)
         const redirectUrl = await recorder.step('authorization', () =>
           followAuthorizationRedirects(authorizationUrl, session.redirectUri, {

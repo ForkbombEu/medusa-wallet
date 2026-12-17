@@ -993,7 +993,9 @@ describe('checking status on receipt', () => {
     ])
     expect(exchange?.steps[3]?.messages[0]?.request.url).toBe(STATUS_URI)
     expect(exchange?.steps[3]?.error).toBeUndefined()
-    expect(exchange?.findings).toEqual(credential?.statusOnReceipt?.findings)
+    expect(exchange?.findings.filter((finding) => finding.step !== 'offer')).toEqual(
+      credential?.statusOnReceipt?.findings,
+    )
   })
 
   it('checks nothing for a credential that points at no status list', async () => {
