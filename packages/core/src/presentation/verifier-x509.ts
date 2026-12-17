@@ -145,21 +145,27 @@ export async function checkX509Chain(
   const last = chain[chain.length - 1] as X509Certificate
   const lastSelfSigned = await signedBy(webCrypto, last, last)
   if (chain.length === 1 && lastSelfSigned) {
-    finding('x5c_self_signed_leaf', 'error', `${what} is signed by a self-signed certificate, ${leaf.subject}`, HAIP)
+    finding('x5c_self_signed_leaf', 'warning', `${what} is signed by a self-signed certificate, ${leaf.subject}`, HAIP)
   } else if (lastSelfSigned) {
     finding(
       'x5c_includes_anchor',
-      'error',
+      'warning',
       `the x5c of ${what} includes its trust anchor, the self-signed ${last.subject}`,
       HAIP,
     )
   } else {
     const isAnchor = (certificate: X509Certificate) => anchors.some((anchor) => anchor.equal(certificate))
     // The leaf is always in x5c: an anchor that is the leaf itself (direct trust, pinning) is medusa's deviation from
-    // HAIP 1.0 §5, reported as a warning; a CA in the x5c that is an anchor is the error.
+    // HAIP 1.0 §5, reported as a warning; a CA in the x5c that is an anchor breaks HAIP 1.0 §5, a warning too: HAIP binds
+    // a verifier that declared it (`haip-vp://`), whose HAIP report makes the same rules errors (`haip.x5c_*`).
     const included = chain.slice(1).find(isAnchor)
     if (included) {
-      finding('x5c_includes_anchor', 'error', `the x5c of ${what} includes the trust anchor ${included.subject}`, HAIP)
+      finding(
+        'x5c_includes_anchor',
+        'warning',
+        `the x5c of ${what} includes the trust anchor ${included.subject}`,
+        HAIP,
+      )
     } else if (isAnchor(leaf)) {
       finding(
         'x5c_leaf_is_anchor',

@@ -147,13 +147,16 @@ describe('verifier trust', () => {
     it('reports a trust anchor inside the x5c (HAIP), trusted or not', async () => {
       const unanchored = await resolve({ chain: 'includes_root' })
       expect(trustFindings(unanchored)).toEqual([
-        { code: 'trust.verifier.x5c_includes_anchor', severity: 'error' },
+        { code: 'trust.verifier.x5c_includes_anchor', severity: 'warning' },
         { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
       ])
       await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
       const anchored = await resolve({ chain: 'includes_root' })
       expect(anchored.verifier.trust.status).toBe('trusted')
-      expect(trustFindings(anchored)).toContainEqual({ code: 'trust.verifier.x5c_includes_anchor', severity: 'error' })
+      expect(trustFindings(anchored)).toContainEqual({
+        code: 'trust.verifier.x5c_includes_anchor',
+        severity: 'warning',
+      })
       await open({ verifierTrustAnchors: [testIssuer.signerCertificate('issuer').toString('base64')] })
       const untrusted = await resolve({ chain: 'includes_root' })
       expect(untrusted.verifier.trust).toMatchObject({
@@ -183,10 +186,13 @@ describe('verifier trust', () => {
         verifier: { trust: { status: 'trusted' } },
       })
 
-      // A CA inside the x5c that is an anchor stays the HAIP error, the leaf pinned or not.
+      // A CA inside the x5c that is an anchor stays the HAIP warning, the leaf pinned or not.
       await open({ verifierTrustAnchors: [verifier.certificateBase64, verifier.rootCertificateBase64] })
       const withRoot = await resolve({ chain: 'includes_root' })
-      expect(trustFindings(withRoot)).toContainEqual({ code: 'trust.verifier.x5c_includes_anchor', severity: 'error' })
+      expect(trustFindings(withRoot)).toContainEqual({
+        code: 'trust.verifier.x5c_includes_anchor',
+        severity: 'warning',
+      })
       expect(trustFindings(withRoot)).not.toContainEqual({
         code: 'trust.verifier.x5c_leaf_is_anchor',
         severity: 'warning',
@@ -195,7 +201,10 @@ describe('verifier trust', () => {
 
     it('reports a self-signed leaf (HAIP)', async () => {
       const request = await resolve({ chain: 'self_signed' })
-      expect(trustFindings(request)).toContainEqual({ code: 'trust.verifier.x5c_self_signed_leaf', severity: 'error' })
+      expect(trustFindings(request)).toContainEqual({
+        code: 'trust.verifier.x5c_self_signed_leaf',
+        severity: 'warning',
+      })
       expect(request.findings.find(({ code }) => code === 'trust.verifier.x5c_self_signed_leaf')).toMatchObject({
         spec: 'OpenID4VC HAIP 1.0 §5',
         step: 'request',
