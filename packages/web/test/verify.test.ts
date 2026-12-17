@@ -193,7 +193,7 @@ describe('Verify', () => {
       }),
     )
     await resolve()
-    expect(screen.getByText('Verifier trust chain invalid')).toBeTruthy()
+    expect(screen.getByText('Verifier invalid')).toBeTruthy()
     expect(screen.getByText('https://attester.example')).toBeTruthy()
     const alert = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
     expect(alert.textContent).toContain('trust.verifier_attestation.signature_invalid')

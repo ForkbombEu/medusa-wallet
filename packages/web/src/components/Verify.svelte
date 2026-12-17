@@ -372,7 +372,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
         <div><dt>Delivery</dt><dd>{deliveryLabel(request.requestDelivery)}</dd></div>
         <div><dt>Response mode</dt><dd class="data">{request.responseMode}</dd></div>
         <div><dt>Response URI</dt><dd class="data cell-wrap">{request.responseUri}</dd></div>
-        {#if verifier.signer}
+        {#if verifier.signer?.thumbprint}
           <div><dt>Key thumbprint</dt><dd class="data cell-wrap">{verifier.signer.thumbprint}</dd></div>
         {/if}
         {#if verifier.signer?.didUrl}

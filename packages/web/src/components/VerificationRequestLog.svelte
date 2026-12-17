@@ -15,7 +15,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 </script>
 
 <div class="log-messages" role="group" aria-label="Decoded request">
-  <LogPanel title="Request" summary={request.resolved ? 'Verified' : 'Not verified'}>
+  <LogPanel title="Request" summary={request.resolved ? 'Resolved' : 'Not resolved'}>
     <div class="log-part">
       <LogFacts facts={requestFacts(request)} label="Request" />
       <p class="log-label">URI parameters</p>

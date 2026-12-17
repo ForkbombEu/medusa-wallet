@@ -74,9 +74,11 @@ export function verifierTrustView(trust: VerifierTrust): TrustView {
       detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
     }
   }
+  // Invalid: the request does not authenticate its verifier (a signature or a client id that fails), or its chain is
+  // broken.
   return {
     variant: 'warning',
-    title: 'Verifier trust chain invalid',
+    title: 'Verifier invalid',
     detail: `${sentence(trust.reason)} ${VERIFIER_REPORT_ONLY}`,
   }
 }
