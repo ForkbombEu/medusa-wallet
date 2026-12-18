@@ -149,10 +149,13 @@ export interface PresentationFailureOptions extends ErrorOptions {
  * cannot be fetched or does not verify, a client id prefix, response mode or response type medusa does not support, a
  * malformed DCQL query or `transaction_data`. `errorCode` is the OpenID4VP 1.0 §8.5 code the failure maps to;
  * `exchangeId` names the failed `verification` exchange; `response` holds the body of an error answer to the
- * `request_uri` fetch; `sentErrorResponse` says how telling the verifier went, with `notifyVerifier`.
+ * `request_uri` fetch; `sentErrorResponse` says how telling the verifier went, with `notifyVerifier`. Once the
+ * resolution fails, `findings` are every finding of that exchange: what the request was found with before it failed
+ * (the verifier's trust, the Request Object, the DCQL query), as the exchange log keeps them.
  */
 export class PresentationRequestError extends MedusaError {
   override name = 'PresentationRequestError'
+  findings: Finding[] = []
   readonly exchangeId: string | undefined
   readonly response: unknown
   readonly sentErrorResponse: SentErrorResponse | undefined

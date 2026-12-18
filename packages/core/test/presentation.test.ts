@@ -451,6 +451,50 @@ describe('presentation', () => {
       await expectRefused(uri, 'invalid_transaction_data')
     })
 
+    // medusa collects every finding: a failure later in the resolution keeps what was found before it.
+    it('carries what was found before transaction_data naming no query fails the resolution', async () => {
+      const { uri } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        parameters: { exp: Math.floor(Date.now() / 1000) - 60 },
+        transactionData: [{ type: 'payment', credential_ids: ['not-a-query'] }],
+      })
+      const { error, exchange } = await expectRefused(uri, 'invalid_transaction_data')
+
+      expect(error.findings.map(({ code, severity }) => ({ code, severity }))).toEqual(
+        expect.arrayContaining([
+          { code: 'vp.request_object.expired', severity: 'error' },
+          { code: UNCHECKED, severity: 'error' },
+        ]),
+      )
+      expect(error.findings).toContainEqual(
+        expect.objectContaining({ code: UNCHECKED, step: 'request', area: 'trust' }),
+      )
+      expect(error.findings).toEqual(exchange?.findings)
+    })
+
+    it('carries what was found before a DCQL query Credo refuses fails the resolution', async () => {
+      const [mdocQuery] = FAKE_MDOC_PID_QUERY.credentials
+      const { uri } = await verifier.request({
+        dcqlQuery: { credentials: [{ ...mdocQuery, meta: { doctype_value: [PID_DOCTYPE] } }] },
+        header: { typ: 'JWT' },
+      })
+      const { error, exchange } = await expectRefused(uri, 'invalid_request')
+
+      expect(error.findings.map(({ code }) => code)).toEqual(
+        expect.arrayContaining(['vp.request_object.typ', UNCHECKED, 'vp.dcql.doctype_value_not_string']),
+      )
+      expect(error.findings).toEqual(exchange?.findings)
+    })
+
+    it('carries no findings when the request could not be read at all', async () => {
+      const uri = `openid4vp://?${new URLSearchParams({
+        client_id: verifier.clientId('x509_san_dns'),
+        request_uri: `${FAKE_VERIFIER}/request/gone`,
+      })}`
+      const { error } = await expectRefused(uri, 'invalid_request')
+      expect(error.findings).toEqual([])
+    })
+
     it('cannot tell the verifier when the request names no response_uri it could read', async () => {
       const uri = `openid4vp://?${new URLSearchParams({
         client_id: verifier.clientId('x509_san_dns'),

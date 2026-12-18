@@ -677,6 +677,8 @@ export function createDcApiInspector(
         } catch (error) {
           const failed = failure(error, exchange)
           settle(exchange, failed)
+          // As for resolveRequest: the error carries what the request was found with before it failed.
+          if (failed instanceof PresentationRequestError) failed.findings = [...exchange.findings]
           throw failed
         } finally {
           await persist(exchange)
