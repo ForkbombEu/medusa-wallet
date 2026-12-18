@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  attesterKeyLabel,
   buildChoice,
   claimAt,
   deliveryLabel,
@@ -33,6 +34,15 @@ describe('presentation', () => {
     ).toBe(`mDoc · ${MDOC}`)
     expect(deliveryLabel({ type: 'plain' })).toBe('Plain, unsigned')
     expect(deliveryLabel({ type: 'by_value' })).toBe('By value')
+  })
+
+  it('names the attester key a Verifier Attestation verifies with, and where it came from', () => {
+    expect(attesterKeyLabel({ source: 'configured', kid: 'k-1', thumbprint: 'tp' })).toBe(
+      'k-1 · configured in Settings',
+    )
+    expect(attesterKeyLabel({ source: 'fetched', thumbprint: 'tp', url: 'https://attester.example/jwks.json' })).toBe(
+      'thumbprint tp · fetched from https://attester.example/jwks.json, not trusted',
+    )
   })
 
   it('offers an mdoc element by element, the requested ones locked on', () => {

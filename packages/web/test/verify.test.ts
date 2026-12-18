@@ -216,6 +216,49 @@ describe('Verify', () => {
     expect(alert.textContent).toContain('trust.verifier_attestation.signature_invalid')
   })
 
+  it("shows the attester key fetched from the attester, and the warning that it is the attester's own", async () => {
+    const base = presentationRequest()
+    setup(
+      presentationRequest({
+        verifier: {
+          clientIdPrefix: 'verifier_attestation',
+          clientId: 'verifier_attestation:verifier.example',
+          signer: {
+            method: 'verifier_attestation',
+            alg: 'ES256',
+            attestation: {
+              iss: 'https://attester.example',
+              jwt: 'a.b.c',
+              attesterKey: {
+                source: 'fetched',
+                kid: 'k-1',
+                thumbprint: 'tp',
+                url: 'https://attester.example/jwks.json',
+              },
+            },
+          },
+          trust: {
+            status: 'unknown',
+            reason: 'no keys are configured for it',
+            checkedAt: base.verifier.trust.checkedAt,
+          },
+        },
+        findings: [
+          finding({
+            code: 'trust.verifier_attestation.key_from_attester',
+            severity: 'warning',
+            area: 'trust',
+            message: "the attester's own key, not one configured as trusted",
+          }),
+        ],
+      }),
+    )
+    await resolve()
+    expect(screen.getByText('k-1 · fetched from https://attester.example/jwks.json, not trusted')).toBeTruthy()
+    const alert = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain('trust.verifier_attestation.key_from_attester')
+  })
+
   it('shares the default choice: the first candidate with the requested claims', async () => {
     const { stub, request } = setup()
     stub.present.mockResolvedValue(presentationResult({ redirectUri: 'https://verifier.example/done?session=1' }))

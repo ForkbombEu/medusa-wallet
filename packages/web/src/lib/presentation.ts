@@ -1,4 +1,5 @@
 import {
+  type AttesterKeySummary,
   buildPresentationChoice,
   type ClaimPath,
   type ClaimsPathPointer,
@@ -182,6 +183,17 @@ export function deliveryLabel(delivery: PresentationRequestDelivery): string {
   if (delivery.type === 'plain') return 'Plain, unsigned'
   if (delivery.type === 'by_value') return 'By value'
   return `By reference, ${delivery.requestUriMethod.toUpperCase()}`
+}
+
+/**
+ * The attester key a Verifier Attestation verifies with, as the verifier card names it: its `kid` (else its thumbprint)
+ * and whether it is configured in Settings or was fetched from the attester, which never makes the attester trusted.
+ */
+export function attesterKeyLabel(key: AttesterKeySummary): string {
+  const named = key.kid ?? `thumbprint ${key.thumbprint}`
+  return key.source === 'configured'
+    ? `${named} · configured in Settings`
+    : `${named} · fetched from ${key.url ?? 'the attester'}, not trusted`
 }
 
 /** A candidate as the picker names it: type, format and when it was stored; its id when the wallet lists no such credential. */
