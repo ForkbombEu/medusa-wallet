@@ -20,9 +20,13 @@ export class CredentialNotFoundError extends MedusaError {
   }
 }
 
-/** The input is not a credential format medusa can parse (SD-JWT VC or mdoc). */
+/**
+ * The input is not a credential format medusa can parse (SD-JWT VC or mdoc). `findings` are the rules it breaks, when
+ * medusa could tell: an imported SD-JWT VC with a Disclosure no digest references.
+ */
 export class UnsupportedCredentialError extends MedusaError {
   override name = 'UnsupportedCredentialError'
+  findings: Finding[] = []
 }
 
 /**

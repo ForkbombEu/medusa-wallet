@@ -1,6 +1,7 @@
 import { Kms } from '@credo-ts/core'
 import type { OpenId4VciCredentialBindingResolver, OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
 import { IssuanceError } from '../errors.js'
+import { rememberHolderKey } from './holder-keys.js'
 import { createKeyAttestation, type KeyAttester } from './key-attestation.js'
 
 /**
@@ -67,6 +68,7 @@ export function p256JwkBinding(
     const kms = agentContext.resolve(Kms.KeyManagementApi)
     const { keyId, publicJwk } = await kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
     const holderKey = Kms.PublicJwk.fromPublicJwk(publicJwk)
+    await rememberHolderKey(agentContext, keyId, holderKey)
     if (sent === 'jwt' && proofTypes.jwt?.keyAttestationsRequired === undefined) {
       return { method: 'jwk', keys: [holderKey] }
     }

@@ -191,10 +191,11 @@ export class TestIssuer {
       holder,
       status,
       signedAt = new Date('2026-01-01T00:00:00Z'),
-    }: { holder?: Kms.PublicJwk; status?: { uri: string; idx: number }; signedAt?: Date } = {},
+      docType = PID_DOCTYPE,
+    }: { holder?: Kms.PublicJwk; status?: { uri: string; idx: number }; signedAt?: Date; docType?: string } = {},
   ): Promise<string> {
     const mdoc = await this.agent.mdoc.sign({
-      docType: PID_DOCTYPE,
+      docType,
       holderKey: holder ?? (await this.holderKey()),
       ...(status && { statusInfo: { uri: status.uri, index: status.idx } }),
       issuerCertificate: this.certificate,

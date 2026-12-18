@@ -7,7 +7,7 @@ import {
   STATUS_ON_RECEIPT_METADATA_KEY,
   type StatusChecker,
 } from '../credentials/status.js'
-import type { Credential, VerificationOnReceipt } from '../credentials/types.js'
+import type { Credential, VerificationReport } from '../credentials/types.js'
 import {
   IssuanceError,
   OfferResolutionError,
@@ -46,7 +46,7 @@ import {
 import { type CredentialEncryption, planEncryption } from './encryption.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
-import { type ReceiptVerification, VERIFICATION_METADATA_KEY } from './receipt.js'
+import { keepReport, type ReceiptVerification, toReport } from './receipt.js'
 
 export interface ReceivePreAuthorizedOptions {
   txCode?: string
@@ -340,14 +340,13 @@ export function createIssuance(
     const credentials: Credential[] = []
     // Kept with each credential, so a status check can find the issuer's Status List Aggregation later.
     const aggregationEndpoint = aggregationEndpointOf(resolvedCredentialOffer.metadata)
-    // What failed verifying each credential, reported whatever strict mode says.
-    const verifications = new Map<SdJwtVcRecord | MdocRecord, VerificationOnReceipt>()
-    for (const { record } of response.credentials) {
+    // What verifying each credential found, kept with it and reported whatever strict mode says.
+    const verifications = new Map<SdJwtVcRecord | MdocRecord, VerificationReport>()
+    for (const { record, credentialConfiguration } of response.credentials) {
       if (!(record instanceof SdJwtVcRecord || record instanceof MdocRecord)) continue
-      const found = await verification.findingsFor(record)
-      if (!found) continue
-      verifications.set(record, found)
-      recorder.report(...found.findings)
+      const report = toReport('receipt', await verification.check(record, credentialConfiguration))
+      verifications.set(record, report)
+      recorder.report(...report.findings)
     }
     try {
       // Strict mode for `issuance` refuses every credential of the issuance when one does not verify: none is stored.
@@ -373,9 +372,8 @@ export function createIssuance(
           const context = toNotificationContext(resolvedCredentialOffer.metadata, notificationId, token)
           if (context) record.metadata.set(NOTIFICATION_METADATA_KEY, context)
           if (aggregationEndpoint) record.metadata.set(AGGREGATION_METADATA_KEY, { endpoint: aggregationEndpoint })
-          const verified =
-            (record instanceof SdJwtVcRecord || record instanceof MdocRecord) && verifications.get(record)
-          if (verified) record.metadata.set(VERIFICATION_METADATA_KEY, verified)
+          const report = (record instanceof SdJwtVcRecord || record instanceof MdocRecord) && verifications.get(record)
+          if (report) keepReport(record, report)
           const credential = await store(record)
           credentials.push(credential)
           exchange.credentialIds.push(credential.id)

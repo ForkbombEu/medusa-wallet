@@ -122,6 +122,8 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const anchors = options.federationTrustAnchors ?? []
   const strict = options.strict ?? STRICT_OFF
   const status = createStatusChecker(agent, { recorder, store, strict })
+  // One for the wallet: it wraps the agent's verification, which receipt and import share.
+  const receipt = createReceiptVerification(agent)
   const verifierTrust = {
     anchors: verifierAnchors,
     trustedClientIds,
@@ -136,6 +138,8 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     credentials: createCredentialRepository(agent, store, {
       notifyDeleted: createDeletionNotifier(agent, { recorder, store }),
       checkStatus: status.check,
+      receipt,
+      strict,
     }),
     issuance: createIssuance(agent, {
       recorder,
@@ -143,7 +147,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       encryption,
       authorizationDetails,
       documents,
-      receipt: createReceiptVerification(agent),
+      receipt,
       checkStatusOnReceipt: status.checkOnReceipt,
       strict,
       ...(anchors.length > 0 && {
