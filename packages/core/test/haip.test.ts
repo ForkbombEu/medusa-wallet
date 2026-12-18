@@ -210,7 +210,10 @@ describe('HAIP 1.0 report', () => {
       'x5c includes the trust anchor CN=Medusa Test Verifier CA, C=NL',
     )
     expect(exchange.status).toBe('succeeded')
-    expect(result.findings.every(({ severity }) => severity !== 'error')).toBe(true)
+    // No HAIP error: the only one is that no verifier trust anchor is configured to validate the chain against.
+    expect(result.findings.filter(({ severity }) => severity === 'error').map(({ code }) => code)).toEqual([
+      'trust.verifier.anchors_not_configured',
+    ])
   })
 
   describe('a request declared HAIP by haip-vp://', () => {

@@ -240,7 +240,7 @@ describe('presentation', () => {
         unmatched: [],
         // direct_post, where HAIP expects direct_post.jwt, and no anchors to check the chain against: facts.
         findings: [
-          expect.objectContaining({ code: UNCHECKED, severity: 'info', area: 'trust', step: 'request' }),
+          expect.objectContaining({ code: UNCHECKED, severity: 'error', area: 'trust', step: 'request' }),
           expect.objectContaining({ code: 'vp.response.unencrypted', severity: 'info' }),
         ],
         raw: { client_id: `x509_san_dns:${FAKE_VERIFIER_HOST}`, nonce: payload.nonce },

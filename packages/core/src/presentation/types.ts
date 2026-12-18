@@ -146,8 +146,9 @@ export type VerifierTrust =
   | {
       status: 'trusted'
       /**
-       * The subject of the anchor certificate, the federation trust anchor's Entity Identifier, or with `clientId` the
-       * verifier's client id, prefix included.
+       * The subject of the anchor certificate, the federation trust anchor's Entity Identifier, the `iss` of a Verifier
+       * Attestation issuer configured by its keys (`WalletOptions.verifierAttesters`), or with `clientId` the verifier's
+       * client id, prefix included.
        */
       anchor: string
       /** The verifier is trusted by its client id, one of `WalletOptions.verifierTrustedClientIds`, not by an anchor. */

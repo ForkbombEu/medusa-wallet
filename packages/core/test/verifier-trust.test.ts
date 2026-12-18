@@ -116,7 +116,7 @@ describe('verifier trust', () => {
   describe('x5c request signers', () => {
     it('reports a HAIP chain as not checked when no verifier trust anchor is configured', async () => {
       const request = await resolve({})
-      expect(trustFindings(request)).toEqual([{ code: 'trust.verifier.anchors_not_configured', severity: 'info' }])
+      expect(trustFindings(request)).toEqual([{ code: 'trust.verifier.anchors_not_configured', severity: 'error' }])
       expect(request.verifier.trust).toMatchObject({
         status: 'unknown',
         reason: 'no verifier trust anchors configured',
@@ -149,7 +149,7 @@ describe('verifier trust', () => {
       const unanchored = await resolve({ chain: 'includes_root' })
       expect(trustFindings(unanchored)).toEqual([
         { code: 'trust.verifier.x5c_includes_anchor', severity: 'warning' },
-        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        { code: 'trust.verifier.anchors_not_configured', severity: 'error' },
       ])
       await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
       const anchored = await resolve({ chain: 'includes_root' })
@@ -291,6 +291,83 @@ describe('verifier trust', () => {
       await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
       const request = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
       expect(trustFindings(request)).toContainEqual({ code: `trust.verifier_attestation.${code}`, severity: 'error' })
+    })
+
+    it('verifies an attestation that names its key by kid alone with the keys configured for its issuer', async () => {
+      const kid = 'attester-1'
+      const unrelated = { ...verifier.signingPublicJwk, kid: 'unrelated' }
+      const keys = [unrelated, { ...verifier.attesterPublicJwk, kid }]
+      await open({
+        verifierAttesters: [{ issuer: FAKE_ATTESTER, jwks: { keys } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const request = await resolve({
+        clientIdPrefix: 'verifier_attestation',
+        attestation: { header: { x5c: undefined, kid } },
+      })
+      expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: FAKE_ATTESTER })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+        { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+      ])
+      expect(
+        request.findings.find(({ code }) => code === 'trust.verifier_attestation.key_not_in_header'),
+      ).toMatchObject({
+        message: expect.stringContaining(`kid ${kid}`),
+        spec: 'OpenID4VP 1.0 §12',
+      })
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      // A configured issuer wins over the x5c: its keys decide, whatever the chain.
+      const withChain = await resolve({ clientIdPrefix: 'verifier_attestation' })
+      expect(withChain.verifier.trust).toMatchObject({ status: 'trusted', anchor: FAKE_ATTESTER })
+    })
+
+    it('reports an attestation no key configured for its issuer verifies as an error', async () => {
+      const keys = [{ ...verifier.signingPublicJwk, kid: 'attester-1' }]
+      await open({ verifierAttesters: [{ issuer: FAKE_ATTESTER, jwks: { keys } }] })
+      const request = await resolve({
+        clientIdPrefix: 'verifier_attestation',
+        attestation: { header: { x5c: undefined } },
+      })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+        { code: 'trust.verifier_attestation.signature_invalid', severity: 'error' },
+      ])
+      expect(request.verifier.trust).toMatchObject({
+        status: 'invalid',
+        reason: `the Verifier Attestation signature does not verify with any key configured for its issuer ${FAKE_ATTESTER}`,
+      })
+    })
+
+    it('reports an attestation whose header names no key, and no key is configured for its issuer, as unverifiable', async () => {
+      const request = await resolve({
+        clientIdPrefix: 'verifier_attestation',
+        attestation: { header: { x5c: undefined } },
+      })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+        { code: 'trust.verifier_attestation.unverifiable', severity: 'error' },
+      ])
+    })
+
+    it('refuses to open with a verifier attester medusa cannot use', async () => {
+      await wallet?.close()
+      wallet = undefined
+      const platform = verifier.platform(join(dir, 'wallet.db'))
+      const key = { ...verifier.attesterPublicJwk, kid: 'attester-1' }
+      await expect(
+        openWallet({
+          platform,
+          verifierAttesters: [{ issuer: FAKE_ATTESTER, jwks: { keys: [{ ...key, d: 'secret' }] } }],
+        }),
+      ).rejects.toThrow(
+        /Invalid verifier attester 0: the JWKS of https:\/\/attester.medusa.test: key 0 holds private key material/,
+      )
+      const attester = { issuer: FAKE_ATTESTER, jwks: { keys: [key] } }
+      await expect(openWallet({ platform, verifierAttesters: [attester, attester] })).rejects.toThrow(
+        /Invalid verifier attester 1: https:\/\/attester.medusa.test is listed twice/,
+      )
     })
 
     it('tolerates an exp within the clock skew', async () => {
@@ -602,7 +679,7 @@ describe('verifier trust', () => {
       expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
       expect(describeVerifierTrust(request.verifier.trust)).toBe(`trusted via client id ${clientId}`)
       expect(trustFindings(request)).toEqual([
-        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        { code: 'trust.verifier.anchors_not_configured', severity: 'error' },
         clientIdTrusted,
       ])
       expect(request.findings.find(({ code }) => code === clientIdTrusted.code)).toMatchObject({
@@ -676,7 +753,7 @@ describe('verifier trust', () => {
         reason: 'no verifier trust anchors configured',
       })
       expect(trustFindings(unanchored)).toEqual([
-        { code: 'trust.verifier.anchors_not_configured', severity: 'info' },
+        { code: 'trust.verifier.anchors_not_configured', severity: 'error' },
         clientIdNotAuthenticated,
       ])
       expect(unanchored.findings.find(({ code }) => code === clientIdNotAuthenticated.code)).toMatchObject({
@@ -697,7 +774,7 @@ describe('verifier trust', () => {
       expect(unanchored.verifier.trust.status).toBe('unknown')
       expect(trustFindings(unanchored)).toContainEqual(clientIdNotAuthenticated)
       expect(unanchored.findings.find(({ code }) => code === clientIdNotAuthenticated.code)?.message).toContain(
-        'no verifier trust anchor vouches for the Verifier Attestation that names it',
+        'no verifier trust anchor or configured attester key vouches for the Verifier Attestation that names it',
       )
 
       await open({ verifierTrustAnchors: [verifier.rootCertificateBase64], verifierTrustedClientIds: [clientId] })

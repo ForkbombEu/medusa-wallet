@@ -86,8 +86,13 @@ export interface X509ChainCheckOptions {
   prefix: string
   /** What the chain signs, for messages: `the request`, `the Verifier Attestation`. */
   what: string
-  /** The verifier trust anchors; none means the chain is not checked against anchors (an `info`). */
+  /**
+   * The verifier trust anchors. None means the chain is not checked against anchors: `anchors_not_configured`, an
+   * `error` by default, since OpenID4VP 1.0 §5.9.3 has the wallet validate the trust chain of an `x509_*` request.
+   */
   anchors: readonly X509Certificate[]
+  /** The severity of `anchors_not_configured`, `error` by default: `info` where another finding carries the error. */
+  unanchored?: Finding['severity']
   now?: Date
 }
 
@@ -101,7 +106,7 @@ export interface X509ChainCheckOptions {
 export async function checkX509Chain(
   agentContext: AgentContext,
   x5c: readonly string[],
-  { prefix, what, anchors, now = new Date() }: X509ChainCheckOptions,
+  { prefix, what, anchors, unanchored = 'error', now = new Date() }: X509ChainCheckOptions,
 ): Promise<X509ChainCheck> {
   const checkedAt = now.toISOString()
   const findings: Finding[] = []
@@ -178,7 +183,12 @@ export async function checkX509Chain(
   }
 
   if (anchors.length === 0) {
-    finding('anchors_not_configured', 'info', `the x5c of ${what} was not checked against verifier trust anchors`)
+    finding(
+      'anchors_not_configured',
+      unanchored,
+      `the x5c of ${what} was not checked against verifier trust anchors: none configured, so its trust chain cannot be validated`,
+      unanchored === 'error' ? 'OpenID4VP 1.0 §5.9.3' : undefined,
+    )
     const reason = 'no verifier trust anchors configured'
     return {
       trust:
