@@ -94,9 +94,11 @@ export function withAuthorizationDetails(
 }
 
 /**
- * What the wallet's fetch changes in the requests Credo sends, which has no option for either:
+ * What the wallet's fetch changes in the requests Credo sends, which has no option for any:
  * - `authorization_details`: adds the parameter to the form body of a POST to one of `endpoints` (PAR, token);
- * - `credential_identifier`: replaces `credential_configuration_id` with it in a credential request.
+ * - `credential_identifier`: replaces `credential_configuration_id` with it in a credential request;
+ * - `issuer_state`: adds the offer's `issuer_state` to the form body of a POST to one of `endpoints` (interactive
+ *   authorization) that has none: `@openid4vc/openid4vci` 0.6.0 sends it with PAR but leaves it out there.
  */
 export type RequestRewrite =
   | {
@@ -105,16 +107,20 @@ export type RequestRewrite =
       authorizationDetails: CredentialAuthorizationDetail[]
     }
   | { kind: 'credential_identifier'; credentialEndpoint: string; credentialIdentifier: string }
+  | { kind: 'issuer_state'; endpoints: string[]; issuerState: string }
 
 /**
- * The wallet's fetch, rewriting the requests made during `during` as a `RequestRewrite` says. It sits above the
+ * The wallet's fetch, rewriting the requests made during `during` as the `RequestRewrite`s say. It sits above the
  * encryption layer, so an encrypted credential request carries the identifier, and the exchange log shows the
  * requests as sent.
  */
 export interface AuthorizationDetailsFetch {
   readonly fetch: typeof globalThis.fetch
-  /** Runs `task`, rewriting as `rewrite` says; nothing is rewritten without one. One task at a time. */
-  during<T>(rewrite: RequestRewrite | undefined, task: () => Promise<T>): Promise<T>
+  /**
+   * Runs `task`, rewriting each request as the first of `rewrites` for its URL says; nothing is rewritten without
+   * one. One task at a time.
+   */
+  during<T>(rewrites: readonly RequestRewrite[], task: () => Promise<T>): Promise<T>
 }
 
 type FetchInput = Parameters<typeof globalThis.fetch>[0]
@@ -127,21 +133,26 @@ function rewriteBody(rewrite: RequestRewrite, body: string): string {
     form.set('authorization_details', JSON.stringify(rewrite.authorizationDetails))
     return form.toString()
   }
+  if (rewrite.kind === 'issuer_state') {
+    const form = new URLSearchParams(body)
+    if (!form.has('issuer_state')) form.set('issuer_state', rewrite.issuerState)
+    return form.toString()
+  }
   const request = JSON.parse(body) as Record<string, unknown>
   delete request.credential_configuration_id
   return JSON.stringify({ credential_identifier: rewrite.credentialIdentifier, ...request })
 }
 
 export function createAuthorizationDetailsFetch(next: typeof globalThis.fetch): AuthorizationDetailsFetch {
-  let active: RequestRewrite | undefined
+  let active: readonly RequestRewrite[] = []
 
   const applies = (rewrite: RequestRewrite, url: string) =>
-    rewrite.kind === 'authorization_details' ? rewrite.endpoints.includes(url) : rewrite.credentialEndpoint === url
+    rewrite.kind === 'credential_identifier' ? rewrite.credentialEndpoint === url : rewrite.endpoints.includes(url)
 
   const fetch = (async (input, init) => {
-    const rewrite = active
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
-    if (!rewrite || method !== 'POST' || !applies(rewrite, urlOf(input))) return next(input, init)
+    const rewrite = method === 'POST' ? active.find((candidate) => applies(candidate, urlOf(input))) : undefined
+    if (!rewrite) return next(input, init)
     if (typeof init?.body !== 'string') {
       throw fail(`medusa could not read the request to ${urlOf(input)} to add ${rewrite.kind} to it`)
     }
@@ -151,12 +162,12 @@ export function createAuthorizationDetailsFetch(next: typeof globalThis.fetch): 
   return {
     fetch,
 
-    async during(rewrite, task) {
-      active = rewrite
+    async during(rewrites, task) {
+      active = rewrites
       try {
         return await task()
       } finally {
-        active = undefined
+        active = []
       }
     },
   }
