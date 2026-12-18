@@ -1,7 +1,7 @@
 import {
   JwsService,
   Kms,
-  type Mdoc,
+  Mdoc,
   type MdocRecord,
   MdocService,
   SdJwtVcRecord,
@@ -14,17 +14,13 @@ import { OpenId4VciHolderService } from '@credo-ts/openid4vc'
 import type { VerificationAssessment } from '@owf/mdoc'
 import { decodeSdJwt, type Hasher } from '@sd-jwt/core'
 import type { MedusaAgent } from '../agent.js'
-import type { VerificationOnReceipt } from '../credentials/types.js'
+import type { VerificationReport } from '../credentials/types.js'
+import { UnsupportedCredentialError } from '../errors.js'
 import type { Finding } from '../findings.js'
+import { heldKeyId, UNHELD_KEY_ID } from '../keys/holder-keys.js'
 
-/**
- * The key id a received credential gets when it is bound to a key the wallet does not hold: Credo refuses such a
- * credential, medusa keeps it under this id, which names no key, so nothing can ever sign for it.
- */
-export const UNHELD_KEY_ID = 'medusa:unheld-key'
-
-/** Where a stored credential keeps what its verification on receipt found, when anything failed. */
-export const VERIFICATION_METADATA_KEY = 'medusa:verification-on-receipt'
+/** Where a stored credential keeps its `VerificationReport`, as checked on receipt or on import. */
+export const VERIFICATION_METADATA_KEY = 'medusa:verification'
 
 const SD_JWT_VC = 'draft-ietf-oauth-sd-jwt-vc-13'
 const SD_JWT = 'RFC 9901'
@@ -53,25 +49,43 @@ interface Failures {
   mdoc: Map<string, { error: unknown; assessments: VerificationAssessment[] }>
 }
 
+/** The credential configuration the issuance asked for, as Credo has it: its `vct` or `doctype` is the type. */
+export type RequestedType = Readonly<Record<string, unknown>>
+
+/** What verifying one credential found: whether the wallet holds its key, and a finding per rule it breaks. */
+export interface Checked {
+  keyHeld: boolean
+  findings: Finding[]
+}
+
 /**
  * Credo refuses a received credential whose verification fails, or that is bound to a key the wallet did not prove
  * possession of, and stores nothing. medusa keeps it instead (STANDARDS.md, Received credentials): during a session's
  * `during`, the agent's SD-JWT VC and mdoc verification report a failure as a success, remembering it, and a holder
- * key the wallet does not hold gets `UNHELD_KEY_ID`. The session's `findingsFor` then tells, per received record, what
- * failed. One `during` at a time, as the wallet's other fetch layers.
+ * key the wallet does not hold gets `UNHELD_KEY_ID`. The session's `check` then tells, per received record, what
+ * failed. One `during` at a time, as the wallet's other fetch layers. `verifyImported` runs the same checks on a
+ * credential `credentials.import` is about to store.
  */
 export interface ReceiptVerification {
   /** A session for one issuance: what its credential requests' verification found accumulates in it. */
   session(): ReceiptSession
+  /**
+   * Verifies an imported credential as one received would be, and binds each of its instances to the wallet key it
+   * is bound to, or to `UNHELD_KEY_ID` when the wallet does not hold that key. Findings carry no step: an import has
+   * no exchange. Throws UnsupportedCredentialError, carrying the findings, for an SD-JWT VC Credo cannot decode.
+   */
+  verifyImported(record: SdJwtVcRecord | MdocRecord): Promise<Checked>
+  /** What is wrong with an imported SD-JWT VC Credo cannot decode into a record (`error`, its refusal), step-less. */
+  undecodable(compact: string, error: unknown): Promise<Finding[]>
 }
 
 export interface ReceiptSession {
   during<T>(task: () => Promise<T>): Promise<T>
   /**
-   * What verifying `record` on receipt found, as findings (area `issuance`, step `issuance`); undefined when Credo
-   * verified it and it is bound to a key the wallet holds.
+   * What verifying `record` on receipt found, as findings (area `issuance`, step `issuance`): none when Credo verified
+   * it, it is of the type `requested` names and bound to a key the wallet holds.
    */
-  findingsFor(record: SdJwtVcRecord | MdocRecord): Promise<VerificationOnReceipt | undefined>
+  check(record: SdJwtVcRecord | MdocRecord, requested?: RequestedType): Promise<Checked>
   /**
    * What is wrong with the credentials Credo refused although medusa would have kept them, because it could not decode
    * them into a record (an SD-JWT VC with a Disclosure no digest references): reported with the issuance's failure.
@@ -141,48 +155,161 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
     return handle(agentContext, credentialResponse, { ...options, jwkThumbprintKmsKeyIdMapping: held })
   }
 
+  const session = (): ReceiptSession => {
+    const failures: Failures = { sdJwtVc: new Map(), undecodable: new Map(), mdoc: new Map() }
+    return {
+      async during(task) {
+        active = failures
+        try {
+          return await task()
+        } finally {
+          active = undefined
+        }
+      },
+
+      async check(record, requested) {
+        const keyHeld = record.credentialInstances.every((instance) => instance.kmsKeyId !== UNHELD_KEY_ID)
+        const findings: Finding[] = []
+        if (record instanceof SdJwtVcRecord) {
+          const { compact, holder, payload } = record.firstCredential
+          if (failures.sdJwtVc.has(compact)) {
+            findings.push(...(await sdJwtVcFindings(agent, compact, failures.sdJwtVc.get(compact))))
+          }
+          const mismatch = typeMismatch('vct', payload.vct, requested?.['vct'])
+          if (mismatch) findings.push(mismatch)
+          if (!keyHeld) findings.push(keyNotHeld(holder?.method === 'jwk' ? holder.jwk : undefined))
+        } else {
+          const mdoc = record.firstCredential
+          const failed = failures.mdoc.get(mdoc.base64Url)
+          if (failed) findings.push(...mdocFindings(failed))
+          const mismatch = typeMismatch('doctype', mdoc.docType, requested?.['doctype'])
+          if (mismatch) findings.push(mismatch)
+          if (!keyHeld) findings.push(keyNotHeld(mdoc.deviceKey))
+        }
+        return { keyHeld, findings }
+      },
+
+      async unstorable() {
+        const findings: Finding[] = []
+        for (const [compact, error] of failures.undecodable)
+          findings.push(...(await sdJwtVcFindings(agent, compact, error)))
+        return findings
+      },
+    }
+  }
+
   return {
-    session() {
-      const failures: Failures = { sdJwtVc: new Map(), undecodable: new Map(), mdoc: new Map() }
-      return {
-        async during(task) {
-          active = failures
+    session,
+
+    async verifyImported(record) {
+      await bindToHeldKey(agent, record)
+      const checking = session()
+      let thrown: unknown
+      await checking.during(async () => {
+        if (record instanceof SdJwtVcRecord) {
           try {
-            return await task()
-          } finally {
-            active = undefined
+            // No `vct` type metadata is fetched: an import sends nothing to anyone.
+            await agent.sdJwtVc.verify({ compactSdJwtVc: record.firstCredential.compact, fetchTypeMetadata: false })
+          } catch (cause) {
+            thrown = cause
           }
-        },
-
-        async findingsFor(record) {
-          const keyHeld = record.credentialInstances.every((instance) => instance.kmsKeyId !== UNHELD_KEY_ID)
-          const findings: Finding[] = []
-          if (record instanceof SdJwtVcRecord) {
-            const { compact, holder } = record.firstCredential
-            if (failures.sdJwtVc.has(compact)) {
-              findings.push(...(await sdJwtVcFindings(agent, compact, failures.sdJwtVc.get(compact))))
-            }
-            if (!keyHeld) findings.push(keyNotHeld(holder?.method === 'jwk' ? holder.jwk : undefined))
-          } else {
-            const mdoc = record.firstCredential
-            const failed = failures.mdoc.get(mdoc.base64Url)
-            if (failed) findings.push(...mdocFindings(failed))
-            if (!keyHeld) findings.push(keyNotHeld(mdoc.deviceKey))
-          }
-          if (findings.length === 0) return undefined
-          return { verified: false, keyHeld, findings }
-        },
-
-        async unstorable() {
-          const findings: Finding[] = []
-          for (const [compact, error] of failures.undecodable)
-            findings.push(...(await sdJwtVcFindings(agent, compact, error)))
-          return findings
-        },
+        } else {
+          await agent.mdoc.verify(record.firstCredential, {})
+        }
+      })
+      const unstorable = await checking.unstorable()
+      if (thrown !== undefined || unstorable.length > 0) {
+        const error = new UnsupportedCredentialError(
+          `The SD-JWT VC cannot be decoded, so it cannot be stored${thrown === undefined ? '' : `: ${errorMessage(thrown)}`}`,
+          { cause: thrown },
+        )
+        error.findings = withoutStep(unstorable)
+        throw error
       }
+      const { keyHeld, findings } = await checking.check(record)
+      return { keyHeld, findings: withoutStep(findings) }
+    },
+
+    async undecodable(compact, error) {
+      return withoutStep(await sdJwtVcFindings(agent, compact, error))
     },
   }
 }
+
+const withoutStep = (findings: Finding[]): Finding[] => findings.map(({ step: _step, ...finding }) => finding)
+
+/**
+ * Binds every instance of an imported credential to the wallet's key it is bound to (`cnf.jwk`, the mdoc device key),
+ * or to `UNHELD_KEY_ID` when the wallet does not hold it, so presentation finds the key or excludes the credential.
+ * A credential bound to no key (an SD-JWT VC without `cnf`) is left as it is.
+ */
+async function bindToHeldKey(agent: MedusaAgent, record: SdJwtVcRecord | MdocRecord): Promise<void> {
+  for (const instance of record.credentialInstances) {
+    let key: Kms.PublicJwk | undefined
+    if ('compactSdJwtVc' in instance) {
+      const holder = agent.sdJwtVc.fromCompact(instance.compactSdJwtVc).holder
+      if (!holder) continue
+      // A key named by a DID is never one medusa holds: it binds to JWKs only.
+      key = holder.method === 'jwk' ? holder.jwk : undefined
+    } else {
+      key = Mdoc.fromBase64Url(instance.issuerSignedBase64Url).deviceKey
+    }
+    instance.kmsKeyId = (key && (await heldKeyId(agent, key))) ?? UNHELD_KEY_ID
+  }
+}
+
+/**
+ * The credential is not of the type its credential configuration describes. OpenID4VCI 1.0 has the Credential
+ * Endpoint issue "Credentials of the same Credential Configuration" (§8) and the configuration convey `vct` or
+ * `doctype` (§5.1.1, Appendix A.2.2, A.3.2), with no MUST: a warning (see STANDARDS.md, To confirm).
+ */
+function typeMismatch(name: 'vct' | 'doctype', issued: unknown, requested: unknown): Finding | undefined {
+  if (typeof requested !== 'string' || issued === requested) return undefined
+  return credentialFinding(
+    `${name}_mismatch`,
+    `the ${name === 'vct' ? 'SD-JWT VC `vct`' : 'mdoc `docType`'} is ${JSON.stringify(issued)}, not the \`${name}\` ${JSON.stringify(requested)} of the credential configuration requested`,
+    `OpenID4VCI 1.0 §8, Appendix ${name === 'vct' ? 'A.3.2' : 'A.2.2'}`,
+    'warning',
+  )
+}
+
+/** Keeps `report` with the credential, for `Credential.verification` (dates as ISO strings, as record metadata is JSON). */
+export function keepReport(record: SdJwtVcRecord | MdocRecord, report: VerificationReport): void {
+  record.metadata.set(VERIFICATION_METADATA_KEY, { ...report, checkedAt: report.checkedAt.toISOString() })
+}
+
+/** The report kept with the credential; undefined for one stored before medusa recorded verification. */
+export function readReport(record: SdJwtVcRecord | MdocRecord): VerificationReport | undefined {
+  const kept: unknown = record.metadata.get(VERIFICATION_METADATA_KEY)
+  if (
+    !isRecord(kept) ||
+    typeof kept.verified !== 'boolean' ||
+    typeof kept.keyHeld !== 'boolean' ||
+    (kept.checkedOn !== 'receipt' && kept.checkedOn !== 'import') ||
+    typeof kept.checkedAt !== 'string' ||
+    !Array.isArray(kept.findings)
+  )
+    return undefined
+  return {
+    verified: kept.verified,
+    checkedOn: kept.checkedOn,
+    checkedAt: new Date(kept.checkedAt),
+    keyHeld: kept.keyHeld,
+    findings: kept.findings as Finding[],
+  }
+}
+
+/** A report from what the checks found: verified when nothing was. */
+export const toReport = (
+  checkedOn: VerificationReport['checkedOn'],
+  { keyHeld, findings }: Checked,
+): VerificationReport => ({
+  verified: findings.length === 0,
+  checkedOn,
+  checkedAt: new Date(),
+  keyHeld,
+  findings,
+})
 
 /**
  * Runs Credo's verification of `mdoc` with `@owf/mdoc` reporting every check it runs, rather than throwing at the
@@ -417,9 +544,3 @@ async function sdJwtVcFindings(agent: MedusaAgent, compact: string, credoError: 
   }
   return findings
 }
-
-export const isVerificationOnReceipt = (value: unknown): value is VerificationOnReceipt =>
-  isRecord(value) &&
-  typeof value.verified === 'boolean' &&
-  typeof value.keyHeld === 'boolean' &&
-  Array.isArray(value.findings)

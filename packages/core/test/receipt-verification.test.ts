@@ -1,13 +1,21 @@
-import { Kms } from '@credo-ts/core'
+import { Kms, SdJwtVcRecord } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { type Credential, type Finding, IssuanceError, StrictModeError, type WalletOptions } from '../src/index.js'
+import { decodeSdJwtVcRecord } from '../src/credentials/decode.js'
+import {
+  type Credential,
+  type Finding,
+  IssuanceError,
+  StrictModeError,
+  UnsupportedCredentialError,
+  type WalletOptions,
+} from '../src/index.js'
 import { FAKE_ISSUER } from './support/fake-issuer.js'
 import { MDOC_CLAIMS, PresentationWallet, SD_JWT_CLAIMS } from './support/presentation-wallet.js'
 import { PID_VCT, TestIssuer } from './support/test-issuer.js'
 
 /*
  * Received credentials that do not verify, or are bound to a key the wallet does not hold: kept with
- * `verified: false` and a finding per rule they break, refused only in strict mode for `issuance` (STANDARDS.md,
+ * `verification: 'failed'` and a finding per rule they break, refused only in strict mode for `issuance` (STANDARDS.md,
  * Received credentials). Against a FakeIssuer that issues what each test crafts.
  */
 
@@ -75,9 +83,12 @@ describe('received credentials that do not verify', () => {
 
     const credential = await holder.receive('pid-sd-jwt')
 
-    expect(credential).toMatchObject({ verified: false, verificationOnReceipt: { verified: false, keyHeld: true } })
-    expect(codes(credential.verificationOnReceipt?.findings)).toEqual(['issuance.credential.signature_invalid'])
-    expect(credential.verificationOnReceipt?.findings[0]).toMatchObject({
+    expect(credential).toMatchObject({
+      verification: 'failed',
+      verificationReport: { verified: false, checkedOn: 'receipt', keyHeld: true },
+    })
+    expect(codes(credential.verificationReport?.findings)).toEqual(['issuance.credential.signature_invalid'])
+    expect(credential.verificationReport?.findings[0]).toMatchObject({
       severity: 'error',
       area: 'issuance',
       step: 'issuance',
@@ -97,8 +108,8 @@ describe('received credentials that do not verify', () => {
 
     const credential = await holder.receive('pid-sd-jwt')
 
-    expect(credential.verified).toBe(false)
-    expect(codes(credential.verificationOnReceipt?.findings)).toEqual([
+    expect(credential.verification).toBe('failed')
+    expect(codes(credential.verificationReport?.findings)).toEqual([
       'issuance.credential.signature_invalid',
       'issuance.credential.expired',
     ])
@@ -139,8 +150,8 @@ describe('received credentials that do not verify', () => {
 
     const credential = await holder.receive('pid-mdoc')
 
-    expect(credential).toMatchObject({ format: 'mso_mdoc', verified: false })
-    expect(credential.verificationOnReceipt?.findings).toEqual([
+    expect(credential).toMatchObject({ format: 'mso_mdoc', verification: 'failed' })
+    expect(credential.verificationReport?.findings).toEqual([
       expect.objectContaining({
         code: 'issuance.credential.issuer_auth',
         severity: 'error',
@@ -150,13 +161,51 @@ describe('received credentials that do not verify', () => {
     ])
   })
 
+  it('keeps an mdoc of another doctype than the configuration requested, unverified, with a warning', async () => {
+    const holder = await open()
+    issue(holder, (key) =>
+      testIssuer.mdoc(MDOC_CLAIMS, { holder: key, signedAt: new Date(), docType: 'org.example.not-a-pid' }),
+    )
+
+    const credential = await holder.receive('pid-mdoc')
+
+    expect(credential).toMatchObject({ verification: 'failed', verificationReport: { keyHeld: true } })
+    expect(credential.verificationReport?.findings).toEqual([
+      expect.objectContaining({
+        code: 'issuance.credential.doctype_mismatch',
+        severity: 'warning',
+        message: expect.stringContaining('"org.example.not-a-pid"'),
+        spec: 'OpenID4VCI 1.0 §8, Appendix A.2.2',
+      }),
+    ])
+    expect(codes((await onlyExchange(holder))?.findings)).toContain('issuance.credential.doctype_mismatch')
+  })
+
+  it('keeps an SD-JWT VC of another vct than the configuration requested, unverified, with a warning', async () => {
+    const holder = await open()
+    issue(holder, (key) => testIssuer.sdJwtVc(SD_JWT_CLAIMS, key, { vct: 'urn:example:not-a-pid' }))
+
+    const credential = await holder.receive('pid-sd-jwt')
+
+    expect(credential.verification).toBe('failed')
+    expect(credential.verificationReport?.findings).toEqual([
+      expect.objectContaining({
+        code: 'issuance.credential.vct_mismatch',
+        severity: 'warning',
+        spec: 'OpenID4VCI 1.0 §8, Appendix A.3.2',
+      }),
+    ])
+  })
+
   it('leaves a credential that verifies as it was', async () => {
     const holder = await open()
 
     const credential: Credential = await holder.receive('pid-sd-jwt')
 
-    expect(credential.verified).toBe(true)
-    expect(credential.verificationOnReceipt).toBeUndefined()
+    expect(credential).toMatchObject({
+      verification: 'verified',
+      verificationReport: { verified: true, checkedOn: 'receipt', keyHeld: true, findings: [] },
+    })
   })
 })
 
@@ -167,8 +216,8 @@ describe('received credentials bound to a key the wallet does not hold', () => {
     issue(holder, () => testIssuer.sdJwtVc(SD_JWT_CLAIMS))
     const credential = await holder.receive('pid-sd-jwt')
 
-    expect(credential).toMatchObject({ verified: false, verificationOnReceipt: { keyHeld: false } })
-    expect(codes(credential.verificationOnReceipt?.findings)).toEqual(['issuance.credential.key_not_held'])
+    expect(credential).toMatchObject({ verification: 'failed', verificationReport: { keyHeld: false } })
+    expect(codes(credential.verificationReport?.findings)).toEqual(['issuance.credential.key_not_held'])
 
     const { uri } = await holder.request({ dcqlQuery: sdJwtQuery })
     const request = await holder.wallet.presentation.resolveRequest(uri)
@@ -182,8 +231,8 @@ describe('received credentials bound to a key the wallet does not hold', () => {
 
     const credential = await holder.receive('pid-mdoc')
 
-    expect(credential).toMatchObject({ verified: false, verificationOnReceipt: { keyHeld: false } })
-    expect(codes(credential.verificationOnReceipt?.findings)).toEqual(['issuance.credential.key_not_held'])
+    expect(credential).toMatchObject({ verification: 'failed', verificationReport: { keyHeld: false } })
+    expect(codes(credential.verificationReport?.findings)).toEqual(['issuance.credential.key_not_held'])
   })
 })
 
@@ -202,11 +251,131 @@ describe('strict mode for issuance', () => {
     expect(codes(exchange?.findings)).toContain('issuance.credential.signature_invalid')
   })
 
+  it('keeps a credential of another type than the one requested: the mismatch is a warning', async () => {
+    const holder = await open({ strict: { enabled: true, areas: ['issuance'] } })
+    issue(holder, (key) =>
+      testIssuer.mdoc(MDOC_CLAIMS, { holder: key, signedAt: new Date(), docType: 'org.example.not-a-pid' }),
+    )
+
+    const credential = await holder.receive('pid-mdoc')
+
+    expect(codes(credential.verificationReport?.findings)).toEqual(['issuance.credential.doctype_mismatch'])
+  })
+
   it('refuses a credential bound to a key the wallet does not hold', async () => {
     const holder = await open({ strict: { enabled: true, areas: ['issuance'] } })
     issue(holder, () => testIssuer.sdJwtVc(SD_JWT_CLAIMS))
 
     await expect(holder.receive('pid-sd-jwt')).rejects.toBeInstanceOf(StrictModeError)
     expect(await holder.wallet.credentials.list()).toEqual([])
+  })
+})
+
+describe('imported credentials', () => {
+  /** Receives a credential, bound to a key of the wallet's, and deletes it: what is left is its raw form and the key. */
+  async function receivedThenDeleted(holder: PresentationWallet, configuration: 'pid-sd-jwt' | 'pid-mdoc') {
+    const { id, raw } = await holder.receive(configuration)
+    await holder.wallet.credentials.delete(id)
+    return raw
+  }
+
+  it('verifies an SD-JWT VC bound to a key the wallet holds, and offers it to a verifier', async () => {
+    const holder = await open()
+    const raw = await receivedThenDeleted(holder, 'pid-sd-jwt')
+
+    const credential = await holder.wallet.credentials.import(raw)
+
+    expect(credential).toMatchObject({
+      verification: 'verified',
+      verificationReport: { verified: true, checkedOn: 'import', keyHeld: true, findings: [] },
+    })
+    expect(await holder.wallet.credentials.get(credential.id)).toEqual(credential)
+    const { uri } = await holder.request({ dcqlQuery: sdJwtQuery })
+    const request = await holder.wallet.presentation.resolveRequest(uri)
+    expect(request.matches.pid?.map(({ credentialId }) => credentialId)).toEqual([credential.id])
+  })
+
+  it('verifies an mdoc bound to a key the wallet holds', async () => {
+    const holder = await open()
+    const raw = await receivedThenDeleted(holder, 'pid-mdoc')
+
+    const credential = await holder.wallet.credentials.import(raw)
+
+    expect(credential).toMatchObject({
+      format: 'mso_mdoc',
+      verification: 'verified',
+      verificationReport: { checkedOn: 'import', keyHeld: true, findings: [] },
+    })
+  })
+
+  it('stores one whose signature does not verify, with the finding and no exchange', async () => {
+    const holder = await open()
+    const raw = await receivedThenDeleted(holder, 'pid-sd-jwt')
+
+    const credential = await holder.wallet.credentials.import(withBrokenSignature(raw))
+
+    expect(credential).toMatchObject({
+      verification: 'failed',
+      verificationReport: { verified: false, checkedOn: 'import', keyHeld: true },
+    })
+    expect(credential.verificationReport?.findings).toEqual([
+      {
+        code: 'issuance.credential.signature_invalid',
+        severity: 'error',
+        message: expect.any(String),
+        spec: 'RFC 7515 §5.2',
+        area: 'issuance',
+      },
+    ])
+    expect(await holder.wallet.exchanges.list()).toEqual([])
+  })
+
+  it('stores one bound to a key the wallet does not hold, and never offers it for holder binding', async () => {
+    const holder = await open()
+
+    const credential = await holder.wallet.credentials.import(await testIssuer.sdJwtVc(SD_JWT_CLAIMS))
+
+    expect(credential).toMatchObject({ verification: 'failed', verificationReport: { keyHeld: false } })
+    expect(codes(credential.verificationReport?.findings)).toEqual(['issuance.credential.key_not_held'])
+    const { uri } = await holder.request({ dcqlQuery: sdJwtQuery })
+    const request = await holder.wallet.presentation.resolveRequest(uri)
+    expect(request.matches.pid).toEqual([])
+  })
+
+  it('refuses an SD-JWT VC Credo cannot decode, with what is wrong with it', async () => {
+    const holder = await open()
+
+    const error = await holder.wallet.credentials
+      .import(withExtraDisclosure(await testIssuer.sdJwtVc(SD_JWT_CLAIMS)))
+      .catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(UnsupportedCredentialError)
+    expect(codes((error as UnsupportedCredentialError).findings)).toContain(
+      'issuance.credential.disclosure_unreferenced',
+    )
+    expect(await holder.wallet.credentials.list()).toEqual([])
+  })
+
+  it('refuses one that does not verify in strict mode for issuance, storing nothing', async () => {
+    const holder = await open({ strict: { enabled: true, areas: ['issuance'] } })
+
+    const error = await holder.wallet.credentials
+      .import(await testIssuer.sdJwtVc(SD_JWT_CLAIMS))
+      .catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect(codes((error as StrictModeError).findings)).toEqual(['issuance.credential.key_not_held'])
+    expect(await holder.wallet.credentials.list()).toEqual([])
+  })
+
+  it('reads a credential stored before medusa recorded verification as not checked', async () => {
+    const record = new SdJwtVcRecord({
+      credentialInstances: [{ compactSdJwtVc: await testIssuer.sdJwtVc(SD_JWT_CLAIMS) }],
+    })
+
+    const credential = decodeSdJwtVcRecord(record)
+
+    expect(credential.verification).toBe('unchecked')
+    expect(credential).not.toHaveProperty('verificationReport')
   })
 })

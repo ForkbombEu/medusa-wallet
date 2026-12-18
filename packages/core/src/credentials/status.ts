@@ -623,7 +623,7 @@ function credentialKey(record: SdJwtVcRecord | MdocRecord): Kms.PublicJwk | unde
     if (!isStringArray(x5c)) return undefined
     return X509Certificate.fromEncodedCertificate(x5c[0] as string).publicJwk
   } catch {
-    // An imported credential is not verified: its certificate may not be one, and then nothing links to it.
+    // An imported credential may not verify: its certificate may not be one, and then nothing links to it.
     return undefined
   }
 }

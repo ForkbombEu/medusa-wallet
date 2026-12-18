@@ -14,7 +14,13 @@ export type {
   StatusListSigner,
 } from './credentials/status.js'
 export type { StatusName, StatusReference } from './credentials/status-list.js'
-export type { Credential, CredentialFormat, StatusOnReceipt, VerificationOnReceipt } from './credentials/types.js'
+export type {
+  Credential,
+  CredentialFormat,
+  StatusOnReceipt,
+  VerificationReport,
+  VerificationState,
+} from './credentials/types.js'
 export {
   CredentialNotFoundError,
   IssuanceError,

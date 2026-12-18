@@ -227,7 +227,7 @@ export async function receivesAndStores(
 
   expect(rest).toEqual([])
   expect(credential).toMatchObject({ format, type })
-  expect(credential?.verificationOnReceipt?.findings, 'verified on receipt').toBeUndefined()
+  expect(credential?.verificationReport?.findings, 'verified on receipt').toEqual([])
   expect(await wallet.credentials.list()).toEqual([credential])
   const [exchange, ...others] = await wallet.exchanges.list()
   expect(others).toEqual([])

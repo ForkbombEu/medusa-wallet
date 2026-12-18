@@ -309,7 +309,11 @@ describe('deleting credentials', () => {
     agent = createAgent({ platform }, platform.dependencies.fetch)
     await agent.initialize()
     store = createExchangeStore(agent)
-    credentials = createCredentialRepository(agent, store, { checkStatus: () => Promise.reject(new Error('unused')) })
+    credentials = createCredentialRepository(agent, store, {
+      checkStatus: () => Promise.reject(new Error('unused')),
+      receipt: createReceiptVerification(agent),
+      strict: STRICT_OFF,
+    })
   })
   afterEach(async () => {
     await agent.shutdown()

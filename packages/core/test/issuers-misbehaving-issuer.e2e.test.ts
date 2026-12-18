@@ -69,8 +69,11 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
 
       expect(error).toBeUndefined()
       const [credential] = credentials
-      expect(credential).toMatchObject({ verified: false, verificationOnReceipt: { verified: false, keyHeld: false } })
-      expect(codes(credential?.verificationOnReceipt?.findings)).toEqual([
+      expect(credential).toMatchObject({
+        verification: 'failed',
+        verificationReport: { verified: false, keyHeld: false },
+      })
+      expect(codes(credential?.verificationReport?.findings)).toEqual([
         'issuance.credential.signature_invalid',
         'issuance.credential.key_not_held',
       ])

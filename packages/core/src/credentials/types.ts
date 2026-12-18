@@ -24,16 +24,29 @@ export interface StatusOnReceipt {
 }
 
 /**
- * What verifying a credential on receipt found, when anything failed. medusa keeps a credential that does not verify,
+ * Whether a stored credential verified: `verified` when it passed every check and is bound to a key the wallet holds
+ * (or to none), `failed` when it did not, `unchecked` when it was stored before medusa recorded its verification
+ * (imported, or received, before 2026-12-18): nothing says either way.
+ */
+export type VerificationState = 'verified' | 'failed' | 'unchecked'
+
+/**
+ * What verifying a credential found, as it was received or imported. medusa keeps a credential that does not verify,
  * or that is bound to a key the wallet does not hold, unless strict mode is on for `issuance`: a tester sees what is
  * wrong with it, and can still present it (one whose key the wallet holds) to see what a verifier makes of it.
  */
-export interface VerificationOnReceipt {
-  /** Always false: a credential that verifies has no `verificationOnReceipt`. */
+export interface VerificationReport {
+  /** Whether every check passed and the wallet holds the key the credential is bound to (if any). */
   verified: boolean
+  /** Where the checks ran: on receipt in an issuance, or on `credentials.import`. */
+  checkedOn: 'receipt' | 'import'
+  checkedAt: Date
   /** Whether the wallet holds the key the credential is bound to; one it does not hold is never a presentation candidate. */
   keyHeld: boolean
-  /** One finding per rule the credential breaks (area `issuance`, step `issuance`), as in the issuance's `Exchange.findings`. */
+  /**
+   * One finding per rule the credential breaks (area `issuance`), empty when it verified. On receipt they are also in
+   * the issuance's `Exchange.findings` (step `issuance`); an import has no exchange, and its findings no step.
+   */
   findings: Finding[]
 }
 
@@ -67,13 +80,13 @@ export interface Credential {
   /** What the status check on receipt found, when the credential pointed at a status list as it was received. */
   statusOnReceipt?: StatusOnReceipt
   /**
-   * Whether the credential verified when it was received (signature, chain, disclosures, validity, `typ`, `vct`, the
-   * mdoc's checks) and is bound to a key the wallet holds. False only for a credential kept without strict mode for
-   * `issuance`; `verificationOnReceipt` then says why.
+   * Whether the credential verified (signature, chain, Disclosures, validity, `typ`, `vct`, the mdoc's checks, the
+   * type the issuance asked for, the key it is bound to), on receipt or on import; `verificationReport` says what was
+   * found. `unchecked` for a credential stored before medusa recorded its verification.
    */
-  verified: boolean
-  /** What failed verifying the credential on receipt; absent when it verified. */
-  verificationOnReceipt?: VerificationOnReceipt
+  verification: VerificationState
+  /** What verifying the credential found; absent when `unchecked`. */
+  verificationReport?: VerificationReport
   /** The credential as issued: compact SD-JWT VC or base64url IssuerSigned. */
   raw: string
 }

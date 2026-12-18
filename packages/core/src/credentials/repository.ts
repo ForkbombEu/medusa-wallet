@@ -1,12 +1,14 @@
 import { type Agent, Mdoc, MdocRecord, RecordNotFoundError, SdJwtVcRecord } from '@credo-ts/core'
-import { CredentialNotFoundError, UnsupportedCredentialError } from '../errors.js'
+import { CredentialNotFoundError, StrictModeError, UnsupportedCredentialError } from '../errors.js'
 import type { ExchangeLog } from '../exchanges/types.js'
+import { type StrictMode, strictRefusals } from '../findings.js'
 import {
   type IssuerNotification,
   type NotificationContext,
   type NotifyDeleted,
   readNotificationContext,
 } from '../issuance/notification.js'
+import { keepReport, type ReceiptVerification, toReport } from '../issuance/receipt.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from './decode.js'
 import type { CheckStatus, CheckStatusOptions, CredentialStatus } from './status.js'
 import type { Credential } from './types.js'
@@ -35,8 +37,11 @@ export interface CredentialRepository {
    */
   deleteAll(options?: DeleteOptions): Promise<IssuerNotification[]>
   /**
-   * Stores a credential obtained outside an issuance flow. The signature, issuer
-   * trust, validity and status are NOT checked: medusa is a test instrument.
+   * Stores a credential obtained outside an issuance flow, after verifying it as one received would be (signature,
+   * `x5c` chain, Disclosures, `exp`/`nbf`, `typ`, `vct`, the mdoc's checks, whether the wallet holds the key it is bound
+   * to). It is stored whatever the checks find, `verificationReport` saying what, unless strict mode is on for
+   * `issuance`: then an `error` finding refuses it with StrictModeError, and nothing is stored. Its status is not
+   * checked (`checkStatus` does), no `vct` type metadata is fetched (a DID issuer is resolved), and nothing is logged.
    */
   import(raw: string): Promise<Credential>
   /**
@@ -52,8 +57,22 @@ export interface CredentialRepository {
 export function createCredentialRepository(
   agent: Agent,
   exchanges: ExchangeLog,
-  { notifyDeleted, checkStatus }: { notifyDeleted?: NotifyDeleted; checkStatus: CheckStatus },
+  {
+    notifyDeleted,
+    checkStatus,
+    receipt,
+    strict,
+  }: { notifyDeleted?: NotifyDeleted; checkStatus: CheckStatus; receipt: ReceiptVerification; strict: StrictMode },
 ): CredentialRepository {
+  /** Verifies `record` and keeps the report with it; refuses it, before anything is stored, as strict mode says. */
+  async function verified<T extends SdJwtVcRecord | MdocRecord>(record: T): Promise<T> {
+    const report = toReport('import', await receipt.verifyImported(record))
+    const refused = strictRefusals(strict, report.findings)
+    if (refused.length > 0) throw new StrictModeError(refused)
+    keepReport(record, report)
+    return record
+  }
+
   // Credo keeps each format in its own record type; ids are UUIDs, unique across both.
   async function findRecord(id: string): Promise<SdJwtVcRecord | MdocRecord> {
     for (const lookup of [() => agent.sdJwtVc.getById(id), () => agent.mdoc.getById(id)]) {
@@ -119,9 +138,11 @@ export function createCredentialRepository(
         try {
           record = SdJwtVcRecord.fromSdJwtVc(agent.sdJwtVc.fromCompact(input))
         } catch (cause) {
-          throw new UnsupportedCredentialError('Input looks like an SD-JWT but could not be parsed', { cause })
+          const error = new UnsupportedCredentialError('Input looks like an SD-JWT but could not be parsed', { cause })
+          error.findings = await receipt.undecodable(input, cause)
+          throw error
         }
-        return decodeSdJwtVcRecord(await agent.sdJwtVc.store({ record }))
+        return decodeSdJwtVcRecord(await agent.sdJwtVc.store({ record: await verified(record) }))
       }
       let record: MdocRecord
       try {
@@ -129,7 +150,7 @@ export function createCredentialRepository(
       } catch (cause) {
         throw new UnsupportedCredentialError('Input is neither a compact SD-JWT VC nor a base64url mdoc', { cause })
       }
-      return decodeMdocRecord(await agent.mdoc.store({ record }))
+      return decodeMdocRecord(await agent.mdoc.store({ record: await verified(record) }))
     },
   }
 }

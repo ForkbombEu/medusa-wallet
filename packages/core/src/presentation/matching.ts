@@ -5,7 +5,7 @@ import {
   MdocRecord,
   SdJwtVcRecord,
 } from '@credo-ts/core'
-import { UNHELD_KEY_ID } from '../issuance/receipt.js'
+import { UNHELD_KEY_ID } from '../keys/holder-keys.js'
 import type {
   CandidateClaimSet,
   ClaimPath,

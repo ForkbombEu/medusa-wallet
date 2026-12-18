@@ -1,5 +1,5 @@
 import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
-import { isVerificationOnReceipt, VERIFICATION_METADATA_KEY } from '../issuance/receipt.js'
+import { readReport } from '../issuance/receipt.js'
 import { statusOnReceiptOf, statusReferenceOf } from './status.js'
 import { readStatusReference } from './status-list.js'
 import type { Credential } from './types.js'
@@ -15,12 +15,11 @@ function statusOnReceipt(record: SdJwtVcRecord | MdocRecord): Pick<Credential, '
   return found ? { statusOnReceipt: found } : {}
 }
 
-// A credential stored without this metadata verified on receipt, or was stored before medusa kept unverified ones.
-function verification(record: SdJwtVcRecord | MdocRecord): Pick<Credential, 'verified' | 'verificationOnReceipt'> {
-  const found = record.metadata.get(VERIFICATION_METADATA_KEY)
-  return isVerificationOnReceipt(found)
-    ? { verified: found.verified, verificationOnReceipt: found }
-    : { verified: true }
+// A credential stored without a report was stored before medusa recorded verification: nothing says either way.
+function verification(record: SdJwtVcRecord | MdocRecord): Pick<Credential, 'verification' | 'verificationReport'> {
+  const report = readReport(record)
+  if (!report) return { verification: 'unchecked' }
+  return { verification: report.verified ? 'verified' : 'failed', verificationReport: report }
 }
 
 export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
