@@ -415,10 +415,6 @@ describe('presentation', () => {
       return { error: refused, exchange }
     }
 
-    it('refuses client id prefix origin outside the DC API as invalid_request (§5.9.3)', async () => {
-      await expectRefused(await byValue({ client_id: 'origin:https://verifier.medusa.test' }), 'invalid_request')
-    })
-
     it('refuses a request_uri that answers 404 as invalid_request, with what it answered', async () => {
       const uri = `openid4vp://?${new URLSearchParams({
         client_id: verifier.clientId('x509_san_dns'),
@@ -762,6 +758,73 @@ describe('presentation', () => {
       // §5.9.3: the request's client_metadata is never used, even when the federation gives none.
       expect(request.raw.client_metadata).toBeUndefined()
       await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    const ORIGIN_CLIENT_ID = 'origin:https://verifier.medusa.test'
+
+    it('presents under client id prefix origin outside the DC API, which §5.9.3 has the wallet refuse', async () => {
+      const request = await expectReported(await byValue({ client_id: ORIGIN_CLIENT_ID }), {
+        code: 'trust.verifier.origin_outside_dc_api',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.findings.find(({ code }) => code === 'trust.verifier.origin_outside_dc_api')?.spec).toBe(
+        'OpenID4VP 1.0 §5.9.3',
+      )
+      expect(request.verifier).toMatchObject({
+        clientIdPrefix: 'origin',
+        clientId: ORIGIN_CLIENT_ID,
+        signer: { method: 'x5c', thumbprint: expect.any(String) },
+        trust: { status: 'unknown', reason: expect.stringContaining('outside the DC API') },
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: ORIGIN_CLIENT_ID })
+    })
+
+    it('presents to an unsigned request under client id prefix origin outside the DC API', async () => {
+      const { uri } = await verifier.request({
+        dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+        delivery: 'plain',
+        parameters: { client_id: ORIGIN_CLIENT_ID },
+      })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.origin_outside_dc_api',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toEqual({
+        clientIdPrefix: 'origin',
+        clientId: ORIGIN_CLIENT_ID,
+        trust: { status: 'unknown', reason: expect.stringContaining('origin'), checkedAt: expect.any(String) },
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('reports every other finding of a request under client id prefix origin, in the request and its exchange', async () => {
+      const uri = tampered(
+        await byValue(
+          { client_id: ORIGIN_CLIENT_ID, exp: Math.floor(Date.now() / 1000) - 60 },
+          {
+            header: { typ: 'JWT' },
+            transactionData: [{ type: 'payment', credential_ids: ['pid-sd-jwt'] }],
+          },
+        ),
+      )
+      const request = await wallet.presentation.resolveRequest(uri)
+      const codes = [
+        'trust.verifier.origin_outside_dc_api',
+        'trust.verifier.signature_invalid',
+        'vp.request_object.expired',
+        'vp.request_object.typ',
+        'vp.transaction_data.unknown_type',
+      ]
+      expect(request.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(codes))
+      expect(request.verifier.trust).toMatchObject({ status: 'invalid' })
+
+      const result = await wallet.presentation.present(request)
+      expect(result).toMatchObject({ ok: true })
+      const exchange = await wallet.exchanges.get(result.exchangeId)
+      expect(exchange?.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(codes))
     })
 
     it('presents to a pre-registered verifier, which medusa knows none of', async () => {

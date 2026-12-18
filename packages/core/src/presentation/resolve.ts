@@ -60,10 +60,13 @@ import { verifyWithJwk } from './verify-jws.js'
  *   `trust.verifier.x5c_missing`, `.x5c_leaf_unreadable`, both leaving it unauthenticated), a signed `redirect_uri`
  *   request (a `warning`, `trust.verifier.redirect_uri_signed`: §5.9.3 says it cannot be signed, and sets no MUST), a
  *   prefix medusa does not answer, a draft's `x509_san_uri` (a `warning`, `trust.verifier.client_id_prefix_unsupported`:
- *   §5.9.2 lets the wallet refuse it or not; the verifier then `unknown`, as a pre-registered one). What stays a failure
- *   (`invalid_request`): an unsigned request under a prefix that needs a signature, a `decentralized_identifier` one
- *   whose `kid` names no DID key, and `origin` outside the DC API, which `@openid4vc/openid4vp` refuses as §5.9.3 has
- *   the wallet do.
+ *   §5.9.2 lets the wallet refuse it or not; the verifier then `unknown`, as a pre-registered one), and `origin` outside
+ *   the DC API (an `error`, `trust.verifier.origin_outside_dc_api`: §5.9.3 has the wallet refuse it; the verifier
+ *   `unknown`). `validateOpenid4vpAuthorizationRequestPayload` throws on that last one, so medusa reports it before the
+ *   library sees the request, then has the library validate the rest under a client id it does not take for an origin
+ *   one: every other check still runs, and the request is answered under its client id as sent. What stays a failure
+ *   (`invalid_request`): an unsigned request under a prefix that needs a signature, and a `decentralized_identifier`
+ *   one whose `kid` names no DID key.
  *
  * The resolved request keeps Credo's `OpenId4VpResolvedAuthorizationRequest` shape and the effective client id as sent,
  * so Credo's holder answers it, and the presentation is bound to that client id whatever the checks found.
@@ -127,6 +130,26 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const refuse = (message: string) => new PresentationRequestError(message, 'invalid_request')
+
+/** `origin:`, or the drafts' `web-origin:`: Client Identifier Prefixes of the DC API only (OpenID4VP 1.0 Appendix A). */
+const ORIGIN_PREFIX = /^(web-)?origin:/
+
+/**
+ * A client id under prefix `origin` outside the DC API, which OpenID4VP 1.0 §5.9.3 has the wallet refuse ("MUST NOT
+ * accept"): nothing authenticates it there. `@openid4vc/openid4vp` 0.6.0 throws on it, so medusa reports it first.
+ */
+function originOutsideDcApi(clientId: string): Finding[] {
+  if (!ORIGIN_PREFIX.test(clientId)) return []
+  return [
+    trustFinding(
+      'trust.verifier',
+      'origin_outside_dc_api',
+      'error',
+      `the client id ${clientId} uses prefix origin, which a wallet must not accept outside the Digital Credentials API: nothing authenticates the verifier`,
+      'OpenID4VP 1.0 §5.9.3',
+    ),
+  ]
+}
 
 /** The DID URL a Request Object's `kid` names: a DID URL, or a fragment of its `iss` DID. */
 function didUrlOf({ header, payload }: RequestObject): string | undefined {
@@ -295,6 +318,13 @@ async function checkVerifier(
       ...(signer && { signer }),
     }
   }
+  if (prefix === 'origin') {
+    // Reported before the library saw the request (`originOutsideDcApi`); the header's key still says who signed it.
+    const reason = 'an origin client id outside the DC API, which nothing authenticates'
+    if (!requestObject) return { trust: unknown(reason), findings }
+    const signer = await headerSigner(agentContext, callbacks, requestObject, findings)
+    return { trust: unknown(reason), findings, ...(signer && { signer }) }
+  }
   if (!VERIFIER_CLIENT_ID_PREFIXES.includes(prefix)) {
     // §5.9.2 lets the wallet refuse a prefix it does not support, or not.
     findings.push(
@@ -437,8 +467,11 @@ export async function resolveAuthorizationRequest(
     )
   }
   if (typeof parsed.client_id !== 'string') throw refuse('The request has no client_id')
+  // Reported before the library, which throws on it; the rest validated under a client id it does not take for an
+  // origin one, and that is no https URL either, as the original is not (its `trust_chain` check reads that).
+  const originFindings = originOutsideDcApi(parsed.client_id)
   validateOpenid4vpAuthorizationRequestPayload({
-    params: typed,
+    params: originFindings.length > 0 ? { ...typed, client_id: `unchecked-${parsed.client_id}` } : typed,
     walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
   })
   const version = parseAuthorizationRequestVersion(typed)
@@ -459,7 +492,10 @@ export async function resolveAuthorizationRequest(
     ...(requestObject && { requestObject }),
     trust: trustOptions,
   })
-  const check: VerifierCheck = { ...checked, findings: [...requestObjectFindings, ...checked.findings] }
+  const check: VerifierCheck = {
+    ...checked,
+    findings: [...requestObjectFindings, ...originFindings, ...checked.findings],
+  }
   // A signature or a binding that fails leaves the verifier unauthenticated, whatever vouches for its signer.
   const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
   const authenticated: VerifierCheck = failed
