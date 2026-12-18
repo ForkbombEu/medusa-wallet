@@ -534,6 +534,49 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
       /200/,
     )
   }, 120_000)
+  // capture-wallet's `negative_index` issues a credential whose reference has idx -1, which the draft forbids (§6.2):
+  // the page has no list to show, yet Check status runs and says why no status is established.
+  it('checks on demand a credential whose status reference is malformed, reporting why no status is established', async () => {
+    const session = await createSession('pre_authorized_code', SESSION, {
+      status_list_enabled: true,
+      status_reference: 'negative_index',
+    })
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(session.deeplink)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    if (await page.getByRole('alert').count()) {
+      expect.fail(`receive failed:\n${(await page.getByRole('alert').first().textContent()) ?? ''}`)
+    }
+    const received = page.locator('.alert', { hasText: 'What the issuance was found with' })
+    expect(await received.textContent()).toContain('status.reference_malformed')
+
+    await page.getByRole('link', { name: 'See all issuances ↗' }).click()
+    const table = page.getByRole('table', { name: 'Issuances' })
+    await expect.poll(() => table.locator('tbody tr').first().textContent()).toContain('Succeeded')
+    await table.locator('tbody tr').first().getByRole('link', { name: 'urn:eudi:pid:1', exact: true }).click()
+    const status = page.getByRole('region', { name: 'Status' })
+    await status.getByText('The credential points at no status list the wallet can follow.', { exact: false }).waitFor()
+    expect(await status.locator('dt', { hasText: 'Status list' }).count()).toBe(0)
+
+    await status.getByRole('button', { name: 'Check status' }).click()
+    const notEstablished = status.locator('.alert', { hasText: 'No status established' })
+    await notEstablished.waitFor({ timeout: 30_000 })
+    expect(await notEstablished.textContent()).toContain('[status.reference_malformed]')
+    // Reported, never a failure, without strict mode.
+    expect(await status.getByRole('alert').count()).toBe(0)
+    expect(
+      await status
+        .locator('dt', { hasText: /^Status$/ })
+        .locator('xpath=..')
+        .textContent(),
+    ).toContain('Not established')
+    const found = status.locator('.alert', { hasText: 'What the check found' })
+    expect(await found.textContent()).toContain('status.reference_malformed')
+    await status.getByRole('link', { name: 'See the exchange log ↗' }).waitFor()
+  }, 120_000)
+
   // capture-wallet's verifier asks for the PID's names and birth date; the Request Object comes by reference, signed
   // under x509_hash, and the answer goes back encrypted (direct_post.jwt), all through the proxy.
   it("presents a received PID to capture-wallet's verifier with the default choice", async () => {

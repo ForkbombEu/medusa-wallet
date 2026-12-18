@@ -246,14 +246,6 @@ describe('CredentialDetail', () => {
     })
     const statusSection = () => screen.getByRole('region', { name: 'Status' })
 
-    it('says a credential without a status list has no status to check', async () => {
-      setup(credential())
-      expect(
-        await screen.findByText('The credential points at no status list: it has no status to check.'),
-      ).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
-    })
-
     const notValid = finding({
       code: 'status.not_valid',
       severity: 'error',
@@ -375,6 +367,89 @@ describe('CredentialDetail', () => {
       expect(within(section).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
         '#/statuses/st-2/log',
       )
+    })
+
+    /** A status not established for a credential with no reference it can follow: no `idx` nor `uri`. */
+    const withoutReference = (overrides: Partial<UnestablishedCredentialStatus>): UnestablishedCredentialStatus => {
+      const { idx: _idx, uri: _uri, ...status } = unestablished(overrides)
+      return status
+    }
+
+    // A credential with no reference can still be checked: core says so, and the aggregation of its issuer can be listed.
+    it('checks a credential without a status list, and says, as information, that it carries no reference', async () => {
+      const { stub } = setup(credential())
+      stub.checkStatus.mockResolvedValue(
+        withoutReference({
+          reason: { code: 'status.no_reference', message: 'The credential carries no status list reference' },
+          findings: [
+            finding({
+              code: 'status.no_reference',
+              severity: 'info',
+              message: 'The credential carries no status list reference',
+              spec: 'draft-ietf-oauth-status-list-16 §8.3',
+              step: 'status',
+              area: 'status',
+            }),
+          ],
+        }),
+      )
+      const user = userEvent.setup()
+      const intro = 'The credential points at no status list the wallet can follow.'
+      expect(await screen.findByText(intro, { exact: false })).toBeTruthy()
+      expect(within(statusSection()).queryByText('Status list', { selector: 'dt' })).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Check status' }))
+
+      expect(stub.checkStatus).toHaveBeenCalledWith('cred-1', { aggregation: false })
+      const section = statusSection()
+      const alert = (await within(section).findByText('No status established')).closest('.alert') as HTMLElement
+      expect(alert.classList.contains('alert-info')).toBe(true)
+      expect(alert.textContent).toContain('The credential carries no status list reference')
+      expect(alert.textContent).toContain('[status.no_reference]')
+      expect(within(section).getByText('Not established', { exact: false, selector: 'dd' })).toBeTruthy()
+      expect(within(section).queryByText('Status list', { selector: 'dt' })).toBeNull()
+      expect(within(section).queryByText('Index', { selector: 'dt' })).toBeNull()
+      expect(within(section).queryByText(intro, { exact: false })).toBeNull()
+      // The info finding is below the default level: the alert above is what says it.
+      expect(within(section).queryByText('What the check found')).toBeNull()
+      expect(within(section).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+        '#/statuses/st-2/log',
+      )
+    })
+
+    it('checks a credential whose reference is malformed, and reports why as a warning', async () => {
+      const malformed = finding({
+        code: 'status.reference_malformed',
+        severity: 'error',
+        message:
+          "The credential's status list reference is malformed: `status.status_list.idx` is not a non-negative integer",
+        spec: 'draft-ietf-oauth-status-list-16 §8.3',
+        step: 'status',
+        area: 'status',
+      })
+      const { stub } = setup(
+        credential({
+          statusOnReceipt: { checkedAt: new Date(2026, 4, 22, 9, 30), strict: false, findings: [malformed] },
+        }),
+      )
+      stub.checkStatus.mockResolvedValue(
+        withoutReference({
+          reason: { code: malformed.code, message: malformed.message },
+          findings: [malformed],
+        }),
+      )
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      const section = statusSection()
+      const alert = (await within(section).findByText('No status established')).closest('.alert') as HTMLElement
+      expect(alert.classList.contains('alert-warning')).toBe(true)
+      expect(alert.textContent).toContain('[status.reference_malformed]')
+      expect(within(section).queryByRole('alert')).toBeNull()
+      expect(within(section).getByText('On receipt').nextElementSibling?.textContent).toMatch(/^\s*Unknown,/)
+      expect(within(section).getByText('Not established', { exact: false, selector: 'dd' })).toBeTruthy()
+      const found = within(section).getByText('What the check found').closest('.alert') as HTMLElement
+      expect(found.textContent).toContain('status.reference_malformed')
     })
 
     it('shows what a list whose signature does not verify says, as unverified', async () => {
