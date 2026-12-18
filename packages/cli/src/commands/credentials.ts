@@ -8,7 +8,7 @@ import type {
 } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
-import { findingLines, toJson } from '../output.js'
+import { failureFindings, findingLines, toJson } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 
 /**
@@ -100,11 +100,20 @@ export function registerCredentials(program: Command, io: Io): void {
 
   credentials
     .command('import')
-    .description('store a compact SD-JWT VC or base64url mdoc WITHOUT verifying it')
+    .description('verify a compact SD-JWT VC or base64url mdoc as on receipt, and store it whatever that finds')
     .argument('[file]', 'file to read; stdin when omitted or "-"')
     .action(async (file?: string) => {
       const raw = !file || file === '-' ? await io.readStdin() : await readFile(file, 'utf8')
-      const credential = await withWallet(io, flags(), (wallet) => wallet.credentials.import(raw))
+      const credential = await withWallet(io, flags(), async (wallet, { level }) => {
+        try {
+          const imported = await wallet.credentials.import(raw)
+          io.stderr(findingLines(imported.verificationReport?.findings ?? [], level))
+          return imported
+        } catch (error) {
+          io.stderr(failureFindings(error, level))
+          throw error
+        }
+      })
       io.stdout(toJson(summary(credential)))
     })
 

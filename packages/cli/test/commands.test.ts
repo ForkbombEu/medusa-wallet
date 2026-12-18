@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Exchange } from '@medusa-wallet/core'
@@ -8,7 +8,8 @@ import type { Io } from '../src/io.js'
 import { runCli } from './support/run-cli.js'
 
 const base64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
-// Import stores without verifying, so the signature can be junk; Credo parses an SD-JWT VC only with a did or x5c issuer.
+// Import stores what does not verify, so the signature can be junk; Credo parses an SD-JWT VC only with a did or x5c
+// issuer. `did:example` resolves to nothing, so it never verifies.
 const SD_JWT_VC = [
   base64url({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'did:example:issuer#key-1' }),
   base64url({ iss: 'did:example:issuer', vct: 'urn:medusa:test', given_name: 'Ada' }),
@@ -65,6 +66,39 @@ describe('cli commands', () => {
     expect(JSON.parse(listed.stdout)).toEqual([
       expect.objectContaining({ id, format: 'dc+sd-jwt', verification: 'failed' }),
     ])
+  })
+
+  it('imports a credential that does not verify, with what verifying it found on stderr', async () => {
+    const imported = await runCli(['credentials', 'import'], env, SD_JWT_VC)
+
+    expect(imported.code).toBe(0)
+    expect(imported.stderr).toMatch(
+      /^error: issuance: the SD-JWT VC does not verify: .*\[issuance\.credential\.invalid\]/,
+    )
+    const { id, verification } = JSON.parse(imported.stdout) as { id: string; verification: string }
+    expect(verification).toBe('failed')
+    const shown = JSON.parse((await runCli(['credentials', 'show', id], env)).stdout) as Record<string, unknown>
+    expect(shown).toMatchObject({
+      verification: 'failed',
+      verificationReport: {
+        verified: false,
+        checkedOn: 'import',
+        keyHeld: true,
+        findings: [expect.objectContaining({ code: 'issuance.credential.invalid', area: 'issuance' })],
+      },
+    })
+  })
+
+  it('refuses to import a credential that does not verify with strict mode on for issuance', async () => {
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ strict: { enabled: true, areas: ['issuance'] } }))
+
+    const imported = await runCli(['credentials', 'import'], env, SD_JWT_VC)
+
+    expect(imported.code).toBe(1)
+    expect(imported.stderr).toMatch(
+      /StrictModeError: Strict mode \(issuance\) refuses it: .*\[issuance\.credential\.invalid\]/,
+    )
+    expect((await runCli(['credentials', 'list'], env)).stdout).toBe('[]\n')
   })
 
   it('shows an imported credential with no exchange, and --raw prints it as issued', async () => {

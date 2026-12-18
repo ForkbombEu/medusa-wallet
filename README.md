@@ -154,7 +154,7 @@ There is no wallet key: the store is in clear, since this is a test wallet. The 
 | Check a credential's status                | `task run -- credentials status <id>`                                                     |
 | List the issuer's status lists             | `task run -- credentials status <id> --aggregation`                                       |
 | Strict mode (refuse on error findings)     | `task run -- --strict receive "$OFFER"`                                                   |
-| Import a credential (unverified)           | `task run -- credentials import < pid.sdjwt`                                              |
+| Import a credential (verified, kept)       | `task run -- credentials import < pid.sdjwt`                                              |
 | Delete a credential and its logs           | `task run -- credentials delete <id>`, or every one with `credentials delete --all`       |
 | Read the exchange log                      | `task run -- exchanges list`, then `task run -- exchanges show <id>`                      |
 

@@ -47,13 +47,14 @@ describe('exchanges', { timeout: 20_000 }, () => {
     expect(result).toMatchObject({ code: 0, stderr: '' })
     return (JSON.parse(result.stdout) as Array<{ id: string }>).map((credential) => credential.id)
   }
-  // An unsigned compact SD-JWT VC: `credentials import` stores a credential without verifying it.
+  // An unsigned compact SD-JWT VC: `credentials import` stores it although it does not verify (its DID resolves to
+  // nothing, and nothing is fetched to try), the finding on stderr.
   const importCredential = async () => {
     const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-    const header = part({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'did:web:issuer.medusa.test#key-1' })
-    const payload = part({ vct: 'urn:eudi:pid:1', iss: 'did:web:issuer.medusa.test', iat: 1_700_000_000 })
+    const header = part({ alg: 'ES256', typ: 'dc+sd-jwt', kid: 'did:example:issuer#key-1' })
+    const payload = part({ vct: 'urn:eudi:pid:1', iss: 'did:example:issuer', iat: 1_700_000_000 })
     const result = await runCli(['credentials', 'import'], env, `${header}.${payload}.${part({})}~`)
-    expect(result).toMatchObject({ code: 0, stderr: '' })
+    expect(result).toMatchObject({ code: 0, stderr: expect.stringContaining('[issuance.credential.invalid]') })
     return (JSON.parse(result.stdout) as { id: string }).id
   }
 
