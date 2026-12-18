@@ -66,6 +66,13 @@ export async function run(argv: string[], io: Io = processIo): Promise<number> {
         io.stderr(error.findings.map((finding) => `${formatFinding(finding)}\n`).join(''))
       if ((error instanceof IssuanceError || error instanceof StatusCheckError) && error.response !== undefined)
         io.stderr(toJson({ response: error.response }))
+      // A strict status check refused for a status it could not establish: the status list's error answer.
+      if (
+        error instanceof StrictModeError &&
+        error.status?.established === false &&
+        error.status.reason.response !== undefined
+      )
+        io.stderr(toJson({ response: error.status.reason.response }))
       io.stderr(presentationFailureDetail(error))
       return 1
     }

@@ -166,9 +166,18 @@ describe('credentials status', { timeout: 20_000 }, () => {
       established: false,
       reason: { code: 'status.http_error', message: 'The status list answered HTTP 503', response: 'down' },
     })
-    expect(result.stderr).toContain('error: status: The status list answered HTTP 503 [status.http_error]')
+    expect(result.stderr).toMatch(
+      /^status: not established: The status list answered HTTP 503 \[status\.http_error\] \(exchanges show [\w-]+\)\nwarning: status: the status list uri is not https: [^\n]+\nerror: status: The status list answered HTTP 503 \[status\.http_error\] \(draft-ietf-oauth-status-list-16 §8\.3\)\n$/,
+    )
     const listed = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout)
     expect(listed).toMatchObject([{ kind: 'status', status: 'failed', counterparty: uri }])
+
+    // With strict mode, the error refuses the check, and the answer follows the refused finding.
+    const refused = await runCli(['--insecure-http', '--strict', 'credentials', 'status', id], env)
+    expect(refused).toMatchObject({ code: 1, stdout: '' })
+    expect(refused.stderr).toMatch(
+      /^error: StrictModeError: Strict mode \(status\) refuses it: The status list answered HTTP 503 \[status\.http_error\] \(exchanges show [\w-]+\)\nerror: status: [^\n]+\n\{\n {2}"response": "down"\n\}\n$/,
+    )
   })
 
   it('fails a status that is not VALID with --strict or the config, unless --no-strict', async () => {
@@ -222,7 +231,11 @@ describe('credentials status', { timeout: 20_000 }, () => {
     const insecure = await runCli(['credentials', 'status', id], env)
     expect(insecure.code).toBe(0)
     expect(JSON.parse(insecure.stdout)).toMatchObject({ established: false, reason: { code: 'status.uri_insecure' } })
+    expect(insecure.stderr.split('\n')[0]).toMatch(
+      /^status: not established: The status list uri is not https and plain http is not allowed, so it is not fetched: \S+ \[status\.uri_insecure\] \(exchanges show [\w-]+\)$/,
+    )
 
+    // The reason is an info finding: the line says it whatever the level.
     const plain = await imported()
     const unchecked = await runCli(['credentials', 'status', plain], env)
     expect(unchecked.code).toBe(0)
@@ -230,6 +243,9 @@ describe('credentials status', { timeout: 20_000 }, () => {
       established: false,
       reason: { code: 'status.no_reference', message: 'The credential carries no status list reference' },
     })
+    expect(unchecked.stderr).toMatch(
+      /^status: not established: The credential carries no status list reference \[status\.no_reference\] \(exchanges show [\w-]+\)\n$/,
+    )
   })
 })
 
@@ -243,6 +259,7 @@ describe('reportStatus', () => {
     area: 'status',
   })
   const checked = {
+    established: true,
     findings: [
       finding('status.not_valid', 'error', "The credential's status is SUSPENDED (0x02) in https://s.test at index 1"),
       finding('status.iat_future', 'warning', 'the Status List Token was issued in the future'),
@@ -261,6 +278,21 @@ describe('reportStatus', () => {
     expect(printed).toHaveLength(count)
     expect(printed[0]).toBe(
       "error: status: The credential's status is SUSPENDED (0x02) in https://s.test at index 1 [status.not_valid] (draft-ietf-oauth-status-list-16 §8.3)",
+    )
+  })
+
+  it('says why no status was established before the findings, whatever the level', () => {
+    const lines: string[] = []
+    const unestablished = {
+      established: false,
+      reason: { code: 'status.unverifiable', message: 'the Status List Token signature does not verify' },
+      exchangeId: 'st-1',
+      findings: [finding('status.unverifiable', 'error', 'the Status List Token signature does not verify')],
+    } as CredentialStatus
+    reportStatus({ stderr: (text: string) => lines.push(text) } as unknown as Io, unestablished, 'error')
+    expect(lines.join('')).toBe(
+      'status: not established: the Status List Token signature does not verify [status.unverifiable] (exchanges show st-1)\n' +
+        'error: status: the Status List Token signature does not verify [status.unverifiable] (draft-ietf-oauth-status-list-16 §8.3)\n',
     )
   })
 })

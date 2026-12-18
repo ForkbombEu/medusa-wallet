@@ -252,8 +252,26 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(received.stderr).toMatch(
       /^trust: [^\n]+\n((warning|error): trust: [^\n]+\n)?error: status: The credential's status list reference is malformed: [^\n]* \[status\.reference_malformed\] \(draft-ietf-oauth-status-list-16 §8\.3\)\n$/,
     )
-    expect(JSON.parse((await runCli(['credentials', 'list'], env)).stdout)).toHaveLength(1)
+    const [stored] = JSON.parse((await runCli(['credentials', 'list'], env)).stdout) as Array<{ id: string }>
+    expect(stored).toBeDefined()
     await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+
+    // On demand, the check establishes no status and says why, without failing; strict mode refuses it.
+    const checked = await runCli([...httpFlags, 'credentials', 'status', stored?.id ?? ''], env)
+    expect(checked.code).toBe(0)
+    expect(JSON.parse(checked.stdout)).toMatchObject({
+      established: false,
+      reason: { code: 'status.reference_malformed' },
+      findings: [expect.objectContaining({ code: 'status.reference_malformed', severity: 'error' })],
+    })
+    expect(checked.stderr).toMatch(
+      /^status: not established: The credential's status list reference is malformed: [^\n]* \[status\.reference_malformed\] \(exchanges show [\w-]+\)\nerror: status: [^\n]+\[status\.reference_malformed\] \(draft-ietf-oauth-status-list-16 §8\.3\)\n$/,
+    )
+    const refused = await runCli([...httpFlags, '--strict', 'credentials', 'status', stored?.id ?? ''], env)
+    expect(refused).toMatchObject({ code: 1, stdout: '' })
+    expect(refused.stderr).toMatch(
+      /^error: StrictModeError: Strict mode \(status\) refuses it: [^\n]+\[status\.reference_malformed\]/,
+    )
   })
 
   it('with --strict, refuses a credential whose status reference is malformed and stores nothing', async () => {
