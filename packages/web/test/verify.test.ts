@@ -441,6 +441,44 @@ describe('Verify', () => {
     expect(screen.queryByRole('heading', { level: 2, name: 'Verifier' })).toBeNull()
   })
 
+  it('shows what the request was found with before its resolution failed, from the level up', async () => {
+    const { stub } = setup()
+    const failure = new PresentationRequestError(
+      'transaction_data entry 0 names no query of the request: no-such-query',
+      'invalid_transaction_data',
+      { exchangeId: 'vp-9' },
+    )
+    failure.findings = [
+      finding({
+        code: 'trust.verifier.anchors_not_configured',
+        severity: 'error',
+        message: 'no verifier trust anchors configured',
+        spec: 'OpenID4VP 1.0 §5.9.3',
+        area: 'trust',
+      }),
+      finding({ code: 'vp.request.scope_mapped', severity: 'info', message: 'asked by scope' }),
+    ]
+    stub.resolveRequest.mockRejectedValue(failure)
+    await resolve()
+
+    await screen.findByRole('alert')
+    const found = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
+    expect(found.classList.contains('alert-warning')).toBe(true)
+    expect(found.textContent).toContain('Error · Trust (issuers and verifiers): no verifier trust anchors configured')
+    expect(found.textContent).toContain('trust.verifier.anchors_not_configured · OpenID4VP 1.0 §5.9.3')
+    expect(found.textContent).not.toContain('asked by scope')
+    expect(found.textContent).toContain('1 more finding is below the level shown (Settings).')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Verifier' })).toBeNull()
+  })
+
+  it('shows no findings for a resolution failure that carries none', async () => {
+    const { stub } = setup()
+    stub.resolveRequest.mockRejectedValue(new PresentationRequestError('gone', 'invalid_request'))
+    await resolve()
+    await screen.findByRole('alert')
+    expect(screen.queryByText('What the request was found with')).toBeNull()
+  })
+
   it('shows a refused presentation with what the verifier answered', async () => {
     const { stub } = setup()
     stub.present.mockRejectedValue(

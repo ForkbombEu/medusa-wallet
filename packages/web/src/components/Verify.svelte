@@ -7,6 +7,7 @@ import {
   PRESENTATION_ERROR_CODES,
   type PresentationErrorCode,
   type PresentationQuery,
+  PresentationRequestError,
   type PresentationResult,
   type ProfileReport,
   type RequestUriPostOptions,
@@ -81,6 +82,11 @@ const failedLog = $derived.by(() => {
   const exchangeId = presentationFailure(error)?.exchangeId
   return exchangeId ? links.log('verification', exchangeId) : undefined
 })
+/**
+ * What the request was found with before its resolution failed: every finding the error carries (the verifier's trust,
+ * the Request Object, the DCQL query). A resolved request shows its own (`request.findings`).
+ */
+const failedFindings = $derived(error instanceof PresentationRequestError ? error.findings : undefined)
 /** The exchange of the answer, or of a failure that logged one: its HAIP 1.0 report, once read from the log. */
 const answeredExchange = $derived(
   presented?.exchangeId ?? declined?.exchangeId ?? presentationFailure(error)?.exchangeId,
@@ -340,6 +346,10 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
     {#if error && !request}
       <ErrorAlert {error} ondismiss={() => (error = undefined)} />
       {#if failedLog}<a class="see-all" href={failedLog}>See the exchange log ↗</a>{/if}
+      {#if failedFindings}
+        <!-- The failure links to its log above already. -->
+        <Findings findings={failedFindings} level={findingsLevel} title="What the request was found with" />
+      {/if}
     {/if}
 
     <DcApiInspect {getWallet} {findingsLevel} />
