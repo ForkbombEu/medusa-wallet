@@ -54,16 +54,19 @@ export function assessmentNote(findings: readonly Finding[], documents: number):
 }
 
 /**
- * The findings a failed issuance or import carries, from `level` up: what the issuer assessment and the flow found
- * before the failure (`OfferResolutionError`, `IssuanceError`), what is wrong with a credential that cannot be
- * imported (`UnsupportedCredentialError`). Empty for any other error.
+ * The findings a failed issuance, import or request resolution carries, from `level` up: what the issuer assessment
+ * and the flow found before the failure (`OfferResolutionError`, `IssuanceError`), what is wrong with a credential
+ * that cannot be imported (`UnsupportedCredentialError`), what the request was found with before its resolution
+ * failed (`PresentationRequestError`: the verifier's trust, the Request Object, the DCQL query). Empty for any other
+ * error.
  */
 export function failureFindings(error: unknown, level: FindingSeverity): string {
   if (
     !(
       error instanceof OfferResolutionError ||
       error instanceof IssuanceError ||
-      error instanceof UnsupportedCredentialError
+      error instanceof UnsupportedCredentialError ||
+      error instanceof PresentationRequestError
     )
   )
     return ''
