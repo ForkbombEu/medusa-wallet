@@ -89,5 +89,5 @@ function onKey(event: KeyboardEvent) {
 </div>
 <p class="muted" id="verifier-client-id-help">
   {inputProblem ??
-    'The full client id, prefix included: x509_hash, x509_san_dns, decentralized_identifier, verifier_attestation or openid_federation. An x509_san_dns or verifier_attestation one counts only when a verifier trust anchor vouches for its certificate or attester. To trust one verifier, prefer its x509_hash to pinning its certificate.'}
+    'The full client id, prefix included: x509_hash, x509_san_dns, decentralized_identifier, verifier_attestation or openid_federation. An x509_san_dns or verifier_attestation one counts only when a verifier trust anchor vouches for its certificate or attester, or the keys of a verifier attester verify its attestation. To trust one verifier, prefer its x509_hash to pinning its certificate.'}
 </p>

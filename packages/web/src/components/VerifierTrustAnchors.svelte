@@ -36,7 +36,8 @@ function remove(index: number) {
 <h3 class="subsection-heading">Verifier trust anchors</h3>
 {#if views.length === 0}
   <Alert variant="info" title="No verifier trust anchors">
-    The wallet reports every verifier's certificate chain as not checked against anchors until you add one.
+    The wallet cannot validate a verifier's certificate chain until you add one: every x509 request carries an error
+    finding, and strict mode for trust refuses it (OpenID4VP 1.0 §5.9.3).
   </Alert>
 {:else}
   <div class="test-table-wrap">

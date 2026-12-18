@@ -184,7 +184,7 @@ describe('Settings', () => {
     const areas = within(findings).getByRole('group', { name: 'Strict mode applies to' })
     expect((within(areas).getByRole('switch', { name: 'Credential status' }) as HTMLInputElement).checked).toBe(true)
     await user.click(within(areas).getByRole('switch', { name: 'Presentation' }))
-    await user.click(within(areas).getByRole('switch', { name: 'Issuer trust' }))
+    await user.click(within(areas).getByRole('switch', { name: 'Trust (issuers and verifiers)' }))
     const level = within(findings).getByRole('radiogroup', { name: 'Findings shown' })
     expect((within(level).getByRole('radio', { name: 'Warning' }) as HTMLInputElement).checked).toBe(true)
     await user.click(within(level).getByRole('radio', { name: 'Info' }))
@@ -198,6 +198,7 @@ describe('Settings', () => {
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
+      verifierAttesters: [],
       findingsLevel: 'info',
       strict: true,
       // In the order of core's areas, whatever order they were chosen in.
@@ -384,6 +385,42 @@ describe('Settings', () => {
     expect(screen.getByText('No trusted client identifiers')).toBeTruthy()
   })
 
+  it('adds and removes verifier attesters in Settings, refusing one it cannot use, and restores none', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('No verifier attesters')).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Verifier trust' })
+    const issuer = within(section).getByLabelText('Issuer') as HTMLInputElement
+    const jwks = within(section).getByLabelText('Attester JWKS') as HTMLTextAreaElement
+    const add = within(section).getByRole('button', { name: 'Add attester' }) as HTMLButtonElement
+    await user.type(issuer, 'https://attester.example')
+    await user.click(jwks)
+    await user.paste('{ "keys": [{ "kty": "EC", "kid": "a1", "crv": "P-256", "d": "secret" }] }')
+    expect(
+      within(section).getByText('The JWKS of https://attester.example: key 0 holds private key material.'),
+    ).toBeTruthy()
+    expect(jwks.getAttribute('aria-invalid')).toBe('true')
+    expect(add.disabled).toBe(true)
+    await user.clear(jwks)
+    await user.click(jwks)
+    await user.paste('{ "keys": [{ "kty": "EC", "kid": "a1", "crv": "P-256", "x": "x", "y": "y" }] }')
+    await user.click(add)
+    expect(within(section).getByRole('cell', { name: 'https://attester.example' })).toBeTruthy()
+    expect(within(section).getByText('Key a1')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().verifierAttesters).toEqual([
+      { issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1', crv: 'P-256', x: 'x', y: 'y' }] } },
+    ])
+    await user.click(within(section).getByRole('button', { name: 'Remove https://attester.example' }))
+    expect(screen.getByText('No verifier attesters')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(screen.getByText('No verifier attesters')).toBeTruthy()
+  })
+
   it('refuses an invalid proxy URL', async () => {
     location.hash = '#/settings'
     render(App, { source: fakeSource().source })
@@ -462,7 +499,7 @@ describe('Settings', () => {
     const strict = screen.getByRole('switch', { name: 'Strict mode' }) as HTMLInputElement
     await user.click(strict)
     expect(screen.getByText(/^On: an error finding in one of the areas below refuses the flow/)).toBeTruthy()
-    const trust = screen.getByRole('switch', { name: 'Issuer trust' }) as HTMLInputElement
+    const trust = screen.getByRole('switch', { name: 'Trust (issuers and verifiers)' }) as HTMLInputElement
     await user.click(trust)
     const errors = screen.getByRole('radio', { name: 'Error' }) as HTMLInputElement
     await user.click(errors)

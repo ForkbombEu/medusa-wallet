@@ -7,6 +7,7 @@ import {
   STRICT_AREAS,
   type StrictArea,
   trustAnchorProblem,
+  type VerifierAttester,
 } from '@medusa-wallet/core'
 import { AREA_LABELS, SEVERITY_LABELS } from '../lib/findings.js'
 import { formatDateTime } from '../lib/format.js'
@@ -27,6 +28,7 @@ import Alert from './Alert.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
 import TrustAnchorKeys from './TrustAnchorKeys.svelte'
+import VerifierAttesters from './VerifierAttesters.svelte'
 import VerifierTrustAnchors from './VerifierTrustAnchors.svelte'
 import VerifierTrustedClientIds from './VerifierTrustedClientIds.svelte'
 
@@ -52,6 +54,8 @@ let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAn
 let verifierTrustAnchors = $state.raw<readonly string[]>(settings.verifierTrustAnchors)
 // svelte-ignore state_referenced_locally
 let verifierTrustedClientIds = $state.raw<readonly string[]>(settings.verifierTrustedClientIds)
+// svelte-ignore state_referenced_locally
+let verifierAttesters = $state.raw<readonly VerifierAttester[]>(settings.verifierAttesters)
 // svelte-ignore state_referenced_locally
 let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
 // svelte-ignore state_referenced_locally
@@ -107,6 +111,7 @@ function save(event: SubmitEvent) {
     trustAnchors,
     verifierTrustAnchors,
     verifierTrustedClientIds,
+    verifierAttesters,
     findingsLevel,
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
@@ -139,6 +144,7 @@ function restoreDefaults() {
   scopes = scopesText(DEFAULT_SETTINGS.scopes)
   verifierTrustAnchors = DEFAULT_SETTINGS.verifierTrustAnchors
   verifierTrustedClientIds = DEFAULT_SETTINGS.verifierTrustedClientIds
+  verifierAttesters = DEFAULT_SETTINGS.verifierAttesters
   restoreFederation()
 }
 
@@ -463,21 +469,24 @@ function onAnchorIdKey(event: KeyboardEvent) {
       <header class="section-intro">
         <div class="section-intro-heading">
           <h2 class="section-intro-title" id="verifier-trust-title">Verifier trust</h2>
-          <span class="count-chip" aria-label="{verifierTrustAnchors.length} verifier trust {verifierTrustAnchors.length === 1 ? 'anchor' : 'anchors'}, {verifierTrustedClientIds.length} trusted client {verifierTrustedClientIds.length === 1 ? 'id' : 'ids'}">{verifierTrustAnchors.length + verifierTrustedClientIds.length}</span>
+          <span class="count-chip" aria-label="{verifierTrustAnchors.length} verifier trust {verifierTrustAnchors.length === 1 ? 'anchor' : 'anchors'}, {verifierTrustedClientIds.length} trusted client {verifierTrustedClientIds.length === 1 ? 'id' : 'ids'}, {verifierAttesters.length} verifier {verifierAttesters.length === 1 ? 'attester' : 'attesters'}">{verifierTrustAnchors.length + verifierTrustedClientIds.length + verifierAttesters.length}</span>
         </div>
         <div class="section-intro-description">
           <p>
             On every presentation request the wallet checks the certificate chain the request, or its verifier
-            attestation, is signed with against these anchors, apart from issuers, and reports what it finds. A verifier
-            in an OpenID Federation is checked against the federation's anchors above. A verifier whose request
-            authenticates one of the trusted client identifiers is trusted by it (OpenID4VP 1.0 §5.9.3); an
-            x509_san_dns or verifier_attestation one counts only when an anchor vouches for its certificate or
-            attester. It refuses a verifier only in strict mode for trust.
+            attestation, is signed with against these anchors, apart from issuers, and reports what it finds; without
+            anchors an x509 request's chain cannot be validated, an error. A verifier attestation from one of the
+            verifier attesters is checked with that attester's keys instead. A verifier in an OpenID Federation is
+            checked against the federation's anchors above. A verifier whose request authenticates one of the trusted
+            client identifiers is trusted by it (OpenID4VP 1.0 §5.9.3); an x509_san_dns or verifier_attestation one
+            counts only when an anchor, or an attester's keys, vouch for its certificate or attestation. It refuses a
+            verifier only in strict mode for trust.
           </p>
         </div>
       </header>
       <VerifierTrustAnchors bind:anchors={verifierTrustAnchors} onchange={edited} />
       <VerifierTrustedClientIds bind:clientIds={verifierTrustedClientIds} onchange={edited} />
+      <VerifierAttesters bind:attesters={verifierAttesters} onchange={edited} />
     </div>
   </section>
 

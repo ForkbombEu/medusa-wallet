@@ -10,7 +10,7 @@ export const SEVERITY_LABELS: Record<FindingSeverity, string> = {
 /** How the web app names each strict area. */
 export const AREA_LABELS: Record<StrictArea, string> = {
   status: 'Credential status',
-  trust: 'Issuer trust',
+  trust: 'Trust (issuers and verifiers)',
   issuance: 'Issuance',
   presentation: 'Presentation',
 }
