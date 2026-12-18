@@ -341,6 +341,24 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     await expectValidated(session.session_id)
   })
 
+  it('prints what a request was found with before its resolution failed, then the failure', async () => {
+    const session = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      transaction_data: [{ type: 'medusa_e2e_payment', credential_ids: ['no-such-query'] }],
+    })
+
+    const inspected = await runCli([...httpFlags, 'present', 'inspect', session.deeplink], env)
+
+    expect(inspected.code).toBe(1)
+    expect(inspected.stdout).toBe('')
+    const [found, line] = inspected.stderr.split('\n')
+    // The unanchored chain was found before transaction_data naming no query failed the resolution.
+    expect(found).toBe(UNANCHORED)
+    expect(line).toMatch(
+      /^error: PresentationRequestError \[invalid_transaction_data\]: .*no-such-query \(exchanges show [\w-]+\)$/,
+    )
+  })
+
   it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
     context.skip(fcafDisabled !== undefined, fcafDisabled)
     // `--strict` turns strict mode on; the areas it covers come from the config only.
