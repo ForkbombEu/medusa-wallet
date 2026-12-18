@@ -5,9 +5,9 @@ import {
   type Exchange,
   type FindingSeverity,
   type IssuerNotification,
-  StatusCheckError,
   StrictModeError,
 } from '@medusa-wallet/core'
+import { toJson } from '../lib/errors.js'
 import { exchangesOf, issuerNotice } from '../lib/exchanges.js'
 import { claimRows, formatDateTime, formatLabel } from '../lib/format.js'
 import { links } from '../lib/route.js'
@@ -17,6 +17,7 @@ import Alert from './Alert.svelte'
 import Encoded from './Encoded.svelte'
 import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
+import JsonView from './JsonView.svelte'
 import NotifyIssuerSwitch from './NotifyIssuerSwitch.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -50,13 +51,14 @@ let withAggregation = $state(false)
 let askedAggregation = $state(false)
 /** When its verification ran: as an issuance received it, or as it was imported. */
 const checkedOn = $derived(credential?.verificationReport?.checkedOn === 'import' ? 'on import' : 'on receipt')
-/** The log of the last check, failed ones included when a request went out. */
+/** What a list whose signature or chain does not verify says at the index, in words: it establishes nothing. */
+const unverifiedName = $derived(
+  checked && !checked.established && checked.unverified ? STATUS_NAME_LABELS[checked.unverified.status] : undefined,
+)
+/** The log of the last check, one that established no status or that strict mode refused included. */
 const statusLog = $derived.by(() => {
   const exchangeId =
-    checked?.exchangeId ??
-    (statusError instanceof StatusCheckError || statusError instanceof StrictModeError
-      ? statusError.exchangeId
-      : undefined)
+    checked?.exchangeId ?? (statusError instanceof StrictModeError ? statusError.exchangeId : undefined)
   return exchangeId === undefined ? undefined : links.log('status', exchangeId)
 })
 
@@ -228,6 +230,16 @@ async function remove() {
       {#if statusError}
         <ErrorAlert error={statusError} ondismiss={() => (statusError = undefined)} />
       {/if}
+      {#if checked && !checked.established}
+        <!-- A report, not a failure: only strict mode fails a check. -->
+        <Alert variant="warning" title="No status established">
+          <span class="error-message">{checked.reason.message}</span> <span class="data">[{checked.reason.code}]</span>
+          {#if checked.reason.response !== undefined}
+            <p class="subsection-heading">Status list response</p>
+            <JsonView text={toJson(checked.reason.response)} label="Status list response" />
+          {/if}
+        </Alert>
+      {/if}
       {#if checked}
         <Findings findings={checked.findings} level={findingsLevel} title="What the check found" />
       {/if}
@@ -258,12 +270,23 @@ async function remove() {
               <dt>Status</dt>
               <dd>{STATUS_NAME_LABELS[checked.status]} <span class="data">{formatStatusValue(checked.value)}</span></dd>
             </div>
+          {:else if checked}
+            <div>
+              <dt>Status</dt>
+              <dd>
+                Not established{#if checked.unverified}; the list, unverified, says {unverifiedName}
+                  <span class="data">{formatStatusValue(checked.unverified.value)}</span>{/if}
+              </dd>
+            </div>
           {/if}
           <div><dt>Status list</dt><dd class="data cell-wrap">{credential.statusList.uri}</dd></div>
           <div><dt>Index</dt><dd class="data">{credential.statusList.idx}</dd></div>
           {#if checked}
             {#if checked.signer}
-              <div><dt>Signed by</dt><dd class="data cell-wrap">{signerName(checked.signer)}</dd></div>
+              <div>
+                <dt>{checked.established ? 'Signed by' : 'Signed by, as the list says'}</dt>
+                <dd class="data cell-wrap">{signerName(checked.signer)}</dd>
+              </div>
             {/if}
             {#if checked.established}
               <div><dt>Issuer's key</dt><dd>{checked.signerLinkedToIssuer ? 'Yes' : 'No'}</dd></div>
