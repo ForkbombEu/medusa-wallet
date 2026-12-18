@@ -16,6 +16,7 @@ import {
 import { toJson } from '../lib/errors.js'
 import { type ClaimRow, flattenClaims, formatDate } from '../lib/format.js'
 import {
+  attesterKeyLabel,
   buildChoice,
   candidateLabel,
   claimAt,
@@ -380,6 +381,9 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
         {/if}
         {#if verifier.signer?.attestation}
           <div><dt>Attested by</dt><dd class="data cell-wrap">{verifier.signer.attestation.iss ?? 'No iss'}</dd></div>
+          {#if verifier.signer.attestation.attesterKey}
+            <div><dt>Attester key</dt><dd class="data cell-wrap">{attesterKeyLabel(verifier.signer.attestation.attesterKey)}</dd></div>
+          {/if}
           {#if verifier.signer.attestation.expiresAt}
             <div><dt>Attestation expires</dt><dd class="data">{formatDate(new Date(verifier.signer.attestation.expiresAt))}</dd></div>
           {/if}

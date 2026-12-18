@@ -36,8 +36,9 @@ function remove(iss: string) {
 <h3 class="subsection-heading">Verifier attesters</h3>
 {#if attesters.length === 0}
   <Alert variant="info" title="No verifier attesters">
-    A Verifier Attestation is trusted only through the anchors, when it carries a certificate chain. Add an attester's
-    keys to verify the attestations it issues, whatever key material they carry.
+    A Verifier Attestation is trusted only through the anchors, when it carries a certificate chain. One that names its
+    key by kid alone is checked with the keys its attester publishes at its iss followed by /jwks.json, which never
+    makes the attester trusted. Add an attester's keys to trust the attestations it issues.
   </Alert>
 {:else}
   <div class="test-table-wrap">
@@ -93,7 +94,7 @@ function remove(iss: string) {
 </label>
 <p class="muted" id="attester-help">
   {inputProblem ??
-    "The iss of its attestations and its public keys, from the attester's operator (capture-wallet publishes them at <iss>/jwks.json). The wallet fetches none itself: OpenID4VP 1.0 §12 leaves how the key is obtained out of scope."}
+    "The iss of its attestations and its public keys, from the attester's operator (capture-wallet publishes them at <iss>/jwks.json). OpenID4VP 1.0 §12 leaves how the key is obtained out of scope: the wallet fetches an unconfigured attester's keys from <iss>/jwks.json to check its signature, but trusts only the keys added here."}
 </p>
 <div class="action-row">
   <button class="btn btn-lg btn-outline" type="button" disabled={!candidate} onclick={add}>Add attester</button>
