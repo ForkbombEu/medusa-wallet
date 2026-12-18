@@ -119,6 +119,8 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 **Federation**: your OpenID Federation. **Check issuer trust** turns the report on or off; **Trust anchors** lists the anchors with their pinned keys and thumbprints, by default `https://federation.credimi.io`. Remove an anchor, add one by its entity identifier and JWKS (pasted, or fetched with **Fetch keys** for you to check), or **Restore default**.
 
+**Issuer trust**: the CA certificates you expect issuers to chain to, none by default. Every credential is verified against its own chain and received either way; one whose chain reaches none of them gets a warning. Paste a certificate (PEM or base64 DER) and press **Add certificate**; remove one with **Remove**.
+
 **Verifier trust**: the certificates verifiers are trusted through, apart from issuers, none by default. Paste a CA certificate (PEM or base64 DER) and press **Add certificate**; remove one with **Remove**. **Trusted client identifiers** trusts a verifier by its client id instead (OpenID4VP 1.0 §5.9.3), none by default: type one, prefix included (`x509_hash:…`, `x509_san_dns:…`), and press **Add client id**. **Save** stores it all in this browser.
 
 ## CLI examples

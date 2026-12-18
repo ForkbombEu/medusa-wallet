@@ -14,13 +14,15 @@ import { describeError, describeExchangeError, toJson } from '../src/lib/errors.
 import { flattenClaims, formatDate, formatDateTime, formatLabel, imageType } from '../src/lib/format.js'
 import { links, parseRoute } from '../src/lib/route.js'
 import {
+  certificateAnchorInputProblem,
+  certificateAnchorView,
   DEFAULT_PROXY_URL,
   DEFAULT_SETTINGS,
   isDefaultFederation,
   loadSettings,
+  parseCertificateAnchor,
   parseScopes,
   parseTrustAnchor,
-  parseVerifierTrustAnchor,
   parseVerifierTrustedClientId,
   proxyUrlProblem,
   SETTINGS_KEY,
@@ -28,9 +30,7 @@ import {
   scopesProblem,
   scopesText,
   trustAnchorInputProblem,
-  verifierAnchorView,
   verifierAttesterInputProblem,
-  verifierTrustAnchorInputProblem,
   verifierTrustedClientIdInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
@@ -61,6 +61,7 @@ describe('settings', () => {
       allowInsecureHttp: false,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      issuerTrustAnchors: [],
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
       verifierAttesters: [],
@@ -70,6 +71,7 @@ describe('settings', () => {
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
       scopes: {},
     })
+    expect(DEFAULT_SETTINGS.issuerTrustAnchors).toEqual(defaults.issuer.trustAnchors)
     expect(DEFAULT_SETTINGS.verifierTrustAnchors).toEqual(defaults.verifier.trustAnchors)
     expect(DEFAULT_SETTINGS.verifierTrustedClientIds).toEqual(defaults.verifier.trustedClientIds)
     expect(DEFAULT_SETTINGS.verifierAttesters).toEqual(defaults.verifier.attesters)
@@ -91,6 +93,7 @@ describe('settings', () => {
       allowInsecureHttp: true,
       federation: false,
       trustAnchors: [anchor],
+      issuerTrustAnchors: [selfSignedCertificate('CN issuer')],
       verifierTrustAnchors: [selfSignedCertificate()],
       verifierTrustedClientIds: ['x509_san_dns:verifier.example'],
       verifierAttesters: [{ issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1' }] } }],
@@ -178,18 +181,24 @@ describe('settings', () => {
     expect(loadSettings(memoryStorage({ [SETTINGS_KEY]: stored }))).toEqual(DEFAULT_SETTINGS)
   })
 
-  it('reads verifier trust anchors PEM or base64 DER, refusing what is no certificate or already there', () => {
-    const der = selfSignedCertificate('CN check')
-    const pem = `-----BEGIN CERTIFICATE-----\n${der.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----`
-    expect(parseVerifierTrustAnchor(`  ${pem}\n`)).toBe(pem)
-    expect(parseVerifierTrustAnchor(der)).toBe(der)
-    expect(verifierAnchorView(pem).summary?.subject).toContain('CN check')
-    expect(verifierTrustAnchorInputProblem('')).toBe("Paste the anchor's certificate, PEM or base64 DER.")
-    expect(verifierTrustAnchorInputProblem('not a certificate!')).toBe('Paste a certificate, PEM or base64 DER.')
-    expect(verifierTrustAnchorInputProblem('AAAA')).toMatch(/^Not a PEM or base64 DER certificate/)
-    expect(verifierTrustAnchorInputProblem(pem, [der])).toBe('This certificate is a verifier trust anchor already.')
-    expect(verifierAnchorView('AAAA')).toEqual({ anchor: 'AAAA' })
-  })
+  it.each([
+    ['verifier', 'a verifier'],
+    ['issuer', 'an issuer'],
+  ] as const)(
+    'reads %s trust anchors PEM or base64 DER, refusing what is no certificate or already there',
+    (party, an) => {
+      const der = selfSignedCertificate('CN check')
+      const pem = `-----BEGIN CERTIFICATE-----\n${der.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----`
+      expect(parseCertificateAnchor(party, `  ${pem}\n`)).toBe(pem)
+      expect(parseCertificateAnchor(party, der)).toBe(der)
+      expect(certificateAnchorView(pem).summary?.subject).toContain('CN check')
+      expect(certificateAnchorInputProblem(party, '')).toBe("Paste the anchor's certificate, PEM or base64 DER.")
+      expect(certificateAnchorInputProblem(party, 'not a certificate!')).toBe('Paste a certificate, PEM or base64 DER.')
+      expect(certificateAnchorInputProblem(party, 'AAAA')).toMatch(/^Not a PEM or base64 DER certificate/)
+      expect(certificateAnchorInputProblem(party, pem, [der])).toBe(`This certificate is ${an} trust anchor already.`)
+      expect(certificateAnchorView('AAAA')).toEqual({ anchor: 'AAAA' })
+    },
+  )
 
   it('reads a verifier trusted client id, refusing one medusa cannot trust or already there', () => {
     expect(parseVerifierTrustedClientId('  x509_san_dns:verifier.example \n')).toBe('x509_san_dns:verifier.example')
@@ -237,6 +246,11 @@ describe('settings', () => {
     expect(loadSettings(storage).verifierTrustedClientIds).toEqual([])
   })
 
+  it('falls back to no issuer trust anchors when a stored one is no certificate', () => {
+    const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ issuerTrustAnchors: ['AAAA'] }) })
+    expect(loadSettings(storage).issuerTrustAnchors).toEqual([])
+  })
+
   it('falls back to no verifier trust anchors when a stored one is no certificate', () => {
     const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustAnchors: ['AAAA'] }) })
     expect(loadSettings(storage).verifierTrustAnchors).toEqual([])
@@ -249,6 +263,7 @@ describe('settings', () => {
         allowInsecureHttp: 'yes',
         federation: 'no',
         trustAnchors: {},
+        issuerTrustAnchors: 'none',
         verifierTrustAnchors: 'none',
         verifierTrustedClientIds: 'none',
         verifierAttesters: 'none',
