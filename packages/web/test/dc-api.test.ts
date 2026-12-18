@@ -1,6 +1,7 @@
 import {
   type DcApiInspection,
   NoMatchingCredentialError,
+  PresentationRequestError,
   StrictModeError,
   UnsupportedPresentationRequestError,
 } from '@medusa-wallet/core'
@@ -121,5 +122,21 @@ describe('Verify, Digital Credentials API inspect', () => {
 
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toContain('dc-2')
+  })
+
+  it('shows what the request was found with before inspecting it failed', async () => {
+    const { stub } = setup()
+    const failure = new PresentationRequestError('not a DC API response mode', 'invalid_request', {
+      exchangeId: 'dc-2',
+    })
+    failure.findings = [finding({ code: 'vp.dc_api.response_mode', severity: 'error', message: 'direct_post' })]
+    stub.inspectDcApi.mockRejectedValue(failure)
+    const user = await fill()
+
+    await user.click(inspectButton())
+
+    await screen.findByRole('alert')
+    const found = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
+    expect(found.textContent).toContain('vp.dc_api.response_mode')
   })
 })
