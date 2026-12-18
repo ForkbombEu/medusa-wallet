@@ -5,6 +5,7 @@ import {
   type FindingSeverity,
   isFindingSeverity,
   isStrictArea,
+  issuerTrustAnchorProblem,
   STRICT_AREAS,
   type StrictArea,
   trustAnchorProblem,
@@ -20,6 +21,7 @@ import {
  * ```json
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
+ *   "issuer": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"] },
  *   "verifier": {
  *     "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"],
  *     "trustedClientIds": ["x509_san_dns:…"],
@@ -43,6 +45,14 @@ export interface Config {
     enabled: boolean
     /** The trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
     trustAnchors: FederationTrustAnchor[]
+  }
+  issuer: {
+    /**
+     * The issuer X.509 trust anchors (PEM or base64 DER; core `trust: { certificates }`): each received credential's
+     * chain is reported as reaching one of them or not, a warning when it reaches none. Report only: the credential is
+     * verified against its own chain and stored either way. None by default: nothing is reported.
+     */
+    trustAnchors: string[]
   }
   verifier: {
     /**
@@ -119,6 +129,20 @@ function federationSection(
     if (problem) throw new ConfigError(`"federation.trustAnchors[${index}]": ${problem}`)
   }
   return { enabled, trustAnchors: trustAnchors as FederationTrustAnchor[] }
+}
+
+function issuerSection(value: unknown): Config['issuer'] {
+  if (!isObject(value)) throw new ConfigError('"issuer" must be an object')
+  onlyKeys(value, ['trustAnchors'], '"issuer"')
+  const { trustAnchors } = value
+  if (!Array.isArray(trustAnchors) || !trustAnchors.every((anchor) => typeof anchor === 'string')) {
+    throw new ConfigError('"issuer.trustAnchors" must be an array of PEM or base64 DER certificates')
+  }
+  for (const [index, anchor] of trustAnchors.entries()) {
+    const problem = issuerTrustAnchorProblem(anchor)
+    if (problem) throw new ConfigError(`"issuer.trustAnchors[${index}]": ${problem}`)
+  }
+  return { trustAnchors }
 }
 
 function verifierSection(value: unknown): Config['verifier'] {
@@ -222,11 +246,13 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
       '"status" is no longer a setting: status enforcement is strict mode for the area "status", e.g. "strict": { "enabled": true, "areas": ["status"] }',
     )
   }
-  onlyKeys(value, ['federation', 'verifier', 'web', 'findings', 'strict', 'presentation'], 'the config')
+  onlyKeys(value, ['federation', 'issuer', 'verifier', 'web', 'findings', 'strict', 'presentation'], 'the config')
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
+  // Older config files have no "issuer": no anchors.
+  const issuer = value.issuer === undefined ? (base?.issuer ?? { trustAnchors: [] }) : issuerSection(value.issuer)
   // Older config files have no "verifier": no anchors, no trusted client ids, no attesters.
   const verifier =
     value.verifier === undefined
@@ -242,7 +268,7 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.presentation === undefined
       ? (base?.presentation ?? presentationSection({}))
       : presentationSection(value.presentation)
-  return { federation, verifier, web, findings, strict, presentation }
+  return { federation, issuer, verifier, web, findings, strict, presentation }
 }
 
 /** The defaults, from `@medusa-wallet/config`: the Credimi test federation, checked. */

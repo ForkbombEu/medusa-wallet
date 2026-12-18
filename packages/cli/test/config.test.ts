@@ -43,6 +43,18 @@ describe('config', () => {
     })
     // No verifier trust anchors: x509 chains are reported as not validated. No trusted client ids, no attesters.
     expect(DEFAULT_CONFIG.verifier).toEqual({ trustAnchors: [], trustedClientIds: [], attesters: [] })
+    // No issuer trust anchors: received credentials are not reported against any.
+    expect(DEFAULT_CONFIG.issuer).toEqual({ trustAnchors: [] })
+  })
+
+  it('reads issuer trust anchors, and keeps none for a file written before they existed', () => {
+    const certificate = selfSignedCertificate()
+    expect(parseConfig({ issuer: { trustAnchors: [certificate] } }, DEFAULT_CONFIG)).toEqual({
+      ...DEFAULT_CONFIG,
+      issuer: { trustAnchors: [certificate] },
+    })
+    const { issuer: _, ...older } = DEFAULT_CONFIG
+    expect(parseConfig(older, undefined).issuer).toEqual({ trustAnchors: [] })
   })
 
   it('reads verifier trust anchors, and keeps none for a file written before they existed', () => {
@@ -94,6 +106,7 @@ describe('config', () => {
     expect(parseConfig({}, DEFAULT_CONFIG)).toEqual(DEFAULT_CONFIG)
     expect(parseConfig({ federation: { trustAnchors: [anchor] } }, DEFAULT_CONFIG)).toEqual({
       federation: { enabled: true, trustAnchors: [anchor] },
+      issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
@@ -121,6 +134,10 @@ describe('config', () => {
     [{ verifier: { trustAnchors: 'x' } }, '"verifier.trustAnchors" must be an array of PEM or base64 DER certificates'],
     [{ verifier: { trustAnchors: ['nope'] } }, '"verifier.trustAnchors[0]": not a PEM or base64 DER certificate'],
     [{ verifier: { anchors: [] } }, '"verifier" has an unknown setting "anchors"'],
+    [{ issuer: [] }, '"issuer" must be an object'],
+    [{ issuer: {} }, '"issuer.trustAnchors" must be an array of PEM or base64 DER certificates'],
+    [{ issuer: { trustAnchors: ['nope'] } }, '"issuer.trustAnchors[0]": not a PEM or base64 DER certificate'],
+    [{ issuer: { trustAnchors: [], anchors: [] } }, '"issuer" has an unknown setting "anchors"'],
     [
       { verifier: { trustAnchors: [], trustedClientIds: 'x' } },
       '"verifier.trustedClientIds" must be an array of client ids',
@@ -243,6 +260,7 @@ describe('config file', () => {
     await writeFile(envFile, JSON.stringify(config([other])))
     const parsed = (trustAnchors: unknown[]) => ({
       federation: { enabled: true, trustAnchors },
+      issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
@@ -276,6 +294,7 @@ describe('config file', () => {
     const { config } = await loadConfig(io({ MEDUSA_WALLET_DIR: dir }), { configFile: file })
     expect(config).toEqual({
       federation: { enabled: true, trustAnchors: [anchor] },
+      issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
@@ -320,6 +339,15 @@ describe('config file', () => {
 
   it('opens the wallet with a config file that turns the check off', async () => {
     await writeFile(file, JSON.stringify({ federation: { enabled: false, trustAnchors: [] } }))
+    expect(await runCli(['--config-file', file, 'credentials', 'list'], env)).toEqual({
+      code: 0,
+      stdout: '[]\n',
+      stderr: `config: ${file}\n`,
+    })
+  })
+
+  it('opens the wallet with issuer trust anchors from the config file', async () => {
+    await writeFile(file, JSON.stringify({ issuer: { trustAnchors: [selfSignedCertificate()] } }))
     expect(await runCli(['--config-file', file, 'credentials', 'list'], env)).toEqual({
       code: 0,
       stdout: '[]\n',
