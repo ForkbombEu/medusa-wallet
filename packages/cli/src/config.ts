@@ -8,6 +8,8 @@ import {
   STRICT_AREAS,
   type StrictArea,
   trustAnchorProblem,
+  type VerifierAttester,
+  verifierAttesterProblem,
   verifierTrustAnchorProblem,
   verifierTrustedClientIdProblem,
 } from '@medusa-wallet/core'
@@ -18,7 +20,11 @@ import {
  * ```json
  * {
  *   "federation": { "enabled": true, "trustAnchors": [{ "entityId": "https://…", "jwks": { "keys": [ … ] } }] },
- *   "verifier": { "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"], "trustedClientIds": ["x509_san_dns:…"] },
+ *   "verifier": {
+ *     "trustAnchors": ["-----BEGIN CERTIFICATE-----\n…"],
+ *     "trustedClientIds": ["x509_san_dns:…"],
+ *     "attesters": [{ "issuer": "https://…", "jwks": { "keys": [ … ] } }]
+ *   },
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
  *   "strict": { "enabled": false, "areas": ["status"] },
@@ -50,6 +56,11 @@ export interface Config {
      * `verifier_attestation` one only when a verifier trust anchor vouches for its certificate or attester). Report only.
      */
     trustedClientIds: string[]
+    /**
+     * The Verifier Attestation issuers trusted by their keys (core `verifierAttesters`, OpenID4VP 1.0 §12): each an
+     * `issuer`, the attestation's `iss`, and a JWKS of its public keys. Report only.
+     */
+    attesters: VerifierAttester[]
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
@@ -112,9 +123,9 @@ function federationSection(
 
 function verifierSection(value: unknown): Config['verifier'] {
   if (!isObject(value)) throw new ConfigError('"verifier" must be an object')
-  onlyKeys(value, ['trustAnchors', 'trustedClientIds'], '"verifier"')
-  // Files written before trusted client ids existed have none.
-  const { trustAnchors, trustedClientIds = [] } = value
+  onlyKeys(value, ['trustAnchors', 'trustedClientIds', 'attesters'], '"verifier"')
+  // Files written before trusted client ids or attesters existed have none.
+  const { trustAnchors, trustedClientIds = [], attesters = [] } = value
   if (!Array.isArray(trustAnchors) || !trustAnchors.every((anchor) => typeof anchor === 'string')) {
     throw new ConfigError('"verifier.trustAnchors" must be an array of PEM or base64 DER certificates')
   }
@@ -129,7 +140,16 @@ function verifierSection(value: unknown): Config['verifier'] {
     const problem = verifierTrustedClientIdProblem(clientId)
     if (problem) throw new ConfigError(`"verifier.trustedClientIds[${index}]": ${problem}`)
   }
-  return { trustAnchors, trustedClientIds }
+  if (!Array.isArray(attesters)) throw new ConfigError('"verifier.attesters" must be an array of attesters')
+  const issuers = new Set<string>()
+  for (const [index, attester] of attesters.entries()) {
+    const problem = verifierAttesterProblem(attester)
+    if (problem) throw new ConfigError(`"verifier.attesters[${index}]": ${problem}`)
+    const { issuer } = attester as VerifierAttester
+    if (issuers.has(issuer)) throw new ConfigError(`"verifier.attesters[${index}]": ${issuer} is listed twice`)
+    issuers.add(issuer)
+  }
+  return { trustAnchors, trustedClientIds, attesters: attesters as VerifierAttester[] }
 }
 
 function webSection(value: unknown): Config['web'] {
@@ -207,10 +227,10 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
   if (!federation) throw new ConfigError('the config has no "federation"')
-  // Older config files have no "verifier": no anchors, no trusted client ids.
+  // Older config files have no "verifier": no anchors, no trusted client ids, no attesters.
   const verifier =
     value.verifier === undefined
-      ? (base?.verifier ?? { trustAnchors: [], trustedClientIds: [] })
+      ? (base?.verifier ?? { trustAnchors: [], trustedClientIds: [], attesters: [] })
       : verifierSection(value.verifier)
   const findings = value.findings === undefined ? base?.findings : findingsSection(value.findings)
   const strict = value.strict === undefined ? base?.strict : strictSection(value.strict)

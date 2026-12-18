@@ -344,4 +344,40 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     })
     expect(walletError(await getPresentationSession(session.session_id))).toBe('invalid_request_object')
   })
+
+  it("presents a verifier_attestation request in strict mode for trust, its attester's keys in the config", async () => {
+    await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    const options = {
+      dcql_query: SD_JWT_PID_DCQL,
+      response_mode: 'direct_post.jwt',
+      request_delivery: 'by_reference',
+      client_id_scheme: 'verifier_attestation',
+    } as const
+    // The attester's iss, read from an attestation: capture-wallet publishes its keys at <iss>/jwks.json.
+    const probe = await createPresentationSession(options)
+    const inspected = await runCli([...httpFlags, 'present', 'inspect', probe.deeplink], env)
+    expect(inspected.code).toBe(0)
+    const iss = (JSON.parse(inspected.stdout) as { verifier: { signer: { attestation: { iss: string } } } }).verifier
+      .signer.attestation.iss
+    const jwks = await (await fetch(`${iss}/jwks.json`)).json()
+    const config = join(dir, 'config.json')
+    await writeFile(
+      config,
+      JSON.stringify({
+        verifier: { trustAnchors: [], attesters: [{ issuer: iss, jwks }] },
+        strict: { enabled: false, areas: ['trust'] },
+      }),
+    )
+    const session = await createPresentationSession(options)
+
+    const presented = await runCli([...httpFlags, '--strict', 'present', session.deeplink], env)
+
+    expect(presented.code).toBe(0)
+    const [configLine, verifierLine] = presented.stderr.split('\n')
+    expect(configLine).toBe(`config: ${config}`)
+    expect(verifierLine).toMatch(/^verifier: verifier_attestation:\S+ \(verifier_attestation, attested by /)
+    expect(verifierLine).toContain(`attested by ${iss}): trusted via ${iss}`)
+    expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
+    await expectValidated(session.session_id)
+  })
 })
