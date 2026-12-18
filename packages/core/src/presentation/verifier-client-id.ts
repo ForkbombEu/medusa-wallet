@@ -16,8 +16,8 @@ import { trustFinding } from './verifier-x509.js'
  * (`verifier-binding.ts`, `UNAUTHENTICATED`): a listed client id never trusts it (`UNBOUND`).
  *
  * `x509_san_dns` and `verifier_attestation` bind the client id through a certificate or an attestation anyone can
- * issue, so they authenticate it only when a verifier trust anchor vouches for that certificate or attester (the
- * anchors' verdict is `trusted`, `ANCHORED`). Otherwise trust is left as it is and the warning
+ * issue, so they authenticate it only when a verifier trust anchor, or for an attestation a configured attester key,
+ * vouches for that certificate or attester (the verdict is `trusted`, `ANCHORED`). Otherwise trust is left as it is and the warning
  * `trust.verifier.client_id_not_authenticated` says why. `x509_hash` (the certificate's hash), `decentralized_identifier`
  * (the DID's key) and `openid_federation` (the Entity Configuration at the entity id) authenticate it on their own.
  */
@@ -96,8 +96,11 @@ export function applyTrustedClientIds(
 ): VerifierCheck {
   if (!signed || !trustedClientIds.has(clientId)) return check
   if (check.findings.some(({ code }) => UNBOUND.has(code))) return check
-  const naming = ANCHORED[clientId.slice(0, clientId.indexOf(':'))]
+  const prefix = clientId.slice(0, clientId.indexOf(':'))
+  const naming = ANCHORED[prefix]
   if (naming && check.trust.status !== 'trusted') {
+    const vouchers =
+      prefix === 'verifier_attestation' ? 'verifier trust anchor or configured attester key' : 'verifier trust anchor'
     return {
       ...check,
       findings: [
@@ -106,7 +109,7 @@ export function applyTrustedClientIds(
           'trust.verifier',
           'client_id_not_authenticated',
           'warning',
-          `the client id ${clientId} is in the trusted list, but no verifier trust anchor vouches for ${naming} that names it, so the client id is not authenticated`,
+          `the client id ${clientId} is in the trusted list, but no ${vouchers} vouches for ${naming} that names it, so the client id is not authenticated`,
           SPEC,
         ),
       ],

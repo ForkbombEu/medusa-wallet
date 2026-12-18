@@ -134,6 +134,9 @@ function parseFormValue(value: string): unknown {
   }
 }
 
+/** A public JWK, as the verifier's keys are listed. */
+type PublicJwk = { kty: string; [parameter: string]: unknown }
+
 /**
  * An OpenID4VP 1.0 verifier for tests, answering through a fake fetch: it makes DCQL authorization requests plain, by
  * value or by reference (its Request Objects signed by an X.509 certificate with `verifier.medusa.test` in its
@@ -332,9 +335,14 @@ export class FakeVerifier {
     return this.root.toString('base64')
   }
 
+  /** The public key of the attester that issues the verifier's Verifier Attestations, as a JWK without `kid`. */
+  get attesterPublicJwk(): PublicJwk {
+    return { ...(this.attester.publicJwk.toJson() as PublicJwk) }
+  }
+
   /** The public key the verifier signs its requests with (`kid` `verifier-sig`), as its federation metadata lists it. */
-  get signingPublicJwk(): Record<string, unknown> {
-    return { ...this.signingJwk }
+  get signingPublicJwk(): PublicJwk {
+    return { ...(this.signingJwk as PublicJwk) }
   }
 
   /** The public key the verifier decrypts `direct_post.jwt` responses with. */

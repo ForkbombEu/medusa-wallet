@@ -3,6 +3,7 @@ import { type DecodedJws, decodeJws } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
 import { signerCertificate } from './trust.js'
 import type { VerifierAttestationSummary, VerifierTrust } from './types.js'
+import { attesterKeys, type VerifierAttesterJwk } from './verifier-attesters.js'
 import { signatureInvalid } from './verifier-binding.js'
 import { checkX509Chain, trustFinding } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
@@ -14,6 +15,12 @@ import { verifyWithJwk } from './verify-jws.js'
  * without an attestation (`trust.verifier_attestation.missing`), with one that is not a JWT (`.malformed`) or has no
  * `cnf` key (`.cnf_missing`), or not signed by that key (`trust.verifier.signature_invalid`) is unauthenticated, an
  * error. Everything else about the attestation is a finding of area `trust`, code `trust.verifier_attestation.*`.
+ *
+ * Trust in the attestation's issuer comes from a key configured for its `iss` (`verifier-attesters.ts`), else from its
+ * `x5c` chain reaching a verifier trust anchor. §12 leaves how the issuer's key is obtained out of scope, so a header
+ * that names its key by `kid` alone is allowed (`trust.verifier_attestation.key_not_in_header`, info); without a key
+ * configured for its issuer such an attestation cannot be verified, and §5.9.3 has the wallet validate its signature
+ * (`trust.verifier_attestation.unverifiable`, an error).
  */
 
 export const VERIFIER_ATTESTATION_TYPE = 'verifier-attestation+jwt'
@@ -45,21 +52,61 @@ export interface AttestedRequestOptions {
   /** The client id without its prefix. */
   clientIdentifier: string
   anchors: readonly X509Certificate[]
+  /** The Verifier Attestation issuers configured by their keys, by `iss` (`readVerifierAttesters`). */
+  attesters: ReadonlyMap<string, readonly VerifierAttesterJwk[]>
   now?: Date
 }
 
-/** The attestation's own signature and its issuer's chain: what makes `iss` someone the wallet trusts. */
+/**
+ * The attestation's own signature and what makes `iss` someone the wallet trusts: a key configured for that issuer,
+ * else its `x5c` chain.
+ */
 async function attestationSignature(
   agentContext: AgentContext,
   attestation: DecodedJws,
   compact: string,
-  anchors: readonly X509Certificate[],
+  trusted: { anchors: readonly X509Certificate[]; attesters: ReadonlyMap<string, readonly VerifierAttesterJwk[]> },
   now: Date,
   findings: Finding[],
 ): Promise<{ trust: VerifierTrust; chain?: VerifierAttestationSummary['chain'] }> {
   const checkedAt = now.toISOString()
+  const { anchors } = trusted
   const { header } = attestation
+  const iss = typeof attestation.payload.iss === 'string' ? attestation.payload.iss : undefined
   const x5c = Array.isArray(header.x5c) ? header.x5c.filter((item): item is string => typeof item === 'string') : []
+  if (x5c.length === 0 && !isObject(header.jwk)) {
+    const named = typeof header.kid === 'string' ? `names its key by kid ${header.kid} alone` : 'names no key'
+    findings.push(
+      trustFinding(
+        PREFIX,
+        'key_not_in_header',
+        'info',
+        `the Verifier Attestation header carries no x5c or jwk and ${named}: OpenID4VP leaves how the issuer's key is obtained out of scope`,
+        SPEC,
+      ),
+    )
+  }
+  const configured = iss === undefined ? undefined : trusted.attesters.get(iss)
+  if (configured) {
+    for (const key of attesterKeys(configured, header.kid)) {
+      if (await verifyWithJwk(agentContext, compact, key)) {
+        const which = typeof key.kid === 'string' ? `the key ${key.kid}` : 'a key'
+        findings.push(
+          trustFinding(
+            PREFIX,
+            'trusted',
+            'info',
+            `the Verifier Attestation is signed by ${which} configured for its issuer ${iss}`,
+            BINDING_SPEC,
+          ),
+        )
+        return { trust: { status: 'trusted', anchor: iss as string, checkedAt } }
+      }
+    }
+    const reason = `the Verifier Attestation signature does not verify with any key configured for its issuer ${iss}`
+    findings.push(trustFinding(PREFIX, 'signature_invalid', 'error', reason, BINDING_SPEC))
+    return { trust: { status: 'invalid', reason, checkedAt } }
+  }
   if (x5c.length > 0) {
     let chain: VerifierAttestationSummary['chain']
     let leafJwk: Record<string, unknown>
@@ -81,6 +128,8 @@ async function attestationSignature(
       what: 'the Verifier Attestation',
       anchors,
       now,
+      // The error is issuer_not_checked, below.
+      unanchored: 'info',
     })
     findings.push(...checked.findings)
     if (anchors.length === 0) {
@@ -90,7 +139,7 @@ async function attestationSignature(
           PREFIX,
           'issuer_not_checked',
           'error',
-          `the Verifier Attestation issuer ${String(attestation.payload.iss)} was not checked: no verifier trust anchors configured, so trust in it cannot be established`,
+          `the Verifier Attestation issuer ${String(attestation.payload.iss)} was not checked: no verifier trust anchors configured and no keys configured for it, so trust in it cannot be established`,
           BINDING_SPEC,
         ),
       )
@@ -117,7 +166,7 @@ async function attestationSignature(
     )
     return { trust: verified ? { status: 'unknown', reason, checkedAt } : { status: 'invalid', reason, checkedAt } }
   }
-  const reason = 'the Verifier Attestation header carries no x5c or jwk to verify it with'
+  const reason = `the Verifier Attestation header carries no x5c or jwk to verify it with, and no keys are configured for its issuer ${String(iss)}`
   findings.push(trustFinding(PREFIX, 'unverifiable', 'error', reason, BINDING_SPEC))
   return { trust: { status: 'unknown', reason, checkedAt } }
 }
@@ -129,7 +178,7 @@ async function attestationSignature(
  */
 export async function checkAttestedRequest(
   agentContext: AgentContext,
-  { compact, header, payload, clientIdentifier, anchors, now = new Date() }: AttestedRequestOptions,
+  { compact, header, payload, clientIdentifier, anchors, attesters, now = new Date() }: AttestedRequestOptions,
 ): Promise<AttestedRequestCheck> {
   const findings: Finding[] = []
   const finding = (code: string, severity: Finding['severity'], message: string, spec = SPEC) =>
@@ -221,7 +270,7 @@ export async function checkAttestedRequest(
     }
   }
 
-  const signature = await attestationSignature(agentContext, attestation, jwt, anchors, now, findings)
+  const signature = await attestationSignature(agentContext, attestation, jwt, { anchors, attesters }, now, findings)
   return {
     ...(publicJwk && { publicJwk }),
     attestation: {

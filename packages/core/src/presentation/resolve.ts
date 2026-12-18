@@ -20,6 +20,7 @@ import { checkRequestObject, type RequestObject, readRequestObject } from './req
 import { signerCertificate } from './trust.js'
 import type { PresentationRequestSigner, VerifierClientIdPrefix, VerifierTrust } from './types.js'
 import { checkAttestedRequest } from './verifier-attestation.js'
+import type { VerifierAttesterJwk } from './verifier-attesters.js'
 import {
   didBinding,
   redirectUriBinding,
@@ -74,6 +75,8 @@ export interface VerifierTrustOptions {
   anchors: readonly X509Certificate[]
   /** The verifier trusted client ids, read (`readVerifierTrustedClientIds`). */
   trustedClientIds: ReadonlySet<string>
+  /** The Verifier Attestation issuers configured by their keys, read (`readVerifierAttesters`). */
+  attesters: ReadonlyMap<string, readonly VerifierAttesterJwk[]>
   /** The wallet's federation trust anchors and fetch. */
   federation: VerifierFederationOptions
 }
@@ -212,7 +215,7 @@ interface VerifierCheckOptions {
 async function checkVerifier(
   agentContext: AgentContext,
   callbacks: Callbacks,
-  { prefix, identifier, payload, requestObject, trust: { anchors, federation } }: VerifierCheckOptions,
+  { prefix, identifier, payload, requestObject, trust: { anchors, attesters, federation } }: VerifierCheckOptions,
 ): Promise<VerifierCheck> {
   const checkedAt = new Date().toISOString()
   const findings: Finding[] = []
@@ -265,6 +268,7 @@ async function checkVerifier(
       payload,
       clientIdentifier: identifier,
       anchors,
+      attesters,
     })
     return {
       trust: result.trust,

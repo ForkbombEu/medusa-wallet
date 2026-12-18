@@ -160,6 +160,11 @@ export {
   type VerifierResponse,
   type VerifierTrust,
 } from './presentation/types.js'
+export {
+  type VerifierAttester,
+  type VerifierAttesterJwk,
+  verifierAttesterProblem,
+} from './presentation/verifier-attesters.js'
 export { verifierTrustedClientIdProblem } from './presentation/verifier-client-id.js'
 export { verifierTrustAnchorProblem } from './presentation/verifier-x509.js'
 export { openWallet, type Wallet, type WalletOptions } from './wallet.js'

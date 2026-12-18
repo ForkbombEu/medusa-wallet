@@ -17,13 +17,18 @@ import { runCli } from './support/run-cli.js'
 
 const MDOC_NAMESPACE = 'eu.europa.ec.eudi.pid.1'
 
-// stderr holds the verifier line alone: no warning, no error.
-const ONLY_VERIFIER_NOTE = /^verifier: x509_hash:\S+ \(x509_hash\): [^\n]+\n$/
-// An encrypted answer to capture-wallet: the verifier line, then the HAIP 1.0 report, every rule that applies met: 13
-// for a presentation, 12 for an Error Response, which leaves out holder binding.
+// No verifier trust anchors are configured, so the chain of every x509_hash request cannot be validated: an error
+// (OpenID4VP 1.0 §5.9.3), the one finding capture-wallet's well-formed requests carry.
+const UNANCHORED =
+  'error: trust: the x5c of the request was not checked against verifier trust anchors: none configured, so its trust chain cannot be validated [trust.verifier.anchors_not_configured] (OpenID4VP 1.0 §5.9.3)'
+const UNANCHORED_LINE = UNANCHORED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// stderr holds the verifier line and the unanchored chain: no warning, no other error.
+const ONLY_VERIFIER_NOTE = new RegExp(`^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\n${UNANCHORED_LINE}\\n$`)
+// An encrypted answer to capture-wallet: the verifier line and the unanchored chain, then the HAIP 1.0 report, every
+// rule that applies met: 13 for a presentation, 12 for an Error Response, which leaves out holder binding.
 const verifierNoteHaipMet = (rules: number) =>
   new RegExp(
-    `^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\nprofile: HAIP 1\\.0: met \\(${rules}/${rules}\\)\\n$`,
+    `^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\n${UNANCHORED_LINE}\\nprofile: HAIP 1\\.0: met \\(${rules}/${rules}\\)\\n$`,
   )
 
 describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet', () => {
@@ -214,10 +219,12 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
       ],
       env,
     )
-    // In clear, the answer breaks one of HAIP 1.0's rules, its encryption rules left out: a warning, and nothing else.
+    // In clear, the answer breaks one of HAIP 1.0's rules, its encryption rules left out: a warning, and nothing else
+    // but the unanchored chain.
     const [verifierLine, ...found] = presented.stderr.trimEnd().split('\n')
     expect(verifierLine).toMatch(/^verifier: x509_hash:\S+ \(x509_hash\): /)
     expect(found).toEqual([
+      UNANCHORED,
       expect.stringMatching(
         /^warning: presentation: HAIP 1\.0: response_mode direct_post, .+ \[haip\.response_mode\] /,
       ),
@@ -266,7 +273,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(presented.code).toBe(0)
     expect(presented.stderr).toMatch(
-      /^verifier: x509_hash:\S+ \(x509_hash\): invalid: [^\n]+\nerror: trust: [^\n]*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)\nprofile: HAIP 1\.0: met \(\d+\/\d+\)\n$/,
+      new RegExp(
+        `^verifier: x509_hash:\\S+ \\(x509_hash\\): invalid: [^\\n]+\\nerror: trust: [^\\n]*\\[trust\\.verifier\\.signature_invalid\\] \\(RFC 9101 §6\\.2\\)\\n${UNANCHORED_LINE}\\nprofile: HAIP 1\\.0: met \\(\\d+/\\d+\\)\\n$`,
+      ),
     )
     expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
     await expectValidated(session.session_id)
@@ -282,15 +291,16 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(refused.code).toBe(1)
     expect(refused.stdout).toBe('')
-    const [config, profile, line, finding, ...detail] = refused.stderr.split('\n')
+    const [config, profile, line, finding, unanchored, ...detail] = refused.stderr.split('\n')
     expect(config).toBe(`config: ${join(dir, 'config.json')}`)
     // The refusal was told to the verifier, so its HAIP 1.0 report comes before the error.
     expect(profile).toBe('profile: HAIP 1.0: met (12/12)')
     const exchangeId = line?.match(
-      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.signature_invalid\] \(exchanges show ([\w-]+)\)$/,
+      /^error: StrictModeError \[invalid_request_object\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.signature_invalid\]; .*\[trust\.verifier\.anchors_not_configured\] \(exchanges show ([\w-]+)\)$/,
     )?.[1]
     expect(exchangeId).toBeDefined()
     expect(finding).toMatch(/^error: trust: .*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)$/)
+    expect(unanchored).toBe(UNANCHORED)
 
     // The verifier reads the Error Response and records `invalid_request_object`.
     const shown = JSON.parse((await runCli(['exchanges', 'show', exchangeId as string], env)).stdout) as Exchange

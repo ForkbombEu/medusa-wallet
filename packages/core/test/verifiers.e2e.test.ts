@@ -208,8 +208,13 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         >
         // biome-ignore lint/suspicious/noConsole: the attestation header, so a run shows what capture-wallet sends.
         console.log(`capture-wallet Verifier Attestation header: ${JSON.stringify(header)}`)
-        // capture-wallet's attestation header carries no x5c and no jwk: nothing medusa can verify it with, an error
-        // finding, reported while the presentation goes on. This turns red the day capture-wallet adds one.
+        // capture-wallet's attestation header names its key by kid alone, no x5c and no jwk: OpenID4VP 1.0 §12 leaves
+        // how the key is obtained out of scope (an info), and with no key configured for its issuer medusa cannot
+        // verify it, an error finding, reported while the presentation goes on. This turns red the day capture-wallet
+        // adds one.
+        expect(request.findings).toContainEqual(
+          expect.objectContaining({ code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' }),
+        )
         expect(request.findings).toContainEqual(
           expect.objectContaining({
             code: 'trust.verifier_attestation.unverifiable',
@@ -220,6 +225,50 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         allChecksPass(await getPresentationSession(session.session_id), false)
       },
     )
+
+    it("trusts the attestation in strict mode for trust with its issuer's keys configured, read from its iss", async () => {
+      const options: PresentationSessionOptions = {
+        dcql_query: SD_JWT_PID_DCQL,
+        response_mode: 'direct_post.jwt',
+        request_delivery: 'by_reference',
+        client_id_scheme: 'verifier_attestation',
+      }
+      // The attester's iss, read from an attestation: capture-wallet publishes its keys at <iss>/jwks.json.
+      const probe = await wallet.presentation.resolveRequest((await createPresentationSession(options)).deeplink)
+      const jwt = probe.verifier.signer?.attestation?.jwt ?? ''
+      const { iss } = JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString()) as { iss: string }
+      const answer = await fetch(`${iss}/jwks.json`)
+      expect(answer.status).toBe(200)
+      const jwks = (await answer.json()) as { keys: { kty: string; kid?: string }[] }
+
+      const attestedDir = await mkdtemp(join(tmpdir(), 'medusa-e2e-verifier-attester-'))
+      const attestedWallet = await openWallet({
+        platform: nodePlatform({ path: join(attestedDir, 'wallet.db') }),
+        allowInsecureHttp: captureWalletUrl?.startsWith('http://') ?? false,
+        verifierAttesters: [{ issuer: iss, jwks }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      try {
+        const pid = (await receivePids(attestedWallet))['dc+sd-jwt']
+        const session = await createPresentationSession(options)
+        const request = await attestedWallet.presentation.resolveRequest(session.deeplink)
+        expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: iss })
+        expect(
+          request.findings.filter(({ area }) => area === 'trust').map(({ code, severity }) => ({ code, severity })),
+        ).toEqual([
+          { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+          { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+        ])
+
+        const result = await attestedWallet.presentation.present(request)
+
+        expect(result).toMatchObject({ ok: true, presentedCredentialIds: [pid.id] })
+        allChecksPass(await getPresentationSession(session.session_id), false)
+      } finally {
+        await attestedWallet.close()
+        await rm(attestedDir, { recursive: true, force: true })
+      }
+    })
 
     it('refuses the request in strict mode for trust when no verifier trust anchor vouches for the attester', async () => {
       const strictDir = await mkdtemp(join(tmpdir(), 'medusa-e2e-verifier-strict-'))
