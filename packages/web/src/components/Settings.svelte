@@ -25,11 +25,11 @@ import {
 } from '../lib/settings.js'
 import type { FetchAnchor } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
+import CertificateTrustAnchors from './CertificateTrustAnchors.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
 import TrustAnchorKeys from './TrustAnchorKeys.svelte'
 import VerifierAttesters from './VerifierAttesters.svelte'
-import VerifierTrustAnchors from './VerifierTrustAnchors.svelte'
 import VerifierTrustedClientIds from './VerifierTrustedClientIds.svelte'
 
 interface Props {
@@ -50,6 +50,8 @@ let allowInsecureHttp = $state(settings.allowInsecureHttp)
 let federation = $state(settings.federation)
 // svelte-ignore state_referenced_locally
 let trustAnchors = $state.raw<readonly FederationTrustAnchor[]>(settings.trustAnchors)
+// svelte-ignore state_referenced_locally
+let issuerTrustAnchors = $state.raw<readonly string[]>(settings.issuerTrustAnchors)
 // svelte-ignore state_referenced_locally
 let verifierTrustAnchors = $state.raw<readonly string[]>(settings.verifierTrustAnchors)
 // svelte-ignore state_referenced_locally
@@ -109,6 +111,7 @@ function save(event: SubmitEvent) {
     allowInsecureHttp,
     federation,
     trustAnchors,
+    issuerTrustAnchors,
     verifierTrustAnchors,
     verifierTrustedClientIds,
     verifierAttesters,
@@ -142,6 +145,7 @@ function restoreDefaults() {
   strictAreas = [...DEFAULT_SETTINGS.strictAreas]
   requestUriPost = { ...DEFAULT_SETTINGS.requestUriPost }
   scopes = scopesText(DEFAULT_SETTINGS.scopes)
+  issuerTrustAnchors = DEFAULT_SETTINGS.issuerTrustAnchors
   verifierTrustAnchors = DEFAULT_SETTINGS.verifierTrustAnchors
   verifierTrustedClientIds = DEFAULT_SETTINGS.verifierTrustedClientIds
   verifierAttesters = DEFAULT_SETTINGS.verifierAttesters
@@ -464,6 +468,26 @@ function onAnchorIdKey(event: KeyboardEvent) {
     </div>
   </section>
 
+  <section class="page-section" aria-labelledby="issuer-trust-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="issuer-trust-title">Issuer trust</h2>
+          <span class="count-chip" aria-label="{issuerTrustAnchors.length} issuer trust {issuerTrustAnchors.length === 1 ? 'anchor' : 'anchors'}">{issuerTrustAnchors.length}</span>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            The wallet verifies every credential it receives against the certificate chain the credential carries, so
+            it receives from any issuer. With anchors here, it also reports whether that chain reaches one of them,
+            apart from verifiers: a chain that reaches none is a warning, and the credential is stored all the same,
+            strict mode included.
+          </p>
+        </div>
+      </header>
+      <CertificateTrustAnchors party="issuer" bind:anchors={issuerTrustAnchors} onchange={edited} />
+    </div>
+  </section>
+
   <section class="page-section page-section-white" aria-labelledby="verifier-trust-title">
     <div class="container stack">
       <header class="section-intro">
@@ -484,7 +508,7 @@ function onAnchorIdKey(event: KeyboardEvent) {
           </p>
         </div>
       </header>
-      <VerifierTrustAnchors bind:anchors={verifierTrustAnchors} onchange={edited} />
+      <CertificateTrustAnchors party="verifier" bind:anchors={verifierTrustAnchors} onchange={edited} />
       <VerifierTrustedClientIds bind:clientIds={verifierTrustedClientIds} onchange={edited} />
       <VerifierAttesters bind:attesters={verifierAttesters} onchange={edited} />
     </div>

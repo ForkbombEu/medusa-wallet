@@ -196,6 +196,7 @@ describe('Settings', () => {
       allowInsecureHttp: true,
       federation: true,
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      issuerTrustAnchors: [],
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
       verifierAttesters: [],
@@ -338,19 +339,47 @@ describe('Settings', () => {
     const user = userEvent.setup()
 
     expect(await screen.findByText('No verifier trust anchors')).toBeTruthy()
-    const field = screen.getByLabelText('Certificate') as HTMLTextAreaElement
+    const section = screen.getByRole('region', { name: 'Verifier trust' })
+    const field = within(section).getByLabelText('Certificate') as HTMLTextAreaElement
     await user.type(field, 'not a certificate!')
-    expect(screen.getByText('Paste a certificate, PEM or base64 DER.')).toBeTruthy()
+    expect(within(section).getByText('Paste a certificate, PEM or base64 DER.')).toBeTruthy()
     await user.clear(field)
     await user.click(field)
     await user.paste(certificate)
-    const section = screen.getByRole('region', { name: 'Verifier trust' })
     await user.click(within(section).getByRole('button', { name: 'Add certificate' }))
     expect(within(section).getByText(/Verifier CA/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('Settings saved')).toBeTruthy()
     expect(loadSettings().verifierTrustAnchors).toEqual([certificate])
+  })
+
+  it('adds an issuer trust anchor in Settings, removes it, and saves it', async () => {
+    location.hash = '#/settings'
+    const certificate = selfSignedCertificate('Issuer CA')
+    const other = selfSignedCertificate('Other CA')
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('No issuer trust anchors')).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Issuer trust' })
+    const field = within(section).getByLabelText('Certificate') as HTMLTextAreaElement
+    for (const anchor of [certificate, other]) {
+      await user.click(field)
+      await user.paste(anchor)
+      await user.click(within(section).getByRole('button', { name: 'Add certificate' }))
+    }
+    await user.click(field)
+    await user.paste(certificate)
+    expect(within(section).getByText('This certificate is an issuer trust anchor already.')).toBeTruthy()
+    await user.click(within(section).getByRole('button', { name: 'Clear' }))
+    await user.click(within(section).getByRole('button', { name: /^Remove .*Other CA/ }))
+    expect(within(section).queryByText(/Other CA/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings().issuerTrustAnchors).toEqual([certificate])
+    expect(loadSettings().verifierTrustAnchors).toEqual([])
   })
 
   it('adds and removes trusted verifier client ids in Settings, refusing duplicates, and restores none', async () => {

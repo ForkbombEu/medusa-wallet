@@ -4,6 +4,7 @@ import {
   type FindingSeverity,
   isFindingSeverity,
   isStrictArea,
+  issuerTrustAnchorProblem,
   type RequestUriPostOptions,
   STRICT_AREAS,
   type StrictArea,
@@ -25,6 +26,12 @@ export interface Settings {
   federation: boolean
   /** The federation's trust anchors, each with its pinned JWKS: the only ones the wallet trusts. */
   trustAnchors: readonly FederationTrustAnchor[]
+  /**
+   * The issuer X.509 trust anchors, PEM or base64 DER (core `trust: { certificates }`): each received credential's
+   * chain is reported as reaching one of them or not, a warning when it reaches none. Report only: the credential is
+   * verified against its own chain and stored either way. None by default: nothing is reported.
+   */
+  issuerTrustAnchors: readonly string[]
   /**
    * The certificates (PEM or base64 DER) verifiers are trusted through, apart from issuers (core
    * `verifierTrustAnchors`): what a request's `x5c` chain, or its Verifier Attestation's, must reach. Report only.
@@ -67,6 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   allowInsecureHttp: false,
   federation: defaults.federation.enabled,
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
+  issuerTrustAnchors: defaults.issuer.trustAnchors as string[],
   verifierTrustAnchors: defaults.verifier.trustAnchors as string[],
   verifierTrustedClientIds: defaults.verifier.trustedClientIds as string[],
   verifierAttesters: defaults.verifier.attesters as VerifierAttester[],
@@ -173,6 +181,13 @@ function storedAnchors(value: unknown, allowInsecureHttp: boolean): FederationTr
   return valid ? (value as FederationTrustAnchor[]) : undefined
 }
 
+/** Stored issuer trust anchors, when every one is still a certificate; otherwise none of them. */
+function storedIssuerAnchors(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const valid = value.every((anchor) => typeof anchor === 'string' && issuerTrustAnchorProblem(anchor) === undefined)
+  return valid ? (value as string[]) : undefined
+}
+
 /** Stored verifier trust anchors, when every one is still a certificate; otherwise none of them. */
 function storedVerifierAnchors(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined
@@ -206,6 +221,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       allowInsecureHttp,
       federation,
       trustAnchors,
+      issuerTrustAnchors,
       verifierTrustAnchors,
       verifierTrustedClientIds,
       verifierAttesters,
@@ -219,6 +235,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       allowInsecureHttp: insecure,
       federation: typeof federation === 'boolean' ? federation : DEFAULT_SETTINGS.federation,
       trustAnchors: storedAnchors(trustAnchors, insecure) ?? DEFAULT_SETTINGS.trustAnchors,
+      issuerTrustAnchors: storedIssuerAnchors(issuerTrustAnchors) ?? DEFAULT_SETTINGS.issuerTrustAnchors,
       verifierTrustAnchors: storedVerifierAnchors(verifierTrustAnchors) ?? DEFAULT_SETTINGS.verifierTrustAnchors,
       verifierTrustedClientIds:
         storedTrustedClientIds(verifierTrustedClientIds) ?? DEFAULT_SETTINGS.verifierTrustedClientIds,
@@ -315,14 +332,14 @@ function certificateDer(text: string): Uint8Array {
   return Uint8Array.from(atob(body), (char) => char.charCodeAt(0))
 }
 
-/** A verifier trust anchor as the Settings list shows it: the certificate as given, and what it names. */
-export interface VerifierAnchorView {
+/** A certificate trust anchor (issuer or verifier) as the Settings list shows it: as given, and what it names. */
+export interface CertificateAnchorView {
   anchor: string
   summary?: CertificateSummary
 }
 
-/** What a stored verifier trust anchor names, for the Settings list; no summary when it cannot be read. */
-export function verifierAnchorView(anchor: string): VerifierAnchorView {
+/** What a stored certificate trust anchor names, for the Settings list; no summary when it cannot be read. */
+export function certificateAnchorView(anchor: string): CertificateAnchorView {
   try {
     return { anchor, summary: summarizeCertificate(certificateDer(anchor)) }
   } catch {
@@ -330,15 +347,22 @@ export function verifierAnchorView(anchor: string): VerifierAnchorView {
   }
 }
 
+/** Whose trust anchors a certificate is added to in Settings: the issuers' or the verifiers'. */
+export type AnchorParty = 'issuer' | 'verifier'
+
+/** Why `anchor` cannot be a trust anchor of `party`, as core says, or undefined when it can. */
+const anchorProblem = (party: AnchorParty, anchor: string): string | undefined =>
+  party === 'issuer' ? issuerTrustAnchorProblem(anchor) : verifierTrustAnchorProblem(anchor)
+
 /**
- * The verifier trust anchor the Settings add form holds: a certificate, PEM or base64 DER, trimmed. Throws with the
+ * The certificate trust anchor the Settings add form holds: a certificate, PEM or base64 DER, trimmed. Throws with the
  * reason when it is not one, or when `anchors` already holds that certificate.
  */
-export function parseVerifierTrustAnchor(text: string, anchors: readonly string[] = []): string {
+export function parseCertificateAnchor(party: AnchorParty, text: string, anchors: readonly string[] = []): string {
   const anchor = text.trim()
   if (anchor === '') throw new Error("Paste the anchor's certificate, PEM or base64 DER.")
   const der = certificateDer(anchor)
-  const problem = verifierTrustAnchorProblem(anchor)
+  const problem = anchorProblem(party, anchor)
   if (problem) throw new Error(sentence(problem))
   const same = (other: string) => {
     try {
@@ -348,14 +372,19 @@ export function parseVerifierTrustAnchor(text: string, anchors: readonly string[
       return false
     }
   }
-  if (anchors.some(same)) throw new Error('This certificate is a verifier trust anchor already.')
+  if (anchors.some(same))
+    throw new Error(`This certificate is ${party === 'issuer' ? 'an' : 'a'} ${party} trust anchor already.`)
   return anchor
 }
 
-/** Why the add form does not hold a new verifier trust anchor, or undefined when it does. */
-export function verifierTrustAnchorInputProblem(text: string, anchors: readonly string[] = []): string | undefined {
+/** Why the add form does not hold a new certificate trust anchor of `party`, or undefined when it does. */
+export function certificateAnchorInputProblem(
+  party: AnchorParty,
+  text: string,
+  anchors: readonly string[] = [],
+): string | undefined {
   try {
-    parseVerifierTrustAnchor(text, anchors)
+    parseCertificateAnchor(party, text, anchors)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
