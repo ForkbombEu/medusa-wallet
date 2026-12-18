@@ -155,17 +155,18 @@ describe('credentials status', { timeout: 20_000 }, () => {
     expect(JSON.parse(none.stdout).aggregation).toBeUndefined()
   })
 
-  it('fails naming the exchange and printing the answer when the list cannot be fetched', async () => {
+  it('reports a status it cannot establish, with the answer, when the list cannot be fetched', async () => {
     const id = await imported({ status_list: { uri, idx: 0 } })
     answer = () => ({ status: 503, body: 'down' })
 
     const result = await runCli(['--insecure-http', 'credentials', 'status', id], env)
 
-    expect(result.code).toBe(1)
-    expect(result.stdout).toBe('')
-    expect(result.stderr).toMatch(
-      /^error: StatusCheckError: The status list answered HTTP 503 \(exchanges show [\w-]+\)\n\{\n {2}"response": "down"\n\}\n$/,
-    )
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      established: false,
+      reason: { code: 'status.http_error', message: 'The status list answered HTTP 503', response: 'down' },
+    })
+    expect(result.stderr).toContain('error: status: The status list answered HTTP 503 [status.http_error]')
     const listed = JSON.parse((await runCli(['exchanges', 'list', '--kind', 'status'], env)).stdout)
     expect(listed).toMatchObject([{ kind: 'status', status: 'failed', counterparty: uri }])
   })
@@ -218,15 +219,16 @@ describe('credentials status', { timeout: 20_000 }, () => {
 
   it('does not fetch a plain-http list without --insecure-http, and a credential with no reference', async () => {
     const id = await imported({ status_list: { uri, idx: 0 } })
-    expect(await runCli(['credentials', 'status', id], env)).toMatchObject({
-      code: 1,
-      stderr: `error: StatusCheckError: The status list uri is not https and plain http is not allowed, so it is not fetched: ${uri}\n`,
-    })
+    const insecure = await runCli(['credentials', 'status', id], env)
+    expect(insecure.code).toBe(0)
+    expect(JSON.parse(insecure.stdout)).toMatchObject({ established: false, reason: { code: 'status.uri_insecure' } })
 
     const plain = await imported()
-    expect(await runCli(['credentials', 'status', plain], env)).toMatchObject({
-      code: 1,
-      stderr: 'error: StatusCheckError: The credential carries no status list reference\n',
+    const unchecked = await runCli(['credentials', 'status', plain], env)
+    expect(unchecked.code).toBe(0)
+    expect(JSON.parse(unchecked.stdout)).toMatchObject({
+      established: false,
+      reason: { code: 'status.no_reference', message: 'The credential carries no status list reference' },
     })
   })
 })

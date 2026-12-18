@@ -47,8 +47,10 @@ export interface CredentialRepository {
   /**
    * Fetches the credential's Status List Token afresh, verifies it with the key material it carries, and reports the
    * status at the credential's index and who signed the list; logged as a `status` exchange. Reports only: the
-   * credential stays stored whatever its status. Throws StatusCheckError when the status cannot be established. With
-   * `aggregation`, also fetches the Status List Aggregation the token or the issuer metadata advertises.
+   * credential stays stored whatever its status. A status that cannot be established is reported too
+   * (`established: false`, with the reason and every finding); only strict mode for `status` fails the check, with
+   * StrictModeError. With `aggregation`, also fetches the Status List Aggregation the token or the issuer metadata
+   * advertises.
    */
   checkStatus(id: string, options?: CheckStatusOptions): Promise<CredentialStatus>
 }

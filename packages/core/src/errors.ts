@@ -74,9 +74,10 @@ export class TrustAnchorError extends MedusaError {
 }
 
 /**
- * A credential's status could not be checked: it carries no status list reference medusa can follow, or the Status
- * List Token could not be fetched or verified. The status is unknown, not invalid, whether strict mode is on or not. `exchangeId` names the `status`
- * exchange that logged the attempt, when a request was sent; `response` holds the body of an error answer.
+ * A credential's status could not be established: it carries no status list reference medusa can follow, or the
+ * Status List Token could not be fetched or verified. The status is unknown, not invalid, whether strict mode is on or
+ * not. `credentials.checkStatus` does not throw it: it returns `established: false` with the reason, and logs this
+ * error as its `status` exchange's. `exchangeId` names that exchange; `response` holds the body of an error answer.
  */
 export class StatusCheckError extends MedusaError {
   override name = 'StatusCheckError'

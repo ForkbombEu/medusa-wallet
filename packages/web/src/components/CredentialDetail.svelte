@@ -253,7 +253,7 @@ async function remove() {
               </dd>
             </div>
           {/if}
-          {#if checked}
+          {#if checked?.established}
             <div>
               <dt>Status</dt>
               <dd>{STATUS_NAME_LABELS[checked.status]} <span class="data">{formatStatusValue(checked.value)}</span></dd>
@@ -262,13 +262,17 @@ async function remove() {
           <div><dt>Status list</dt><dd class="data cell-wrap">{credential.statusList.uri}</dd></div>
           <div><dt>Index</dt><dd class="data">{credential.statusList.idx}</dd></div>
           {#if checked}
-            <div><dt>Signed by</dt><dd class="data cell-wrap">{signerName(checked)}</dd></div>
-            <div><dt>Issuer's key</dt><dd>{checked.signerLinkedToIssuer ? 'Yes' : 'No'}</dd></div>
+            {#if checked.signer}
+              <div><dt>Signed by</dt><dd class="data cell-wrap">{signerName(checked.signer)}</dd></div>
+            {/if}
+            {#if checked.established}
+              <div><dt>Issuer's key</dt><dd>{checked.signerLinkedToIssuer ? 'Yes' : 'No'}</dd></div>
+            {/if}
             <div><dt>Checked</dt><dd class="data">{formatDateTime(checked.checkedAt)}</dd></div>
-            {#if checked.aggregation ?? checked.list.aggregationUri}
+            {#if checked.aggregation ?? checked.list?.aggregationUri}
               <div>
                 <dt>Aggregation</dt>
-                <dd class="data cell-wrap">{checked.aggregation?.uri ?? checked.list.aggregationUri}</dd>
+                <dd class="data cell-wrap">{checked.aggregation?.uri ?? checked.list?.aggregationUri}</dd>
               </div>
             {/if}
             {#if checked.aggregation?.statusLists}

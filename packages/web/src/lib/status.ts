@@ -1,4 +1,4 @@
-import type { CredentialStatus, StatusName } from '@medusa-wallet/core'
+import type { StatusListSigner, StatusName } from '@medusa-wallet/core'
 
 /** What each status of a Token Status List means, in words; the raw value goes beside it. */
 export const STATUS_NAME_LABELS: Record<StatusName, string> = {
@@ -12,5 +12,4 @@ export const STATUS_NAME_LABELS: Record<StatusName, string> = {
 export const formatStatusValue = (value: number): string => `0x${value.toString(16).padStart(2, '0')}`
 
 /** Who signed the status list: the certificate subject, or the key's thumbprint for a bare key. */
-export const signerName = ({ signer }: Pick<CredentialStatus, 'signer'>): string =>
-  signer.subject ?? `Key ${signer.thumbprint}`
+export const signerName = (signer: StatusListSigner): string => signer.subject ?? `Key ${signer.thumbprint}`

@@ -9,9 +9,12 @@ export type { CredentialRepository, DeleteOptions } from './credentials/reposito
 export type {
   CheckStatusOptions,
   CredentialStatus,
+  EstablishedCredentialStatus,
   StatusListAggregation,
   StatusListFormat,
+  StatusListInfo,
   StatusListSigner,
+  UnestablishedCredentialStatus,
 } from './credentials/status.js'
 export type { StatusName, StatusReference } from './credentials/status-list.js'
 export type {
