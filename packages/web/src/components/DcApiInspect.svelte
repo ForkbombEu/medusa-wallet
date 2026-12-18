@@ -1,5 +1,11 @@
 <script lang="ts">
-import { type DcApiInspection, type FindingSeverity, isWebOrigin, StrictModeError } from '@medusa-wallet/core'
+import {
+  type DcApiInspection,
+  type FindingSeverity,
+  isWebOrigin,
+  PresentationRequestError,
+  StrictModeError,
+} from '@medusa-wallet/core'
 import { toJson } from '../lib/errors.js'
 import { presentationFailure } from '../lib/presentation.js'
 import { links } from '../lib/route.js'
@@ -36,6 +42,9 @@ const failedLog = $derived.by(() => {
   const exchangeId = error instanceof StrictModeError ? error.exchangeId : presentationFailure(error)?.exchangeId
   return exchangeId ? links.log('verification', exchangeId) : undefined
 })
+
+/** What the request was found with before inspecting it failed: every finding the error carries. */
+const failedFindings = $derived(error instanceof PresentationRequestError ? error.findings : undefined)
 
 function reset() {
   inspection = undefined
@@ -108,6 +117,9 @@ async function inspect(event: SubmitEvent) {
   {#if error}
     <ErrorAlert {error} ondismiss={() => (error = undefined)} />
     {#if failedLog}<a class="see-all" href={failedLog}>See the exchange log ↗</a>{/if}
+    {#if failedFindings}
+      <Findings findings={failedFindings} level={findingsLevel} title="What the request was found with" />
+    {/if}
   {/if}
 
   {#if inspection}
