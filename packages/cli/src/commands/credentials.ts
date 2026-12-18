@@ -29,11 +29,16 @@ export async function reportUndeleted(
 }
 
 /**
- * What a check found, from `level` up: a status that is not VALID (`status.not_valid`, an error), each rule the list
- * breaks, an unlinked signer (info), an aggregation not advertised (info) or not fetched (warning). None fails the
- * check without strict mode; with it, core fails it instead.
+ * What a check found: for a status it could not establish, a `status: not established:` line with the reason, whatever
+ * the level; then the findings from `level` up: a status that is not VALID (`status.not_valid`, an error), each rule
+ * the list breaks, why no status was established, an unlinked signer (info), an aggregation not advertised (info) or
+ * not fetched (warning). None fails the check without strict mode; with it, core fails it instead.
  */
 export function reportStatus(io: Io, checked: CredentialStatus, level: FindingSeverity): void {
+  if (!checked.established) {
+    const { code, message } = checked.reason
+    io.stderr(`status: not established: ${message} [${code}] (exchanges show ${checked.exchangeId})\n`)
+  }
   io.stderr(findingLines(checked.findings, level))
 }
 
