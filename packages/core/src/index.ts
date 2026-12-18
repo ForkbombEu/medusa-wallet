@@ -123,6 +123,7 @@ export type {
 } from './presentation/request-uri-post.js'
 export type { UserAgentControl } from './presentation/transport.js'
 export {
+  type AttesterKeySummary,
   type CandidateClaimSet,
   type ClaimPath,
   type ClaimsPathPointer,
