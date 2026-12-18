@@ -60,6 +60,18 @@ describe('issuanceRows', () => {
     ])
   })
 
+  it('marks a credential kept unverified, whether an exchange stored it or not', () => {
+    const rows = issuanceRows(
+      [exchange()],
+      [
+        credential({ verification: 'failed' }),
+        credential({ id: 'old', verification: 'failed', storedAt: new Date(2020, 0, 1) }),
+      ],
+    )
+    expect(rows.map((row) => row.items[0]?.unverified)).toEqual([true, true])
+    expect(issuanceRows([exchange()], [credential()])[0]?.items[0]?.unverified).toBeUndefined()
+  })
+
   it('links a failed issuance that stored a credential to the issuance, where its error is', () => {
     const [row] = issuanceRows([exchange({ status: 'failed' })], [credential()])
     expect(row?.items[0]?.href).toBe('#/issuances/ex-1')

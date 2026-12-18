@@ -17,6 +17,8 @@ export interface RowItem {
   label: string
   format: string | undefined
   href: string
+  /** A held credential that did not verify on receipt, or is bound to a key the wallet does not hold. */
+  unverified?: true
 }
 
 export interface IssuanceRow {
@@ -118,6 +120,7 @@ export function issuanceRows(exchanges: Exchange[], credentials: Credential[]): 
         label: credential.type,
         format: credential.format,
         href: exchange.status === 'succeeded' ? links.credential(credential.id) : detail,
+        ...(credential.verification === 'failed' && { unverified: true }),
       }))
       if (items.length === 0)
         items = offeredConfigurations(exchange).map((configuration) => ({
@@ -142,7 +145,14 @@ export function issuanceRows(exchanges: Exchange[], credentials: Credential[]): 
       key: `credential:${credential.id}`,
       exchange: undefined,
       status: 'received',
-      items: [{ label: credential.type, format: credential.format, href: links.credential(credential.id) }],
+      items: [
+        {
+          label: credential.type,
+          format: credential.format,
+          href: links.credential(credential.id),
+          ...(credential.verification === 'failed' && { unverified: true }),
+        },
+      ],
       issuer: credential.issuer,
       date: credential.storedAt,
       credentialIds: [credential.id],

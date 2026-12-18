@@ -295,6 +295,14 @@
 .status-not-met::before {
   background: var(--warning);
 }
+/* A credential kept although it did not verify on receipt: stored, so not a failure, but in the colours of a warning. */
+.status-unverified {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+.status-unverified::before {
+  background: var(--warning);
+}
 /* On a narrow screen the table scrolls sideways in its wrap rather than crushing the detail. */
 .profile-table {
   min-width: 760px;

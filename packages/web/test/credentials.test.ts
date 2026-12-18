@@ -1,9 +1,35 @@
-import { type CredentialStatus, StatusCheckError, StrictModeError, WalletOpenError } from '@medusa-wallet/core'
+import {
+  type Credential,
+  type CredentialStatus,
+  StatusCheckError,
+  StrictModeError,
+  WalletOpenError,
+} from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import CredentialDetail from '../src/components/CredentialDetail.svelte'
 import { credential, exchange, finding, stubWallet } from './support.js'
+
+const UNVERIFIED: Partial<Credential> = {
+  verification: 'failed',
+  verificationReport: {
+    verified: false,
+    checkedOn: 'receipt',
+    checkedAt: new Date(2026, 4, 21, 9, 5),
+    keyHeld: false,
+    findings: [
+      finding({
+        code: 'issuance.credential.signature_invalid',
+        severity: 'error',
+        message: 'the SD-JWT VC signature does not verify with the key of its `x5c` leaf certificate',
+        spec: 'RFC 7515 §5.2',
+        step: 'issuance',
+        area: 'issuance',
+      }),
+    ],
+  },
+}
 
 describe('CredentialDetail', () => {
   function setup(found = credential(), logged = [exchange()]) {
@@ -48,6 +74,21 @@ describe('CredentialDetail', () => {
     expect(log.getAttribute('href')).toBe('#/issuances/ex-1/log')
     expect(stub.exchanges.list).toHaveBeenCalledWith({ kind: 'issuance' })
     expect(screen.queryByRole('link', { name: /Back to/ })).toBeNull()
+  })
+
+  it('says a credential verified on receipt, with nothing more', async () => {
+    setup()
+    expect(await screen.findByText('Verified on receipt')).toBeTruthy()
+    expect(screen.getByText('Yes')).toBeTruthy()
+    expect(screen.queryByText('Unverified')).toBeNull()
+  })
+
+  it('marks a credential kept unverified, with what failed and why it cannot be presented', async () => {
+    setup(credential(UNVERIFIED))
+    expect(await screen.findByText('Unverified')).toBeTruthy()
+    expect(screen.getByText('Bound to a key the wallet does not hold')).toBeTruthy()
+    expect(screen.getByText('What verifying it on receipt found')).toBeTruthy()
+    expect(screen.getByText('issuance.credential.signature_invalid')).toBeTruthy()
   })
 
   it('has no log link for a credential stored before the wallet kept logs', async () => {

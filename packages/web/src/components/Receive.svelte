@@ -460,7 +460,10 @@ const txHint = $derived.by(() => {
       <Alert variant="success" title="{received.length === 1 ? '1 credential' : `${received.length} credentials`} received">
         <ul class="received">
           {#each received as credential (credential.id)}
-            <li><a class="data" href={links.credential(credential.id)}>{credential.type}</a></li>
+            <li>
+              <a class="data" href={links.credential(credential.id)}>{credential.type}</a>
+              {#if credential.verification === 'failed'}<span class="status-chip status-unverified">Unverified</span>{/if}
+            </li>
           {/each}
         </ul>
         <a href={links.issuances}>See all issuances ↗</a>
