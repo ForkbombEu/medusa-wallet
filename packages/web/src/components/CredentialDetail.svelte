@@ -55,6 +55,15 @@ const checkedOn = $derived(credential?.verificationReport?.checkedOn === 'import
 const unverifiedName = $derived(
   checked && !checked.established && checked.unverified ? STATUS_NAME_LABELS[checked.unverified.status] : undefined,
 )
+/**
+ * The alert for a status not established: info when its reason is an info finding (a credential that carries no
+ * reference, which the status mechanism allows), else a warning. Only strict mode fails a check.
+ */
+const reasonVariant = $derived.by(() => {
+  if (!checked || checked.established) return 'warning'
+  const { code } = checked.reason
+  return checked.findings.find((found) => found.code === code)?.severity === 'info' ? 'info' : 'warning'
+})
 /** The log of the last check, one that established no status or that strict mode refused included. */
 const statusLog = $derived.by(() => {
   const exchangeId =
@@ -232,7 +241,7 @@ async function remove() {
       {/if}
       {#if checked && !checked.established}
         <!-- A report, not a failure: only strict mode fails a check. -->
-        <Alert variant="warning" title="No status established">
+        <Alert variant={reasonVariant} title="No status established">
           <span class="error-message">{checked.reason.message}</span> <span class="data">[{checked.reason.code}]</span>
           {#if checked.reason.response !== undefined}
             <p class="subsection-heading">Status list response</p>
@@ -251,7 +260,7 @@ async function remove() {
         />
       {/if}
 
-      {#if credential.statusList}
+      {#if credential.statusList || credential.statusOnReceipt || checked}
         <dl class="kv">
           {#if credential.statusOnReceipt}
             <div>
@@ -279,8 +288,10 @@ async function remove() {
               </dd>
             </div>
           {/if}
-          <div><dt>Status list</dt><dd class="data cell-wrap">{credential.statusList.uri}</dd></div>
-          <div><dt>Index</dt><dd class="data">{credential.statusList.idx}</dd></div>
+          {#if credential.statusList}
+            <div><dt>Status list</dt><dd class="data cell-wrap">{credential.statusList.uri}</dd></div>
+            <div><dt>Index</dt><dd class="data">{credential.statusList.idx}</dd></div>
+          {/if}
           {#if checked}
             {#if checked.signer}
               <div>
@@ -312,27 +323,32 @@ async function remove() {
             {/if}
           {/if}
         </dl>
-        {#if checked && askedAggregation && !checked.aggregation}
-          <p class="muted">
-            No status list aggregation is advertised: the status list has no aggregation_uri and the issuer metadata no
-            status_list_aggregation_endpoint.
-          </p>
-        {/if}
-        <!-- DESIGN.md, Switch: an on/off checkbox painted as a track. -->
-        <label class="switch">
-          <input type="checkbox" role="switch" name="aggregation" bind:checked={withAggregation} disabled={checking} />
-          <span class="switch-track" aria-hidden="true"></span>
-          Also list the issuer's status lists (aggregation)
-        </label>
-        <div class="action-row">
-          <button class="btn btn-md btn-outline" type="button" disabled={checking} onclick={checkStatus}>
-            {#if checking}<Spinner />Checking…{:else}Check status{/if}
-          </button>
-          {#if statusLog && !checking}<a class="see-all" href={statusLog}>See the exchange log ↗</a>{/if}
-        </div>
-      {:else}
-        <p class="muted">The credential points at no status list: it has no status to check.</p>
       {/if}
+      {#if !credential.statusList && !checked}
+        <!-- A reference that is missing or malformed: the check still runs, and says which. -->
+        <p class="muted">
+          The credential points at no status list the wallet can follow. Check status says why, and, with the
+          aggregation, lists the status lists its issuer advertises.
+        </p>
+      {/if}
+      {#if checked && askedAggregation && !checked.aggregation}
+        <p class="muted">
+          No status list aggregation is advertised: no status list gave an aggregation_uri and the issuer metadata has
+          no status_list_aggregation_endpoint.
+        </p>
+      {/if}
+      <!-- DESIGN.md, Switch: an on/off checkbox painted as a track. -->
+      <label class="switch">
+        <input type="checkbox" role="switch" name="aggregation" bind:checked={withAggregation} disabled={checking} />
+        <span class="switch-track" aria-hidden="true"></span>
+        Also list the issuer's status lists (aggregation)
+      </label>
+      <div class="action-row">
+        <button class="btn btn-md btn-outline" type="button" disabled={checking} onclick={checkStatus}>
+          {#if checking}<Spinner />Checking…{:else}Check status{/if}
+        </button>
+        {#if statusLog && !checking}<a class="see-all" href={statusLog}>See the exchange log ↗</a>{/if}
+      </div>
     </div>
   </section>
 {/if}
