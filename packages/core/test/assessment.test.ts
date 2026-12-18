@@ -12,7 +12,13 @@ import {
   type Wallet,
 } from '../src/index.js'
 import { appendedUrl, offerParameters, wellKnownUrl } from '../src/issuance/assessment.js'
-import { haipFindings, issuerMetadataFindings } from '../src/issuance/assessment-checks.js'
+import {
+  authorizationServerFindings,
+  credentialOfferFindings,
+  haipFindings,
+  issuerMetadataFindings,
+  offerParameterFindings,
+} from '../src/issuance/assessment-checks.js'
 import { FAKE_CONFIGURATION, FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 
 const ISSUER_METADATA = `${FAKE_ISSUER}/.well-known/openid-credential-issuer`
@@ -374,6 +380,50 @@ describe('assessment checks', () => {
     )
 
     expect(codes(findings)).toEqual(['vci.issuer_metadata.doctype_missing'])
+  })
+
+  it('rates plain http an error, a warning when allowInsecureHttp is on, and any other scheme an error', () => {
+    const issuer = 'http://issuer.example'
+    const offer = { credential_issuer: issuer, credential_configuration_ids: ['x'] }
+    const metadata = {
+      credential_issuer: issuer,
+      credential_endpoint: `${issuer}/credential`,
+      authorization_servers: [issuer],
+      credential_configurations_supported: {},
+    }
+    const server = { issuer, token_endpoint: `${issuer}/token`, response_types_supported: ['code'] }
+    const parameters = new URLSearchParams({ credential_offer_uri: `${issuer}/offer` })
+    const severities = (allowInsecureHttp: boolean) =>
+      [
+        ...offerParameterFindings(parameters, { allowInsecureHttp }),
+        ...credentialOfferFindings(offer, { allowInsecureHttp }),
+        ...issuerMetadataFindings(metadata, issuer, [], { allowInsecureHttp }),
+        ...authorizationServerFindings(
+          server,
+          issuer,
+          { preAuthorized: true, authorizationCode: false },
+          {
+            allowInsecureHttp,
+          },
+        ),
+      ]
+        .filter((finding) => /not_https|credential_issuer_invalid|authorization_servers_invalid/.test(finding.code))
+        .map((finding) => `${finding.code} ${finding.severity}`)
+    const expected = (severity: string) => [
+      `vci.offer.not_https ${severity}`,
+      `vci.offer.credential_issuer_invalid ${severity}`,
+      `vci.issuer_metadata.not_https ${severity}`,
+      `vci.issuer_metadata.authorization_servers_invalid ${severity}`,
+      `vci.as_metadata.not_https ${severity}`,
+    ]
+
+    expect(severities(false)).toEqual(expected('error'))
+    expect(severities(true)).toEqual(expected('warning'))
+    for (const credential_issuer of ['ftp://issuer.example', `${issuer}/?a=b`]) {
+      expect(credentialOfferFindings({ ...offer, credential_issuer }, { allowInsecureHttp: true })).toContainEqual(
+        expect.objectContaining({ code: 'vci.offer.credential_issuer_invalid', severity: 'error' }),
+      )
+    }
   })
 
   it('checks the HAIP 1.0 requirements on the issuer and its authorization server', () => {

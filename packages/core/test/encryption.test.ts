@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kms, TypedArrayEncoder } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type Exchange, IssuanceError, openWallet, type Wallet } from '../src/index.js'
+import { type Exchange, IssuanceError, openWallet, StrictModeError, type Wallet } from '../src/index.js'
 import { planEncryption } from '../src/issuance/encryption.js'
 import { concatKdf, decryptJwe, encryptJwe, generateEncryptionKey } from '../src/issuance/jwe.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
@@ -279,33 +279,77 @@ describe('encrypted issuance', () => {
     expect(message?.request.plaintext).toBeUndefined()
   })
 
-  it('fails, storing nothing, when the issuer answers in clear', async () => {
+  const findingsOf = (exchange: Exchange | undefined) =>
+    (exchange?.findings ?? []).filter((finding) => finding.code.startsWith('vci.credential_response.'))
+
+  it('reports an answer in clear as an error finding and stores the credential all the same', async () => {
     advertise({
       credential_request_encryption: requestEncryption({ jwks: { keys: [issuerKey] } }),
       credential_response_encryption: responseEncryption(),
     })
     issueEncrypted({ inClear: true })
 
-    await expect(receive(true)).rejects.toThrow(/answered in clear/)
+    const [credential] = await receive(true)
 
-    expect(await wallet.credentials.list()).toEqual([])
+    expect(credential?.type).toBe('urn:eudi:pid:1')
     const [exchange] = await wallet.exchanges.list()
-    expect(exchange?.status).toBe('failed')
+    expect(exchange?.status).toBe('succeeded')
+    expect(findingsOf(exchange)).toEqual([
+      expect.objectContaining({
+        code: 'vci.credential_response.not_encrypted',
+        severity: 'error',
+        area: 'issuance',
+        step: 'issuance',
+        message: expect.stringMatching(/answered in clear \(application\/json\)/),
+      }),
+    ])
     expect(credentialMessage(exchange)?.request.plaintext).toContain('credential_response_encryption')
   })
 
-  it('fails, storing nothing, when the response names another key than the one medusa sent', async () => {
+  it('reports a response that names another key than the one medusa sent, and reads it all the same', async () => {
     advertise({
       credential_request_encryption: requestEncryption({ jwks: { keys: [issuerKey] } }),
       credential_response_encryption: responseEncryption(),
     })
     issueEncrypted({ kid: 'someone-else' })
 
-    await expect(receive(true)).rejects.toThrow(/names kid someone-else/)
+    const [credential] = await receive(true)
 
-    expect(await wallet.credentials.list()).toEqual([])
+    expect(credential?.type).toBe('urn:eudi:pid:1')
+    const [exchange] = await wallet.exchanges.list()
+    expect(findingsOf(exchange)).toEqual([
+      expect.objectContaining({
+        code: 'vci.credential_response.kid_mismatch',
+        severity: 'error',
+        message: expect.stringMatching(/names kid someone-else/),
+      }),
+    ])
     // What was decrypted is logged, so the mismatch can be inspected.
-    expect(credentialMessage((await wallet.exchanges.list())[0])?.response?.plaintext).toContain('credentials')
+    expect(credentialMessage(exchange)?.response?.plaintext).toContain('credentials')
+  })
+
+  it('refuses an answer in clear in strict mode for issuance, storing nothing', async () => {
+    await wallet.close()
+    wallet = await openWallet({
+      platform: issuer.platform(join(dir, 'strict.db')),
+      strict: { enabled: true, areas: ['issuance'] },
+    })
+    advertise({
+      credential_request_encryption: requestEncryption({ jwks: { keys: [issuerKey] } }),
+      credential_response_encryption: responseEncryption(),
+    })
+    issueEncrypted({ inClear: true })
+
+    const error = await receive(true).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect((error as StrictModeError).findings.map((finding) => finding.code)).toEqual([
+      'vci.credential_response.not_encrypted',
+    ])
+    expect(await wallet.credentials.list()).toEqual([])
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.status).toBe('failed')
+    expect(exchange?.steps.find((step) => step.name === 'storage')).toBeUndefined()
   })
 
   it('fails before the credential request when the issuer cannot encrypt', async () => {
