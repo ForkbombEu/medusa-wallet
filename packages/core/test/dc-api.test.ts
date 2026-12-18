@@ -310,6 +310,8 @@ describe('wallet.dcApi.inspect', () => {
         expect.objectContaining({ code: 'vp.dc_api.parameter_unused', severity: 'warning' }),
       ]),
     )
+    // The error carries them too, as the exchange log keeps them.
+    expect((error as PresentationRequestError).findings).toEqual(exchange?.findings)
   })
 
   it('refuses a multi-signed request as invalid_request_object, named', async () => {

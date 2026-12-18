@@ -108,7 +108,7 @@ export interface Presentation {
    * Parses an authorization request URI (`openid4vp://`, `haip-vp://`, `https://`..., any scheme; by value, by
    * reference or plain), fetches and verifies its Request Object, reports the verifier and whether the trust policy
    * trusts it (report only), and matches its DCQL query against the wallet's credentials. Unmatched queries are
-   * reported, not errors. Fails with PresentationRequestError.
+   * reported, not errors. Fails with PresentationRequestError, carrying every finding made before the failure.
    */
   resolveRequest(requestUri: string, options?: ResolveRequestOptions): Promise<ResolvedPresentationRequest>
   /**
@@ -446,6 +446,8 @@ export function createPresentation(
       // What an earlier request marked is its own: this one marks its request_uri, then its response_uri.
       transport?.clear()
       if (requestUriParameter !== undefined) transport?.endpoint(requestUriParameter)
+      // What the resolution found before a failure, reported with it (a resolved request reports its own findings).
+      const found: Finding[] = []
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
@@ -460,6 +462,7 @@ export function createPresentation(
               byValue ?? uri,
               verifierTrust,
               post?.log.walletNonce.received,
+              found,
             )
             const dcql = await requestDcql(agent.context, credo, options.scopes, {
               fetch: agent.config.agentDependencies.fetch,
@@ -467,6 +470,7 @@ export function createPresentation(
               allowInsecureHttp,
               issuedBy,
             })
+            found.push(...(dcql?.findings ?? []))
             const request = toResolvedRequest(verifier, uri, answeredPayload(credo, dcql), post?.log, dcql)
             // As sent: a request by scope carries no dcql_query.
             request.raw = JSON.parse(JSON.stringify(credo.authorizationRequestPayload)) as Record<string, unknown>
@@ -510,8 +514,11 @@ export function createPresentation(
         } catch (error) {
           if (error instanceof StrictModeError) throw error
           if (post) recorder.report(...post.findings)
+          recorder.report(...found)
           const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true, post)
           settle(exchange, failure)
+          // The error carries what the request was found with before it failed, as the exchange log keeps it.
+          failure.findings = [...exchange.findings]
           await persist(exchange)
           throw failure
         } finally {
