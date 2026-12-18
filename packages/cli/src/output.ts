@@ -12,6 +12,7 @@ import {
   PresentationRequestError,
   StatusCheckError,
   StrictModeError,
+  UnsupportedCredentialError,
 } from '@medusa-wallet/core'
 
 // mdoc claims can hold CBOR bytes, maps and big integers; render them as plain JSON.
@@ -53,11 +54,19 @@ export function assessmentNote(findings: readonly Finding[], documents: number):
 }
 
 /**
- * The findings a failed issuance carries, from `level` up: what the issuer assessment and the flow found before the
- * failure (`OfferResolutionError`, `IssuanceError`). Empty for any other error.
+ * The findings a failed issuance or import carries, from `level` up: what the issuer assessment and the flow found
+ * before the failure (`OfferResolutionError`, `IssuanceError`), what is wrong with a credential that cannot be
+ * imported (`UnsupportedCredentialError`). Empty for any other error.
  */
 export function failureFindings(error: unknown, level: FindingSeverity): string {
-  if (!(error instanceof OfferResolutionError || error instanceof IssuanceError)) return ''
+  if (
+    !(
+      error instanceof OfferResolutionError ||
+      error instanceof IssuanceError ||
+      error instanceof UnsupportedCredentialError
+    )
+  )
+    return ''
   return findingLines(error.findings, level)
 }
 
