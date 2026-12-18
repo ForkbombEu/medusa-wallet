@@ -48,6 +48,8 @@ let statusError = $state.raw<unknown>()
 let withAggregation = $state(false)
 /** Whether the last check asked for the aggregation, so a missing one can be told apart from one not asked for. */
 let askedAggregation = $state(false)
+/** When its verification ran: as an issuance received it, or as it was imported. */
+const checkedOn = $derived(credential?.verificationReport?.checkedOn === 'import' ? 'on import' : 'on receipt')
 /** The log of the last check, failed ones included when a request went out. */
 const statusLog = $derived.by(() => {
   const exchangeId =
@@ -152,9 +154,11 @@ async function remove() {
         <div><dt>Stored</dt><dd class="data">{formatDateTime(credential.storedAt)}</dd></div>
         <div><dt>Identifier</dt><dd class="data cell-wrap">{credential.id}</dd></div>
         <div>
-          <dt>Verified on receipt</dt>
+          <dt>Verified</dt>
           <dd>
-            {#if credential.verification !== 'failed'}Yes{:else}<span class="status-chip status-unverified">Unverified</span>{/if}
+            {#if credential.verification === 'verified'}Yes, {checkedOn}
+            {:else if credential.verification === 'failed'}<span class="status-chip status-unverified">Unverified</span> {checkedOn}
+            {:else}<span class="status-chip status-unchecked">Not checked</span> stored before medusa recorded verification{/if}
           </dd>
         </div>
       </dl>
@@ -168,7 +172,7 @@ async function remove() {
         <Findings
           findings={credential.verificationReport.findings}
           level={findingsLevel}
-          title="What verifying it on receipt found"
+          title="What verifying it {checkedOn} found"
         />
       {/if}
 

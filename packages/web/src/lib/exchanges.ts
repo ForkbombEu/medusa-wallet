@@ -17,9 +17,16 @@ export interface RowItem {
   label: string
   format: string | undefined
   href: string
-  /** A held credential that did not verify on receipt, or is bound to a key the wallet does not hold. */
-  unverified?: true
+  /**
+   * A held credential that did not verify (`failed`: on receipt or import, or bound to a key the wallet does not hold),
+   * or that was stored before medusa recorded verification (`unchecked`). Absent when it verified.
+   */
+  verification?: 'failed' | 'unchecked'
 }
+
+/** The verification state a row shows for `credential`: nothing when it verified. */
+const notVerified = ({ verification }: Credential): Pick<RowItem, 'verification'> =>
+  verification === 'verified' ? {} : { verification }
 
 export interface IssuanceRow {
   key: string
@@ -120,7 +127,7 @@ export function issuanceRows(exchanges: Exchange[], credentials: Credential[]): 
         label: credential.type,
         format: credential.format,
         href: exchange.status === 'succeeded' ? links.credential(credential.id) : detail,
-        ...(credential.verification === 'failed' && { unverified: true }),
+        ...notVerified(credential),
       }))
       if (items.length === 0)
         items = offeredConfigurations(exchange).map((configuration) => ({
@@ -150,7 +157,7 @@ export function issuanceRows(exchanges: Exchange[], credentials: Credential[]): 
           label: credential.type,
           format: credential.format,
           href: links.credential(credential.id),
-          ...(credential.verification === 'failed' && { unverified: true }),
+          ...notVerified(credential),
         },
       ],
       issuer: credential.issuer,

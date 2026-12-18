@@ -121,7 +121,7 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
                 {#each row.items as item, index (index)}
                   <span class="row-item">
                     <a href={item.href}>{item.label}</a>
-                    {#if item.unverified}<span class="status-chip status-unverified">Unverified</span>{/if}
+                    {#if item.verification === 'failed'}<span class="status-chip status-unverified">Unverified</span>{:else if item.verification === 'unchecked'}<span class="status-chip status-unchecked">Not checked</span>{/if}
                   </span>
                 {/each}
               </td>

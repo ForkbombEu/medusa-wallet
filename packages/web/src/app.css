@@ -303,6 +303,15 @@
 .status-unverified::before {
   background: var(--warning);
 }
+/* A credential stored before medusa recorded verification: nothing says either way, so neutral, as a received one. */
+.status-unchecked {
+  background: var(--bg-muted);
+  color: var(--fg-subtle);
+  border: 1px solid var(--border);
+}
+.status-unchecked::before {
+  background: var(--fg-muted);
+}
 /* On a narrow screen the table scrolls sideways in its wrap rather than crushing the detail. */
 .profile-table {
   min-width: 760px;
