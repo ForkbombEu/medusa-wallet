@@ -4,14 +4,7 @@ import { join } from 'node:path'
 import { Kms } from '@credo-ts/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { decodeStatusList, readStatusReference, statusAt } from '../src/credentials/status-list.js'
-import {
-  type Finding,
-  openWallet,
-  StatusCheckError,
-  type StrictMode,
-  StrictModeError,
-  type Wallet,
-} from '../src/index.js'
+import { type Finding, openWallet, type StrictMode, StrictModeError, type Wallet } from '../src/index.js'
 
 /** The status rules a list breaks: the warnings and errors found, but a status that is not VALID. */
 const problems = (findings: readonly Finding[] | undefined) =>
@@ -33,6 +26,13 @@ import {
 const STATUS_URI = 'https://status.medusa.test/lists/1'
 const HTTP_STATUS_URI = 'http://status.medusa.test/lists/1'
 const NOW = () => Math.floor(Date.now() / 1000)
+const JWT = 'application/statuslist+jwt'
+
+/** `jwt` with a signature of zeros, which verifies with no key. */
+const forge = (jwt: string) => {
+  const [header, payload] = jwt.split('.')
+  return `${header}.${payload}.${Buffer.from(new Uint8Array(64)).toString('base64url')}`
+}
 
 let testIssuer: TestIssuer
 
@@ -246,7 +246,7 @@ describe('checkStatus', () => {
     ['a signature that does not verify', { tamper: true }, 'signature does not verify'],
     ['a kid alone', { keyIn: 'kid' as const }, 'kid status-list-key alone is not resolved'],
     ['an index beyond the list', { statuses: [0], idx: 8 }, 'beyond the end of the list'],
-  ])('fails with StatusCheckError for %s, and logs the attempt', async (_name, options, message) => {
+  ])('establishes no status for %s, reports why and logs the attempt', async (_name, options, message) => {
     const {
       tamper,
       statuses = [0, 0, 0, 0],
@@ -259,19 +259,53 @@ describe('checkStatus', () => {
     }
     const credential = await credentialAt(idx)
     const jwt = await serve(statuses, token)
-    if (tamper) {
-      const [header, payload] = jwt.split('.')
-      const forged = `${header}.${payload}.${Buffer.from(new Uint8Array(64)).toString('base64url')}`
-      issuer.routes[STATUS_URI] = () =>
-        new Response(forged, { headers: { 'content-type': 'application/statuslist+jwt' } })
-    }
+    if (tamper) issuer.routes[STATUS_URI] = () => new Response(forge(jwt), { headers: { 'content-type': JWT } })
+
+    const checked = await wallet.credentials.checkStatus(credential.id)
+
+    expect(checked).toMatchObject({ established: false, reason: { message: expect.stringContaining(message) } })
+    expect(checked.status).toBeUndefined()
+    expect(checked.findings).toContainEqual(
+      expect.objectContaining({ code: checked.established ? undefined : checked.reason.code, severity: 'error' }),
+    )
+    const exchange = await wallet.exchanges.get(checked.exchangeId)
+    expect(exchange).toMatchObject({ kind: 'status', status: 'failed', error: { name: 'StatusCheckError' } })
+  })
+
+  it('reads on past a signature that does not verify: what the list says, unverified, and every rule it breaks', async () => {
+    const credential = await credentialAt(1)
+    const jwt = await serve([0, 1], { payload: { exp: NOW() - 3600 } })
+    issuer.routes[STATUS_URI] = () => new Response(forge(jwt), { headers: { 'content-type': JWT } })
+
+    const checked = await wallet.credentials.checkStatus(credential.id)
+
+    expect(checked).toMatchObject({
+      established: false,
+      reason: { code: 'status.unverifiable' },
+      idx: 1,
+      uri: STATUS_URI,
+      signer: { method: 'x5c' },
+      list: { format: 'jwt', bits: 1 },
+      unverified: { status: 'INVALID', value: 1 },
+    })
+    expect(checked.findings.map((finding) => finding.code)).toEqual(['status.unverifiable', 'status.list_expired'])
+  })
+
+  it('refuses a status it cannot establish with strict mode on for status, carrying what it found', async () => {
+    await wallet.close()
+    wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), strict: STRICT_STATUS })
+    const credential = await credentialAt(0)
+    issuer.routes[STATUS_URI] = () => new Response('down', { status: 503 })
 
     const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
 
-    expect(error).toBeInstanceOf(StatusCheckError)
-    expect((error as StatusCheckError).message).toContain(message)
-    const exchange = await wallet.exchanges.get((error as StatusCheckError).exchangeId ?? '')
-    expect(exchange).toMatchObject({ kind: 'status', status: 'failed', error: { name: 'StatusCheckError' } })
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect((error as StrictModeError).status).toMatchObject({
+      established: false,
+      reason: { code: 'status.http_error', response: 'down' },
+    })
+    const exchange = await wallet.exchanges.get((error as StrictModeError).exchangeId ?? '')
+    expect(exchange).toMatchObject({ status: 'failed', error: { name: 'StrictModeError' } })
   })
 
   // Each finding names the rule it breaks and how hard: an error fails the check with strict mode on for status.
@@ -327,14 +361,19 @@ describe('checkStatus', () => {
     expect(problems((await wallet.credentials.checkStatus(credential.id)).findings)).toEqual([])
   })
 
-  it('fails with the answer of a list that is not served', async () => {
+  it('reports the answer of a list that is not served', async () => {
     const credential = await credentialAt(0)
     issuer.routes[STATUS_URI] = () => new Response('gone', { status: 404 })
 
-    const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
+    const checked = await wallet.credentials.checkStatus(credential.id)
 
-    expect(error).toMatchObject({ name: 'StatusCheckError', message: 'The status list answered HTTP 404' })
-    expect((error as StatusCheckError).response).toBe('gone')
+    expect(checked).toMatchObject({
+      established: false,
+      reason: { code: 'status.http_error', message: 'The status list answered HTTP 404', response: 'gone' },
+      findings: [expect.objectContaining({ code: 'status.http_error', severity: 'error', step: 'status' })],
+    })
+    const exchange = await wallet.exchanges.get(checked.exchangeId)
+    expect(exchange?.error).toMatchObject({ name: 'StatusCheckError', detail: 'gone' })
   })
 
   describe('a list uri that is not https', () => {
@@ -368,32 +407,63 @@ describe('checkStatus', () => {
       )
     })
 
+    it('fetched with allowInsecureHttp and failing, gives the failure as the reason, not the warning', async () => {
+      await wallet.close()
+      wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), allowInsecureHttp: true })
+      issuer.routes[HTTP_STATUS_URI] = () => new Response('down', { status: 503 })
+      const credential = await httpCredential()
+
+      const checked = await wallet.credentials.checkStatus(credential.id)
+
+      expect(checked).toMatchObject({
+        established: false,
+        reason: { code: 'status.http_error', message: 'The status list answered HTTP 503', response: 'down' },
+      })
+      expect(checked.findings.map((finding) => finding.code)).toEqual(['status.uri_insecure', 'status.http_error'])
+      expect(await wallet.exchanges.get(checked.exchangeId)).toMatchObject({
+        error: { name: 'StatusCheckError', message: 'The status list answered HTTP 503' },
+      })
+    })
+
     it('is not fetched without allowInsecureHttp: no status, a warning, even in strict mode', async () => {
       await wallet.close()
       wallet = await openWallet({ platform: issuer.platform(join(dir, 'wallet.db')), strict: STRICT_STATUS })
       const credential = await httpCredential()
 
-      const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
+      const checked = await wallet.credentials.checkStatus(credential.id)
 
-      expect(error).toBeInstanceOf(StatusCheckError)
-      expect(error).not.toBeInstanceOf(StrictModeError)
-      expect((error as StatusCheckError).code).toBe('status.uri_insecure')
+      expect(checked).toMatchObject({
+        established: false,
+        reason: { code: 'status.uri_insecure' },
+        findings: [expect.objectContaining({ code: 'status.uri_insecure', severity: 'warning' })],
+      })
       expect(httpRequests()).toEqual([])
     })
   })
 
-  it('surfaces the reference on the credential; one without a reference cannot be checked', async () => {
+  it('surfaces the reference on the credential; one without a reference is reported, with no status', async () => {
     const withStatus = await credentialAt(7)
     expect((await wallet.credentials.get(withStatus.id)).statusList).toEqual({ uri: STATUS_URI, idx: 7 })
 
     const plain = await wallet.credentials.import(await testIssuer.sdJwtVc())
     expect(plain.statusList).toBeUndefined()
-    await expect(wallet.credentials.checkStatus(plain.id)).rejects.toThrow('carries no status list reference')
+    const unchecked = {
+      established: false,
+      reason: { code: 'status.no_reference', message: 'The credential carries no status list reference' },
+      findings: [expect.objectContaining({ code: 'status.no_reference', severity: 'info' })],
+    }
+    expect(await wallet.credentials.checkStatus(plain.id)).toMatchObject(unchecked)
 
     const mdoc = await wallet.credentials.import(await testIssuer.mdoc())
     expect(mdoc.statusList).toBeUndefined()
-    await expect(wallet.credentials.checkStatus(mdoc.id)).rejects.toThrow('carries no status list reference')
-    expect(await wallet.exchanges.list({ kind: 'status' })).toEqual([])
+    const checked = await wallet.credentials.checkStatus(mdoc.id)
+    expect(checked).toMatchObject(unchecked)
+    // Nothing was sent: the exchange holds the finding alone.
+    expect(await wallet.exchanges.get(checked.exchangeId)).toMatchObject({
+      kind: 'status',
+      status: 'failed',
+      steps: [{ name: 'status', messages: [] }],
+    })
   })
 
   it('receives a credential whose list is revoked and signed by another key, checking it once, with a warning', async () => {
@@ -524,7 +594,7 @@ describe('checkStatus', () => {
       ['bytes that are no CWT', { garbage: true }, 'is not a status list CWT'],
       // §5.2: the COSE message MUST be tagged; Credo's StatusListCwt reads no other.
       ['an untagged COSE_Sign1', { untagged: true }, 'Expected a tagged COSE_Sign1 (tag 18)'],
-    ])('fails with StatusCheckError for %s, and logs the attempt', async (_name, options, message) => {
+    ])('establishes no status for %s, reports why and logs the attempt', async (_name, options, message) => {
       const {
         statuses = [0, 0, 0, 0],
         idx = 3,
@@ -544,11 +614,11 @@ describe('checkStatus', () => {
           new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': contentType } })
       }
 
-      const error = await wallet.credentials.checkStatus(credential.id).catch((caught: unknown) => caught)
+      const checked = await wallet.credentials.checkStatus(credential.id)
 
-      expect(error).toBeInstanceOf(StatusCheckError)
-      expect((error as StatusCheckError).message).toContain(message)
-      const exchange = await wallet.exchanges.get((error as StatusCheckError).exchangeId ?? '')
+      expect(checked).toMatchObject({ established: false, reason: { message: expect.stringContaining(message) } })
+      expect(checked.status).toBeUndefined()
+      const exchange = await wallet.exchanges.get(checked.exchangeId)
       expect(exchange).toMatchObject({ kind: 'status', status: 'failed', error: { name: 'StatusCheckError' } })
     })
 
@@ -643,7 +713,7 @@ describe('checkStatus', () => {
       serveAggregation()
 
       const plain = await wallet.credentials.checkStatus(credential.id)
-      expect(plain.list.aggregationUri).toBe(AGGREGATION_URI)
+      expect(plain.list?.aggregationUri).toBe(AGGREGATION_URI)
       expect(plain.aggregation).toBeUndefined()
       expect(aggregationRequests()).toEqual([])
 

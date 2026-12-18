@@ -1,6 +1,6 @@
 import {
   type Credential,
-  type CredentialStatus,
+  type EstablishedCredentialStatus,
   StatusCheckError,
   StrictModeError,
   WalletOpenError,
@@ -229,8 +229,9 @@ describe('CredentialDetail', () => {
 
   describe('status', () => {
     const statusList = { uri: 'https://status.example/lists/1', idx: 7 }
-    const checked = (overrides: Partial<CredentialStatus> = {}): CredentialStatus => ({
+    const checked = (overrides: Partial<EstablishedCredentialStatus> = {}): EstablishedCredentialStatus => ({
       credentialId: 'cred-1',
+      established: true,
       status: 'INVALID',
       value: 1,
       idx: 7,
