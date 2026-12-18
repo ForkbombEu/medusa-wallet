@@ -59,7 +59,7 @@ export function verifierTrustAnchorProblem(anchor: string): string | undefined {
 }
 
 /** Whether `issuer` signed `certificate`, its validity dates aside. */
-async function signedBy(
+export async function signedBy(
   webCrypto: CredoWebCrypto,
   certificate: X509Certificate,
   issuer: X509Certificate,

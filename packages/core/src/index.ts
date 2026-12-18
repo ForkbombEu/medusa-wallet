@@ -92,6 +92,7 @@ export {
   type StartedAuthorization,
 } from './issuance/authorization.js'
 export type { Issuance, ReceivePreAuthorizedOptions } from './issuance/issuance.js'
+export { issuerTrustAnchorProblem } from './issuance/issuer-x509.js'
 export type { IssuerNotification, NotificationEvent } from './issuance/notification.js'
 export type { OfferedCredentialConfiguration, ResolvedOffer } from './issuance/offer.js'
 export { PROOF_TYPES, type ProofType } from './keys/holder-binding.js'

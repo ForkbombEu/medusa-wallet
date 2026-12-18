@@ -11,11 +11,13 @@ import { OpenId4VcModule } from '@credo-ts/openid4vc'
 import type { WalletPlatform } from './platform.js'
 
 /**
- * How issuer X.509 certificate chains are trusted when a credential is verified.
- * - `presented-chain`: trust the root of whatever chain the credential carries. Signatures and
- *   chain consistency are still checked; only the trust anchor is taken from the credential itself.
- *   This lets a test wallet receive from any issuer.
- * - `{ certificates }`: trust only these base64 DER or PEM certificates.
+ * The issuer X.509 trust anchors.
+ * - `presented-chain`: none. Every received credential is verified against the root of the chain it carries:
+ *   signatures and chain consistency are checked, only the trust anchor is taken from the credential itself. This
+ *   lets a test wallet receive from any issuer.
+ * - `{ certificates }`: these base64 DER or PEM certificates. The credential is still verified as above and received;
+ *   whether its chain reaches one of them is reported as a finding (`issuance/issuer-x509.ts`), a `warning` when it
+ *   reaches none.
  */
 export type TrustPolicy = 'presented-chain' | { certificates: string[] }
 
@@ -29,24 +31,20 @@ export interface AgentOptions {
 }
 
 /**
- * The verification type of an OpenID4VP Request Object (RFC 9101), as Credo's openid4vc module names it. Only a DC API
- * request comes here, resolved by Credo (`presentation/dc-api.ts`): its chain is verified against its own root
- * whatever the policy, and checked against the verifier trust anchors apart (`presentation/verifier-x509.ts`). A
- * request to a `response_uri` never does: medusa verifies its signer itself (`presentation/resolve.ts`).
+ * Credo verifies every X.509 chain against the root it carries, whatever the policy: received credentials (the issuer
+ * trust anchors are checked apart, `issuance/issuer-x509.ts`) and DC API Request Objects, which Credo resolves
+ * (`presentation/dc-api.ts`, checked against the verifier trust anchors apart, `presentation/verifier-x509.ts`). A
+ * request to a `response_uri` never comes here: medusa verifies its signer itself (`presentation/resolve.ts`).
  */
-const AUTHORIZATION_REQUEST_VERIFICATION = 'oauth2SecuredAuthorizationRequest'
-
 // `{ type: string }` admits the verification types other modules (openid4vc) add to the context.
-function trustedIssuers(trust: TrustPolicy): GetTrustedIssuersForVerification<VerificationSigner, { type: string }> {
-  return async (_agentContext, { signer, verification }) => {
-    // DID-signed credentials fall through to Credo's DID resolution.
-    if (signer.method !== 'x509') return undefined
-    const issuance =
-      trust === 'presented-chain' || verification.type === AUTHORIZATION_REQUEST_VERIFICATION
-        ? signer.certificateChain.slice(-1).map((certificate) => certificate.toString('base64'))
-        : trust.certificates
-    return { trustedIssuers: [{ method: 'x509', issuance }] }
-  }
+const presentedChain: GetTrustedIssuersForVerification<VerificationSigner, { type: string }> = async (
+  _agentContext,
+  { signer },
+) => {
+  // DID-signed credentials fall through to Credo's DID resolution.
+  if (signer.method !== 'x509') return undefined
+  const issuance = signer.certificateChain.slice(-1).map((certificate) => certificate.toString('base64'))
+  return { trustedIssuers: [{ method: 'x509', issuance }] }
 }
 
 /**
@@ -88,14 +86,14 @@ function skipMdocStatusOnVerify(agent: Agent): void {
 
 /** `fetch` replaces the platform's, e.g. to record exchanges; it should call the platform's in turn. */
 export function createAgent(
-  { platform, trust = 'presented-chain', allowInsecureHttp = false }: AgentOptions,
+  { platform, allowInsecureHttp = false }: AgentOptions,
   fetch: typeof globalThis.fetch = platform.dependencies.fetch,
 ) {
   const agent = new Agent({
     config: {
       logger: new ConsoleLogger(LogLevel.Off),
       allowInsecureHttpUrls: allowInsecureHttp,
-      getTrustedIssuersForVerification: trustedIssuers(trust),
+      getTrustedIssuersForVerification: presentedChain,
     },
     dependencies: { ...platform.dependencies, fetch },
     modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
