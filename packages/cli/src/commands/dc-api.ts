@@ -8,7 +8,7 @@ import {
 } from '@medusa-wallet/core'
 import type { Command } from 'commander'
 import type { Io } from '../io.js'
-import { findingLines, toJson } from '../output.js'
+import { failureFindings, findingLines, toJson } from '../output.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 
 /** `present dc-api`'s own flag. */
@@ -41,7 +41,10 @@ export function inspectionNote(inspection: DcApiInspection, level: FindingSeveri
   ].join('')
 }
 
-/** Inspects the DC API request in `text` for `origin` and reports it on stderr. */
+/**
+ * Inspects the DC API request in `text` for `origin` and reports it on stderr; when its resolution fails, prints the
+ * findings the failure carries first.
+ */
 export async function inspectDcApi(
   io: Io,
   dcApi: DcApiInspector,
@@ -49,7 +52,13 @@ export async function inspectDcApi(
   origin: string,
   level: FindingSeverity = 'warning',
 ): Promise<DcApiInspection> {
-  const inspection = await dcApi.inspect(text, { origin })
+  let inspection: DcApiInspection
+  try {
+    inspection = await dcApi.inspect(text, { origin })
+  } catch (error) {
+    io.stderr(failureFindings(error, level))
+    throw error
+  }
   io.stderr(inspectionNote(inspection, level))
   return inspection
 }

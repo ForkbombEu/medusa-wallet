@@ -16,10 +16,11 @@ import {
   type PresentationResult,
   type RequestUriPostOptions,
   type ResolvedPresentationRequest,
+  type ResolveRequestOptions,
 } from '@medusa-wallet/core'
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
-import { findingLines, loggedExchange, toJson } from '../output.js'
+import { failureFindings, findingLines, loggedExchange, toJson } from '../output.js'
 import { exchangeProfiles, profileNote } from '../profiles.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 import { registerDcApi } from './dc-api.js'
@@ -289,6 +290,25 @@ export function verifierNote(request: ResolvedPresentationRequest, level: Findin
 }
 
 /**
+ * Resolves the request; when that fails, prints the findings the failure carries (what the request was found with
+ * before it failed) first, as a failed issuance does.
+ */
+async function resolving(
+  io: Io,
+  presentation: Presentation,
+  uri: string,
+  options: ResolveRequestOptions,
+  level: FindingSeverity,
+): Promise<ResolvedPresentationRequest> {
+  try {
+    return await presentation.resolveRequest(uri, options)
+  } catch (error) {
+    io.stderr(failureFindings(error, level))
+    throw error
+  }
+}
+
+/**
  * Resolves the request, reports its verifier on stderr, then presents or declines it as `action` says. With
  * `notifyVerifier`, a failure to resolve or to present tells the verifier (an Error Response, OpenID4VP 1.0 §8.5).
  */
@@ -302,11 +322,8 @@ export async function answerRequest(
   requestUriPost?: RequestUriPostOptions,
   scopes: Record<string, Record<string, unknown>> = {},
 ): Promise<PresentationResult | DeclineResult> {
-  const request = await presentation.resolveRequest(uri, {
-    notifyVerifier,
-    ...(requestUriPost && { requestUriPost }),
-    ...scopeOption(scopes),
-  })
+  const options = { notifyVerifier, ...(requestUriPost && { requestUriPost }), ...scopeOption(scopes) }
+  const request = await resolving(io, presentation, uri, options, level)
   io.stderr(verifierNote(request, level))
   if (action.action === 'decline') {
     return presentation.decline(request, {
@@ -361,11 +378,8 @@ export async function inspectRequest(
   requestUriPost?: RequestUriPostOptions,
   scopes: Record<string, Record<string, unknown>> = {},
 ): Promise<ResolvedPresentationRequest> {
-  const request = await presentation.resolveRequest(uri, {
-    notifyVerifier,
-    ...(requestUriPost && { requestUriPost }),
-    ...scopeOption(scopes),
-  })
+  const options = { notifyVerifier, ...(requestUriPost && { requestUriPost }), ...scopeOption(scopes) }
+  const request = await resolving(io, presentation, uri, options, level)
   io.stderr(verifierNote(request, level) + choiceNote(request))
   return request
 }

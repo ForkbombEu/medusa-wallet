@@ -28,7 +28,7 @@ import {
   verifierNote,
 } from '../src/commands/present.js'
 import type { Io } from '../src/io.js'
-import { errorLine, loggedExchange, presentationFailureDetail } from '../src/output.js'
+import { errorLine, failureFindings, loggedExchange, presentationFailureDetail } from '../src/output.js'
 import { UsageError } from '../src/wallet.js'
 import { runCli } from './support/run-cli.js'
 
@@ -651,6 +651,38 @@ describe('present against core', () => {
     expect(calls).toEqual([['resolveRequest', { uri, options: { notifyVerifier: true } }]])
     expect(io.err).toMatch(/^verifier: /)
     expect(io.err).toContain(choiceNote(request()))
+  })
+
+  it('prints the findings a failed resolution carries, from the level up, for present and present inspect', async () => {
+    const trust: Finding = {
+      code: 'trust.verifier.anchors_not_configured',
+      severity: 'error',
+      message: 'no verifier trust anchors',
+      spec: 'OpenID4VP 1.0 §5.9.3',
+      step: 'request',
+      area: 'trust',
+    }
+    const fact: Finding = { ...trust, code: 'vp.request.scope_mapped', severity: 'info', area: 'presentation' }
+    const failure = new PresentationRequestError('transaction_data names no query', 'invalid_transaction_data', {
+      exchangeId: 'vp-1',
+    })
+    failure.findings = [trust, fact]
+    const { presentation } = fakePresentation()
+    presentation.resolveRequest = async () => {
+      throw failure
+    }
+    const line =
+      'error: trust: no verifier trust anchors [trust.verifier.anchors_not_configured] (OpenID4VP 1.0 §5.9.3)\n'
+
+    const answering = capturingIo()
+    await expect(answerRequest(answering, presentation, uri, presentAction({}), false)).rejects.toBe(failure)
+    expect(answering.err).toBe(line)
+    const inspecting = capturingIo()
+    await expect(inspectRequest(inspecting, presentation, uri, false, 'info')).rejects.toBe(failure)
+    expect(inspecting.err).toBe(
+      `${line}info: presentation: no verifier trust anchors [vp.request.scope_mapped] (OpenID4VP 1.0 §5.9.3)\n`,
+    )
+    expect(failureFindings(new PresentationError('refused', undefined), 'info')).toBe('')
   })
 
   it('passes the scopes of the config on, only when it maps any', async () => {
