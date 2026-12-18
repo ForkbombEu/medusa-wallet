@@ -38,9 +38,11 @@ export const PRESENTATION_ERROR_CODES: readonly PresentationErrorCode[] = [
 export const PRESENTED_FORMATS: readonly CredentialFormat[] = ['dc+sd-jwt', 'mso_mdoc']
 
 /**
- * The client identifier prefixes (OpenID4VP 1.0 §5.9) medusa presents to. `pre-registered` is a client id without a
- * prefix (§5.9.2): medusa knows no pre-registered verifier, and reports one (`trust.verifier.pre_registered_unknown`).
- * Resolving a request under any other (`x509_san_uri`, `origin`) fails with PresentationRequestError.
+ * The client identifier prefixes (OpenID4VP 1.0 §5.9) of a request medusa resolves. `pre-registered` is a client id
+ * without a prefix (§5.9.2): medusa knows no pre-registered verifier, and reports one
+ * (`trust.verifier.pre_registered_unknown`). `x509_san_uri`, a draft's, is a prefix medusa does not answer: it reports
+ * it (`trust.verifier.client_id_prefix_unsupported`), checks nothing it requires, and presents under the client id as
+ * sent. A prefix `@openid4vc/openid4vp` does not know, and `origin` outside the DC API, fail the resolution.
  */
 export type VerifierClientIdPrefix =
   | 'x509_san_dns'
@@ -50,6 +52,7 @@ export type VerifierClientIdPrefix =
   | 'verifier_attestation'
   | 'openid_federation'
   | 'pre-registered'
+  | 'x509_san_uri'
 
 /**
  * A claims path pointer as a DCQL query carries it (OpenID4VP 1.0 §7): an object key (string), an array position
@@ -151,11 +154,13 @@ export interface PresentationRequestSigner {
  *   request authenticates that is one of `WalletOptions.verifierTrustedClientIds` (for `x509_san_dns` and
  *   `verifier_attestation`, only when an anchor already vouches for the certificate or attester).
  * - `unknown`: nothing vouches for the verifier: no anchors configured, a chain up to a root no anchor is, an unsigned
- *   request (`redirect_uri`), a request signed by a DID or a bare key, a pre-registered verifier, a verifier in no
+ *   request (`redirect_uri`, signed or not), a request signed by a DID or a bare key, a pre-registered verifier or one
+ *   under a prefix medusa does not answer, a verifier in no
  *   known federation or one whose federation gives no metadata; with `unreachable`, its federation could not be
  *   fetched.
  * - `invalid`: the request does not authenticate its verifier, or the chain is broken: a Request Object signature
- *   that does not verify, a client id its signer does not match, a Verifier Attestation missing, unreadable, without
+ *   that does not verify, or an `x509_*` one without `x5c` or with an unreadable leaf, a client id its signer does not
+ *   match, a Verifier Attestation missing, unreadable, without
  *   `cnf` or whose signature does not verify, a federation `kid` missing or not listed, a certificate not signed by
  *   the next, one expired or not yet valid, an invalid federation statement.
  */

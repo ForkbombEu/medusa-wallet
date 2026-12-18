@@ -415,20 +415,8 @@ describe('presentation', () => {
       return { error: refused, exchange }
     }
 
-    it('refuses an expired Request Object as invalid_request_object, whoever signed it', async () => {
-      await expectRefused(
-        await byValue({ exp: Math.floor(Date.now() / 1000) - 60 }),
-        'invalid_request_object',
-        /expired at/,
-      )
-    })
-
-    it('refuses a signed request under client id prefix redirect_uri as invalid_request', async () => {
-      await expectRefused(await byValue({ client_id: `redirect_uri:${FAKE_RESPONSE_URI}` }), 'invalid_request')
-    })
-
-    it('refuses a client id prefix medusa does not answer as invalid_request', async () => {
-      await expectRefused(await byValue({ client_id: `x509_san_uri:${FAKE_RESPONSE_URI}` }), 'invalid_request')
+    it('refuses client id prefix origin outside the DC API as invalid_request (§5.9.3)', async () => {
+      await expectRefused(await byValue({ client_id: 'origin:https://verifier.medusa.test' }), 'invalid_request')
     })
 
     it('refuses a request_uri that answers 404 as invalid_request, with what it answered', async () => {
@@ -641,6 +629,125 @@ describe('presentation', () => {
         signer: { method: 'verifier_attestation', alg: 'ES256' },
         trust: { status: 'invalid', reason: expect.stringContaining('no Verifier Attestation JWT') },
       })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, string]>([
+      ['an expired Request Object', { exp: Math.floor(Date.now() / 1000) - 60 }, {}, 'vp.request_object.expired'],
+      [
+        'a Request Object not valid yet',
+        { nbf: Math.floor(Date.now() / 1000) + 3600 },
+        {},
+        'vp.request_object.not_yet_valid',
+      ],
+      ['a Request Object typ other than oauth-authz-req+jwt', {}, { typ: 'JWT' }, 'vp.request_object.typ'],
+    ])(
+      'presents to %s, whoever signed it, refused in strict mode as invalid_request_object',
+      async (_case, parameters, header, code) => {
+        const request = await expectReported(await byValue(parameters, { header }), {
+          code,
+          area: 'presentation',
+          strictCode: 'invalid_request_object',
+        })
+        expect(request.verifier.trust.status).not.toBe('invalid')
+        await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      },
+    )
+
+    it.each(['by_value', 'by_reference'] as const)(
+      'presents %s under the Request Object client_id when the request names another, refused in strict mode as invalid_request',
+      async (delivery) => {
+        const { uri, payload } = await verifier.request({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, delivery })
+        const outer = new URL(uri)
+        outer.searchParams.set('client_id', 'x509_hash:not-the-signed-one')
+        const request = await expectReported(outer.toString(), {
+          code: 'vp.request.client_id_mismatch',
+          area: 'presentation',
+          strictCode: 'invalid_request',
+        })
+        expect(request.findings.find(({ code }) => code === 'vp.request.client_id_mismatch')).toMatchObject({
+          message: expect.stringContaining(`"x509_hash:not-the-signed-one" is not the Request Object's`),
+          spec: 'OpenID4VP 1.0 §5, RFC 9101 §5',
+        })
+        expect(request.verifier).toMatchObject({ clientId: payload.client_id, trust: { status: 'unknown' } })
+
+        await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+        expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: payload.client_id })
+      },
+    )
+
+    /** A warning: reported, and answered in strict mode for its area too. */
+    async function expectWarned(uri: string, code: string) {
+      const request = await wallet.presentation.resolveRequest(uri)
+      expect(request.findings).toContainEqual(
+        expect.objectContaining({ code, severity: 'warning', area: 'trust', step: 'request' }),
+      )
+      await wallet.close()
+      await open({ strict: { enabled: true, areas: ['trust'] } })
+      await expect(wallet.presentation.resolveRequest(uri)).resolves.toMatchObject({
+        findings: expect.arrayContaining([expect.objectContaining({ code })]),
+      })
+      await wallet.close()
+      await open()
+      return wallet.presentation.resolveRequest(uri)
+    }
+
+    it('presents to a signed request under client id prefix redirect_uri, with a warning strict mode answers', async () => {
+      // §5.9.3: such a request "cannot be signed", which is no MUST.
+      const request = await expectWarned(
+        await byValue({ client_id: `redirect_uri:${FAKE_RESPONSE_URI}` }),
+        'trust.verifier.redirect_uri_signed',
+      )
+      expect(request.verifier).toMatchObject({
+        clientIdPrefix: 'redirect_uri',
+        signer: { method: 'x5c', thumbprint: expect.any(String) },
+        trust: { status: 'unknown' },
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+      expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: `redirect_uri:${FAKE_RESPONSE_URI}` })
+    })
+
+    it('presents under a client id prefix medusa does not answer, with a warning strict mode answers', async () => {
+      // OpenID4VP 1.0 has no x509_san_uri: a draft 24 request (no vp_formats_supported) is the one that names it.
+      const uri = await byValue({ client_id: `x509_san_uri:${FAKE_RESPONSE_URI}`, client_metadata: undefined })
+      const request = await expectWarned(uri, 'trust.verifier.client_id_prefix_unsupported')
+      expect(request.findings).toContainEqual(expect.objectContaining({ spec: 'OpenID4VP 1.0 §5.9.2' }))
+      expect(request.verifier).toMatchObject({
+        clientIdPrefix: 'x509_san_uri',
+        clientId: `x509_san_uri:${FAKE_RESPONSE_URI}`,
+        signer: { method: 'x5c' },
+        trust: { status: 'unknown', reason: expect.stringContaining('x509_san_uri') },
+      })
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('presents under an x509_san_dns client id whose Request Object carries no x5c, unauthenticated', async () => {
+      const uri = await byValue({}, { header: { x5c: undefined } })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.x5c_missing',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toMatchObject({
+        clientId: `x509_san_dns:${FAKE_VERIFIER_HOST}`,
+        trust: { status: 'invalid', reason: expect.stringContaining('carries no x5c') },
+      })
+      expect(request.verifier.signer).toBeUndefined()
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+    })
+
+    it('presents under an x509_san_dns client id whose x5c leaf cannot be read, unauthenticated', async () => {
+      const uri = await byValue({}, { header: { x5c: ['bm90IGEgY2VydGlmaWNhdGU'] } })
+      const request = await expectReported(uri, {
+        code: 'trust.verifier.x5c_leaf_unreadable',
+        area: 'trust',
+        strictCode: 'invalid_request',
+      })
+      expect(request.verifier).toMatchObject({
+        signer: { method: 'x5c', chain: [] },
+        trust: { status: 'invalid', reason: expect.stringContaining('cannot be read') },
+      })
+      expect(request.verifier.signer?.thumbprint).toBeUndefined()
       await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
     })
 
@@ -1218,22 +1325,22 @@ describe('presentation', () => {
         dcqlQuery: FAKE_SD_JWT_PID_QUERY,
         delivery: 'by_value',
         clientIdPrefix: 'x509_hash',
-        parameters: { exp: Math.floor(Date.now() / 1000) - 60 },
+        transactionData: [{ type: 'payment', credential_ids: ['not-a-query'] }],
       })
-      const expired = requestObject ?? ''
-      const uri = `openid4vp://?${new URLSearchParams({ client_id: String(payload.client_id), request: expired })}`
+      const refused = requestObject ?? ''
+      const uri = `openid4vp://?${new URLSearchParams({ client_id: String(payload.client_id), request: refused })}`
 
       const error = (await wallet.presentation
         .resolveRequest(uri, { notifyVerifier: true })
         .catch((caught: unknown) => caught)) as PresentationRequestError
 
       const exchange = await wallet.exchanges.get(error.exchangeId ?? '')
-      expect(exchange?.error).toMatchObject({ name: 'PresentationRequestError', code: 'invalid_request_object' })
+      expect(exchange?.error).toMatchObject({ name: 'PresentationRequestError', code: 'invalid_transaction_data' })
       const log = exchange?.verification
       expect(log?.request).toMatchObject({
-        parameters: { client_id: payload.client_id, request: expired },
+        parameters: { client_id: payload.client_id, request: refused },
         requestObject: {
-          jwt: expired,
+          jwt: refused,
           header: { x5c: expect.any(Array) },
           chain: [{ subject: expect.any(String), der: expect.any(String) }],
         },
@@ -1241,8 +1348,8 @@ describe('presentation', () => {
       })
       expect(log?.request.resolved).toBeUndefined()
       expect(log?.errorResponse).toMatchObject({
-        error: 'invalid_request_object',
-        payload: { error: 'invalid_request_object', state: payload.state },
+        error: 'invalid_transaction_data',
+        payload: { error: 'invalid_transaction_data', state: payload.state },
         verifierResponse: { status: 200 },
       })
     })
