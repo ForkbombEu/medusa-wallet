@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DcApiInspection, DcApiInspector, Finding } from '@medusa-wallet/core'
+import { type DcApiInspection, type DcApiInspector, type Finding, PresentationRequestError } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inspectDcApi, inspectionNote, parseOrigin } from '../src/commands/dc-api.js'
 import type { Io } from '../src/io.js'
@@ -95,6 +95,23 @@ describe('present dc-api', () => {
       ].join(''),
     )
     expect(inspectionNote(result, 'info')).toContain('[vp.dc_api.unencrypted]')
+  })
+
+  it('prints the findings a failed resolution carries, from the level up, before failing', async () => {
+    const failure = new PresentationRequestError('not a DC API response mode', 'invalid_request')
+    failure.findings = [finding('error', 'vp.dc_api.response_mode'), finding('info', 'vp.dc_api.unencrypted')]
+    const dcApi: DcApiInspector = {
+      inspect: async () => {
+        throw failure
+      },
+    }
+    const io = capturingIo()
+
+    await expect(inspectDcApi(io, dcApi, '{}', ORIGIN)).rejects.toBe(failure)
+
+    expect(io.err).toBe(
+      'error: presentation: vp.dc_api.response_mode happened [vp.dc_api.response_mode] (OpenID4VP 1.0 Appendix A.2)\n',
+    )
   })
 })
 
