@@ -27,6 +27,7 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   trustAnchors: [anchor],
   verifierTrustAnchors: [],
   verifierTrustedClientIds: [],
+  verifierAttesters: [],
   findingsLevel: 'warning',
   strict: false,
   strictAreas: ['status'],
@@ -58,8 +59,16 @@ describe('createWalletSource', () => {
       federationTrustAnchors: [anchor],
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
+      verifierAttesters: [],
       strict: { enabled: false, areas: ['status'] },
     })
+  })
+
+  it('opens the wallet with the verifier attesters of the settings', async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    const attester = { issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1' }] } }
+    await createWalletSource(() => settings('', { verifierAttesters: [attester] })).get()
+    expect(openWallet).toHaveBeenCalledWith(expect.objectContaining({ verifierAttesters: [attester] }))
   })
 
   it('opens the wallet with the verifier trust anchors of the settings', async () => {

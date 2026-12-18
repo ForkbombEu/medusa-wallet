@@ -9,6 +9,8 @@ import {
   type StrictArea,
   type StrictMode,
   trustAnchorProblem,
+  type VerifierAttester,
+  verifierAttesterProblem,
   verifierTrustAnchorProblem,
   verifierTrustedClientIdProblem,
 } from '@medusa-wallet/core'
@@ -34,6 +36,11 @@ export interface Settings {
    * `verifier_attestation` one only when a verifier trust anchor vouches for its certificate or attester). Report only.
    */
   verifierTrustedClientIds: readonly string[]
+  /**
+   * The Verifier Attestation issuers trusted by their keys (core `verifierAttesters`, OpenID4VP 1.0 §12): each an
+   * `issuer`, the attestation's `iss`, and a JWKS of its public keys. Report only.
+   */
+  verifierAttesters: readonly VerifierAttester[]
   /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
   findingsLevel: FindingSeverity
   /** Strict mode (core `strict`): refuse a flow for an error finding of one of `strictAreas`. Off, only report. */
@@ -62,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   trustAnchors: defaults.federation.trustAnchors as FederationTrustAnchor[],
   verifierTrustAnchors: defaults.verifier.trustAnchors as string[],
   verifierTrustedClientIds: defaults.verifier.trustedClientIds as string[],
+  verifierAttesters: defaults.verifier.attesters as VerifierAttester[],
   findingsLevel: defaults.findings.level as FindingSeverity,
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
@@ -181,6 +189,14 @@ function storedTrustedClientIds(value: unknown): string[] | undefined {
   return valid ? (value as string[]) : undefined
 }
 
+/** Stored verifier attesters, when every one can still be used and no issuer is listed twice; otherwise none. */
+function storedAttesters(value: unknown): VerifierAttester[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const valid = value.every((attester) => verifierAttesterProblem(attester) === undefined)
+  const issuers = valid ? value.map((attester) => (attester as VerifierAttester).issuer) : []
+  return valid && new Set(issuers).size === issuers.length ? (value as VerifierAttester[]) : undefined
+}
+
 export function loadSettings(storage: Storage | undefined = defaultStorage()): Settings {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
@@ -192,6 +208,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       trustAnchors,
       verifierTrustAnchors,
       verifierTrustedClientIds,
+      verifierAttesters,
       findingsLevel,
       requestUriPost,
       scopes,
@@ -205,6 +222,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       verifierTrustAnchors: storedVerifierAnchors(verifierTrustAnchors) ?? DEFAULT_SETTINGS.verifierTrustAnchors,
       verifierTrustedClientIds:
         storedTrustedClientIds(verifierTrustedClientIds) ?? DEFAULT_SETTINGS.verifierTrustedClientIds,
+      verifierAttesters: storedAttesters(verifierAttesters) ?? DEFAULT_SETTINGS.verifierAttesters,
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
       requestUriPost: storedRequestUriPost(requestUriPost),
@@ -364,6 +382,45 @@ export function verifierTrustedClientIdInputProblem(
 ): string | undefined {
   try {
     parseVerifierTrustedClientId(text, clientIds)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/**
+ * The Verifier Attestation issuer the Settings add form describes: its `iss` and its public JWKS, as JSON text
+ * (`{ "keys": [ … ] }`). Throws with the reason when they are not one, or when `attesters` already holds that issuer.
+ */
+export function parseVerifierAttester(
+  issuer: string,
+  jwks: string,
+  attesters: readonly VerifierAttester[] = [],
+): VerifierAttester {
+  const iss = issuer.trim()
+  if (iss === '') throw new Error("Enter the attester's issuer, the iss of its attestations.")
+  if (attesters.some((attester) => attester.issuer === iss)) throw new Error(`${iss} is a verifier attester already.`)
+  if (jwks.trim() === '') throw new Error("Paste the attester's JWKS.")
+  let keys: unknown
+  try {
+    keys = JSON.parse(jwks)
+  } catch {
+    throw new Error('Enter the JWKS as JSON: { "keys": [ … ] }.')
+  }
+  const attester = { issuer: iss, jwks: keys }
+  const problem = verifierAttesterProblem(attester)
+  if (problem) throw new Error(sentence(problem))
+  return attester as VerifierAttester
+}
+
+/** Why the add form does not describe a new verifier attester, or undefined when it does. */
+export function verifierAttesterInputProblem(
+  issuer: string,
+  jwks: string,
+  attesters: readonly VerifierAttester[] = [],
+): string | undefined {
+  try {
+    parseVerifierAttester(issuer, jwks, attesters)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)

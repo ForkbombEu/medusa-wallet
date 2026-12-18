@@ -29,6 +29,7 @@ import {
   scopesText,
   trustAnchorInputProblem,
   verifierAnchorView,
+  verifierAttesterInputProblem,
   verifierTrustAnchorInputProblem,
   verifierTrustedClientIdInputProblem,
 } from '../src/lib/settings.js'
@@ -62,6 +63,7 @@ describe('settings', () => {
       trustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
+      verifierAttesters: [],
       findingsLevel: 'warning',
       strict: false,
       strictAreas: ['status'],
@@ -70,6 +72,7 @@ describe('settings', () => {
     })
     expect(DEFAULT_SETTINGS.verifierTrustAnchors).toEqual(defaults.verifier.trustAnchors)
     expect(DEFAULT_SETTINGS.verifierTrustedClientIds).toEqual(defaults.verifier.trustedClientIds)
+    expect(DEFAULT_SETTINGS.verifierAttesters).toEqual(defaults.verifier.attesters)
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
     expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
@@ -90,6 +93,7 @@ describe('settings', () => {
       trustAnchors: [anchor],
       verifierTrustAnchors: [selfSignedCertificate()],
       verifierTrustedClientIds: ['x509_san_dns:verifier.example'],
+      verifierAttesters: [{ issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1' }] } }],
       findingsLevel: 'info' as const,
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
@@ -201,6 +205,32 @@ describe('settings', () => {
     ).toBe('x509_san_dns:verifier.example is a trusted client id already.')
   })
 
+  it('says why the add form holds no verifier attester', () => {
+    const jwks = JSON.stringify({ keys: [{ kty: 'EC', kid: 'a1', crv: 'P-256', x: 'x', y: 'y' }] })
+    const attester = { issuer: 'https://attester.example', jwks: JSON.parse(jwks) }
+    expect(verifierAttesterInputProblem('', jwks)).toBe("Enter the attester's issuer, the iss of its attestations.")
+    expect(verifierAttesterInputProblem('https://attester.example', '')).toBe("Paste the attester's JWKS.")
+    expect(verifierAttesterInputProblem('https://attester.example', '{')).toBe(
+      'Enter the JWKS as JSON: { "keys": [ … ] }.',
+    )
+    expect(verifierAttesterInputProblem('https://attester.example', '{ "keys": [] }')).toBe(
+      'The JWKS of https://attester.example has no keys.',
+    )
+    expect(verifierAttesterInputProblem('https://attester.example', jwks, [attester])).toBe(
+      'https://attester.example is a verifier attester already.',
+    )
+    expect(verifierAttesterInputProblem(' https://attester.example ', jwks)).toBeUndefined()
+  })
+
+  it('falls back to no verifier attesters when a stored one is unusable or listed twice', () => {
+    const attester = { issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1' }] } }
+    const twice = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierAttesters: [attester, attester] }) })
+    expect(loadSettings(twice).verifierAttesters).toEqual([])
+    const secret = { ...attester, jwks: { keys: [{ kty: 'EC', d: 'secret' }] } }
+    const unusable = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierAttesters: [secret] }) })
+    expect(loadSettings(unusable).verifierAttesters).toEqual([])
+  })
+
   it('falls back to no trusted client ids when a stored one cannot be trusted', () => {
     const verifierTrustedClientIds = ['x509_san_dns:verifier.example', 'redirect_uri:https://verifier.example/cb']
     const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustedClientIds }) })
@@ -221,6 +251,7 @@ describe('settings', () => {
         trustAnchors: {},
         verifierTrustAnchors: 'none',
         verifierTrustedClientIds: 'none',
+        verifierAttesters: 'none',
         findingsLevel: 'debug',
         strict: 'on',
         strictAreas: 'status',
