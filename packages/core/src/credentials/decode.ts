@@ -1,4 +1,5 @@
 import { DateOnly, type MdocRecord, type SdJwtVcRecord, X509Certificate } from '@credo-ts/core'
+import { isVerificationOnReceipt, VERIFICATION_METADATA_KEY } from '../issuance/receipt.js'
 import { statusOnReceiptOf, statusReferenceOf } from './status.js'
 import { readStatusReference } from './status-list.js'
 import type { Credential } from './types.js'
@@ -12,6 +13,14 @@ const fromEpochSeconds = (value: unknown): Date | undefined =>
 function statusOnReceipt(record: SdJwtVcRecord | MdocRecord): Pick<Credential, 'statusOnReceipt'> {
   const found = statusOnReceiptOf(record)
   return found ? { statusOnReceipt: found } : {}
+}
+
+// A credential stored without this metadata verified on receipt, or was stored before medusa kept unverified ones.
+function verification(record: SdJwtVcRecord | MdocRecord): Pick<Credential, 'verified' | 'verificationOnReceipt'> {
+  const found = record.metadata.get(VERIFICATION_METADATA_KEY)
+  return isVerificationOnReceipt(found)
+    ? { verified: found.verified, verificationOnReceipt: found }
+    : { verified: true }
 }
 
 export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
@@ -31,6 +40,7 @@ export function decodeSdJwtVcRecord(record: SdJwtVcRecord): Credential {
     raw: sdJwtVc.compact,
     ...(status && 'reference' in status && { statusList: status.reference }),
     ...statusOnReceipt(record),
+    ...verification(record),
   }
 }
 
@@ -64,5 +74,6 @@ export function decodeMdocRecord(record: MdocRecord): Credential {
     raw: mdoc.base64Url,
     ...(status && 'reference' in status && { statusList: status.reference }),
     ...statusOnReceipt(record),
+    ...verification(record),
   }
 }

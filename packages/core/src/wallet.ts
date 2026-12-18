@@ -14,6 +14,7 @@ import { createAuthorizationDetailsFetch } from './issuance/authorization-detail
 import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { createDeletionNotifier } from './issuance/notification.js'
+import { createReceiptVerification } from './issuance/receipt.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
 import { createVerifierTransport } from './presentation/transport.js'
@@ -142,6 +143,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       encryption,
       authorizationDetails,
       documents,
+      receipt: createReceiptVerification(agent),
       checkStatusOnReceipt: status.checkOnReceipt,
       strict,
       ...(anchors.length > 0 && {

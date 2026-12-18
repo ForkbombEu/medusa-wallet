@@ -23,6 +23,20 @@ export interface StatusOnReceipt {
   findings: Finding[]
 }
 
+/**
+ * What verifying a credential on receipt found, when anything failed. medusa keeps a credential that does not verify,
+ * or that is bound to a key the wallet does not hold, unless strict mode is on for `issuance`: a tester sees what is
+ * wrong with it, and can still present it (one whose key the wallet holds) to see what a verifier makes of it.
+ */
+export interface VerificationOnReceipt {
+  /** Always false: a credential that verifies has no `verificationOnReceipt`. */
+  verified: boolean
+  /** Whether the wallet holds the key the credential is bound to; one it does not hold is never a presentation candidate. */
+  keyHeld: boolean
+  /** One finding per rule the credential breaks (area `issuance`, step `issuance`), as in the issuance's `Exchange.findings`. */
+  findings: Finding[]
+}
+
 export type CredentialFormat = 'dc+sd-jwt' | 'mso_mdoc'
 
 /** A credential held by the wallet, decoded into format-independent fields. */
@@ -52,6 +66,14 @@ export interface Credential {
   statusList?: StatusReference
   /** What the status check on receipt found, when the credential pointed at a status list as it was received. */
   statusOnReceipt?: StatusOnReceipt
+  /**
+   * Whether the credential verified when it was received (signature, chain, disclosures, validity, `typ`, `vct`, the
+   * mdoc's checks) and is bound to a key the wallet holds. False only for a credential kept without strict mode for
+   * `issuance`; `verificationOnReceipt` then says why.
+   */
+  verified: boolean
+  /** What failed verifying the credential on receipt; absent when it verified. */
+  verificationOnReceipt?: VerificationOnReceipt
   /** The credential as issued: compact SD-JWT VC or base64url IssuerSigned. */
   raw: string
 }
