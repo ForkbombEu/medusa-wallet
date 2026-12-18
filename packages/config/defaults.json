@@ -20,6 +20,9 @@
       }
     ]
   },
+  "issuer": {
+    "trustAnchors": []
+  },
   "verifier": {
     "trustAnchors": [],
     "trustedClientIds": [],

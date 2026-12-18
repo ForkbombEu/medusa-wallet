@@ -13,6 +13,7 @@ import {
 } from '../../core/test/support/capture-wallet.js'
 import { TestIssuer } from '../../core/test/support/test-issuer.js'
 import { DEFAULT_CONFIG } from '../src/config.js'
+import { selfSignedCertificate } from './support/certificate.js'
 import { runCli } from './support/run-cli.js'
 
 // What capture-wallet heard from the wallet at its notification endpoint.
@@ -278,6 +279,24 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       .flatMap((step) => step.messages)
       .find((message) => new URL(message.request.url).pathname.endsWith('/credential'))
   }
+
+  it('receives from an issuer whose chain reaches none of the configured issuer trust anchors, with a warning', async () => {
+    const session = await createIssuanceSession({
+      issuer_configuration_id: 'eu-pid-jwt-proof-only',
+      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+      flow: 'pre_authorized_code',
+    })
+    const configFile = join(dir, 'config.json')
+    await writeFile(configFile, JSON.stringify({ issuer: { trustAnchors: [selfSignedCertificate()] } }))
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
+
+    expect(received.code).toBe(0)
+    expect(received.stderr).toMatch(
+      /^warning: trust: the SD-JWT VC urn:eudi:pid:1, signed by [^\n]+, has a certificate chain that reaches none of the issuer trust anchors; [^\n]+ \[trust\.issuer\.x5c_untrusted\] \(medusa policy\)$/m,
+    )
+    expect(JSON.parse((await runCli(['credentials', 'list'], env)).stdout)).toHaveLength(1)
+  })
 
   it('receives with --encrypt and shows the decrypted exchange', async () => {
     const session = await createIssuanceSession({
