@@ -81,6 +81,16 @@ describe('Receive', () => {
     expect(stub.receivePreAuthorized).toHaveBeenCalledWith(resolved, { txCode: '1234' })
   })
 
+  it('marks a received credential kept unverified', async () => {
+    const { stub } = setup()
+    stub.resolveOffer.mockResolvedValue(offer())
+    stub.receivePreAuthorized.mockResolvedValue([credential({ verification: 'failed' })])
+    await paste()
+
+    const alert = (await screen.findByText('1 credential received')).closest('.alert') as HTMLElement
+    expect(within(alert).getByText('Unverified')).toBeTruthy()
+  })
+
   it('sends the proof type chosen under Advanced, and leaves it to core by default', async () => {
     const { stub } = setup()
     const resolved = offer()

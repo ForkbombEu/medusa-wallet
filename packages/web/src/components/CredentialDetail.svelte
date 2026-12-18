@@ -151,7 +151,26 @@ async function remove() {
         <div><dt>Expires</dt><dd class="data">{formatDateTime(credential.expiresAt)}</dd></div>
         <div><dt>Stored</dt><dd class="data">{formatDateTime(credential.storedAt)}</dd></div>
         <div><dt>Identifier</dt><dd class="data cell-wrap">{credential.id}</dd></div>
+        <div>
+          <dt>Verified on receipt</dt>
+          <dd>
+            {#if credential.verification !== 'failed'}Yes{:else}<span class="status-chip status-unverified">Unverified</span>{/if}
+          </dd>
+        </div>
       </dl>
+
+      {#if credential.verificationReport}
+        {#if !credential.verificationReport.keyHeld}
+          <Alert variant="warning" title="Bound to a key the wallet does not hold">
+            Nothing can sign for it, so it is never offered to a verifier that asks for holder binding.
+          </Alert>
+        {/if}
+        <Findings
+          findings={credential.verificationReport.findings}
+          level={findingsLevel}
+          title="What verifying it on receipt found"
+        />
+      {/if}
 
       <Encoded {credential} {rows} />
 

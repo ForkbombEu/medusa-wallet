@@ -10,6 +10,7 @@ import {
   getPresentationSession,
   SD_JWT_PID_DCQL,
 } from '../../core/test/support/capture-wallet.js'
+import { TestIssuer } from '../../core/test/support/test-issuer.js'
 
 // Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
 // It needs CAPTURE_WALLET_URL and a Chromium (WEB_E2E_CHROME, or the one Playwright installed).
@@ -411,6 +412,44 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     const message = page.locator('details', { has: credentialRequest })
     await expect.poll(() => message.textContent()).toContain(SESSION.credential_configuration_id)
     expect(await message.textContent()).not.toContain('mdoc.jwt-proof')
+  }, 90_000)
+
+  // capture-wallet answers with an SD-JWT VC medusa's test issuer signs, its signature broken and bound to a key of the
+  // test issuer's own: the wallet keeps it, marked Unverified, with what it breaks.
+  it('keeps a credential that does not verify, marked unverified, with the findings', async () => {
+    const testIssuer = await TestIssuer.create()
+    let injected: string
+    try {
+      const [jwt = '', ...disclosures] = (await testIssuer.sdJwtVc()).split('~')
+      const last = jwt.at(-2) === 'A' ? 'B' : 'A'
+      injected = [`${jwt.slice(0, -2)}${last}${jwt.at(-1)}`, ...disclosures].join('~')
+    } finally {
+      await testIssuer.close()
+    }
+    const unverifiable = await createOffer('pre_authorized_code', {
+      issuance_response_scenario: { credential: { extra_parameters: { credentials: [{ credential: injected }] } } },
+    })
+    await page.goto(`${appUrl}#/receive`)
+    await page.getByLabel('Offer deeplink').fill(unverifiable)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+    await outcome.first().waitFor({ timeout: 60_000 })
+    const alert = page.getByRole('alert')
+    if (await alert.count()) {
+      expect.fail(`receive failed:\n${(await alert.first().textContent()) ?? ''}`)
+    }
+    expect(await page.locator('.received').getByText('Unverified').count()).toBe(1)
+    const found = page.getByText('What the issuance was found with').locator('..')
+    expect(await found.textContent()).toContain('issuance.credential.signature_invalid')
+    expect(await found.textContent()).toContain('issuance.credential.key_not_held')
+
+    await page.locator('.received').getByRole('link').first().click()
+    await page.getByText('Bound to a key the wallet does not hold').waitFor()
+    expect(await page.getByText('Unverified').count()).toBe(1)
+    expect(await page.getByText('What verifying it on receipt found').locator('..').textContent()).toContain(
+      'issuance.credential.signature_invalid',
+    )
+    await expect.poll(() => notified(unverifiable)).toEqual(['credential_accepted'])
   }, 90_000)
 
   // The status list is fetched through the proxy, afresh on each check: the revocation shows at once.

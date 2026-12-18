@@ -119,7 +119,10 @@ async function run(task: (wallet: Awaited<ReturnType<GetWallet>>) => Promise<Iss
             <tr>
               <td class="test-name data cell-wrap">
                 {#each row.items as item, index (index)}
-                  <a class="row-item" href={item.href}>{item.label}</a>
+                  <span class="row-item">
+                    <a href={item.href}>{item.label}</a>
+                    {#if item.unverified}<span class="status-chip status-unverified">Unverified</span>{/if}
+                  </span>
                 {/each}
               </td>
               <td class="cell-fit">{formats(row)}</td>

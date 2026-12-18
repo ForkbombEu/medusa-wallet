@@ -183,6 +183,21 @@ describe('Home', () => {
     expect(within(old as HTMLElement).getByText('No log')).toBeTruthy()
   })
 
+  it('marks a credential kept unverified in its row', async () => {
+    const wallet = stubWallet()
+    wallet.stub.list.mockResolvedValue([credential({ verification: 'failed' })])
+    wallet.stub.exchanges.list.mockResolvedValue([exchange()])
+    render(Home, { tab: 'issuances', getWallet: wallet.getWallet })
+    const table = await screen.findByRole('table', { name: 'Issuances' })
+    const [, row] = within(table).getAllByRole('row') as HTMLElement[]
+    expect(cells(row as HTMLElement)[0]).toBe('urn:eudi:pid:1 Unverified')
+    expect(
+      within(row as HTMLElement)
+        .getByRole('link', { name: 'urn:eudi:pid:1' })
+        .getAttribute('href'),
+    ).toBe('#/credentials/cred-1')
+  })
+
   it('deletes one issuance and the credential it stored, once confirmed', async () => {
     const { stub } = setup()
     const user = userEvent.setup()
