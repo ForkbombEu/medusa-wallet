@@ -198,6 +198,16 @@ describe('Home', () => {
     ).toBe('#/credentials/cred-1')
   })
 
+  it('marks a credential stored before medusa recorded verification as not checked', async () => {
+    const wallet = stubWallet()
+    wallet.stub.list.mockResolvedValue([credential({ verification: 'unchecked' })])
+    wallet.stub.exchanges.list.mockResolvedValue([])
+    render(Home, { tab: 'issuances', getWallet: wallet.getWallet })
+    const table = await screen.findByRole('table', { name: 'Issuances' })
+    const [, row] = within(table).getAllByRole('row') as HTMLElement[]
+    expect(cells(row as HTMLElement)[0]).toBe('urn:eudi:pid:1 Not checked')
+  })
+
   it('deletes one issuance and the credential it stored, once confirmed', async () => {
     const { stub } = setup()
     const user = userEvent.setup()

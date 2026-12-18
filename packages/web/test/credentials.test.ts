@@ -78,9 +78,31 @@ describe('CredentialDetail', () => {
 
   it('says a credential verified on receipt, with nothing more', async () => {
     setup()
-    expect(await screen.findByText('Verified on receipt')).toBeTruthy()
-    expect(screen.getByText('Yes')).toBeTruthy()
+    expect(await screen.findByText('Verified')).toBeTruthy()
+    expect(screen.getByText('Yes, on receipt')).toBeTruthy()
     expect(screen.queryByText('Unverified')).toBeNull()
+  })
+
+  it('says an imported credential was verified on import', async () => {
+    setup(
+      credential({
+        verificationReport: {
+          verified: true,
+          checkedOn: 'import',
+          checkedAt: new Date(2026, 4, 21, 9, 5),
+          keyHeld: true,
+          findings: [],
+        },
+      }),
+    )
+    expect(await screen.findByText('Yes, on import')).toBeTruthy()
+  })
+
+  it('says a credential stored before medusa recorded verification was not checked', async () => {
+    setup(credential({ verification: 'unchecked' }))
+    expect(await screen.findByText('Not checked')).toBeTruthy()
+    expect(screen.queryByText(/^Yes/)).toBeNull()
+    expect(screen.queryByText(/What verifying it/)).toBeNull()
   })
 
   it('marks a credential kept unverified, with what failed and why it cannot be presented', async () => {
