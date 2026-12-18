@@ -22,7 +22,8 @@
   },
   "verifier": {
     "trustAnchors": [],
-    "trustedClientIds": []
+    "trustedClientIds": [],
+    "attesters": []
   },
   "web": {
     "proxyUrl": "https://it.proxy.credimi.io/"

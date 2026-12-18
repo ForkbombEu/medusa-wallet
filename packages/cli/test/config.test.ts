@@ -14,6 +14,15 @@ const anchor = {
   jwks: { keys: [{ kty: 'EC', kid: 'k1', crv: 'P-256', x: 'x', y: 'y' }] },
 }
 
+// A Verifier Attestation issuer's public key, as capture-wallet publishes it.
+const ATTESTER_KEY = {
+  kty: 'EC',
+  crv: 'P-256',
+  kid: 'attester-1',
+  x: '2ldSq_sTWJLaPGrL4qQxw6GUFvlLFZMO8TdhYvam86I',
+  y: 'k6MOL1nQaXAVqFkgpJEf5irtNRwTHE85NU3YQ0HShEo',
+}
+
 describe('config', () => {
   it('defaults to the file of @medusa-wallet/config: the Credimi federation, checked, and its proxy', () => {
     const file = createRequire(import.meta.url)('@medusa-wallet/config/defaults.json')
@@ -32,18 +41,18 @@ describe('config', () => {
       requestUriPost: { walletMetadata: true, walletNonce: true, encryption: true },
       scopes: {},
     })
-    // No verifier trust anchors: verifier chains are reported as not checked against anchors. No trusted client ids.
-    expect(DEFAULT_CONFIG.verifier).toEqual({ trustAnchors: [], trustedClientIds: [] })
+    // No verifier trust anchors: x509 chains are reported as not validated. No trusted client ids, no attesters.
+    expect(DEFAULT_CONFIG.verifier).toEqual({ trustAnchors: [], trustedClientIds: [], attesters: [] })
   })
 
   it('reads verifier trust anchors, and keeps none for a file written before they existed', () => {
     const certificate = selfSignedCertificate()
     expect(parseConfig({ verifier: { trustAnchors: [certificate] } }, DEFAULT_CONFIG)).toEqual({
       ...DEFAULT_CONFIG,
-      verifier: { trustAnchors: [certificate], trustedClientIds: [] },
+      verifier: { trustAnchors: [certificate], trustedClientIds: [], attesters: [] },
     })
     const { verifier: _, ...older } = DEFAULT_CONFIG
-    expect(parseConfig(older, undefined).verifier).toEqual({ trustAnchors: [], trustedClientIds: [] })
+    expect(parseConfig(older, undefined).verifier).toEqual({ trustAnchors: [], trustedClientIds: [], attesters: [] })
   })
 
   it('reads verifier trusted client ids, none for a file written before they existed', () => {
@@ -51,6 +60,16 @@ describe('config', () => {
     expect(parseConfig({ verifier: { trustAnchors: [], trustedClientIds } }, DEFAULT_CONFIG).verifier).toEqual({
       trustAnchors: [],
       trustedClientIds,
+      attesters: [],
+    })
+  })
+
+  it('reads Verifier Attestation issuers with their keys, none for a file written before they existed', () => {
+    const attesters = [{ issuer: 'https://attester.example', jwks: { keys: [ATTESTER_KEY] } }]
+    expect(parseConfig({ verifier: { trustAnchors: [], attesters } }, DEFAULT_CONFIG).verifier).toEqual({
+      trustAnchors: [],
+      trustedClientIds: [],
+      attesters,
     })
   })
 
@@ -113,6 +132,32 @@ describe('config', () => {
     [
       { verifier: { trustAnchors: [], trustedClientIds: ['verifier.example'] } },
       '"verifier.trustedClientIds[0]": no client identifier prefix medusa can trust',
+    ],
+    [{ verifier: { trustAnchors: [], attesters: {} } }, '"verifier.attesters" must be an array of attesters'],
+    [
+      { verifier: { trustAnchors: [], attesters: [{ issuer: 'https://attester.example', jwks: { keys: [] } }] } },
+      '"verifier.attesters[0]": the JWKS of https://attester.example has no keys',
+    ],
+    [
+      {
+        verifier: {
+          trustAnchors: [],
+          attesters: [{ issuer: 'https://attester.example', jwks: { keys: [{ ...ATTESTER_KEY, d: 'x' }] } }],
+        },
+      },
+      '"verifier.attesters[0]": the JWKS of https://attester.example: key 0 holds private key material',
+    ],
+    [
+      {
+        verifier: {
+          trustAnchors: [],
+          attesters: [
+            { issuer: 'https://attester.example', jwks: { keys: [ATTESTER_KEY] } },
+            { issuer: 'https://attester.example', jwks: { keys: [ATTESTER_KEY] } },
+          ],
+        },
+      },
+      '"verifier.attesters[1]": https://attester.example is listed twice',
     ],
     [{ federation: { enabled: true } }, '"federation.trustAnchors" must be an array of anchors'],
     [{ federation: { enabled: 'yes', trustAnchors: [] } }, '"federation.enabled" must be true or false'],
