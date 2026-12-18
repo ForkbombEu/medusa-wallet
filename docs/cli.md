@@ -106,7 +106,7 @@ The flags decide over any config. `--trust-anchor` gives the anchors: given once
 | `present inspect <request>`      | Resolve an OpenID4VP request and match it against the wallet without answering it                                                                 |
 | `present <request> [options]`    | Present credentials to an OpenID4VP verifier (DCQL), or decline its request (see Presenting)                                                      |
 | `present dc-api [file] --origin` | Build the response a Digital Credentials API wallet would return for an origin, from a request JSON file or stdin, without sending it (see below) |
-| `credentials list`               | List stored credentials (id, format, type, issuer, dates)                                                                                         |
+| `credentials list`               | List stored credentials (id, format, type, issuer, dates, verification)                                                                           |
 | `credentials show <id> [--raw]`  | Show a credential with decoded claims and the exchanges that stored it, or print it as issued                                                     |
 | `credentials status <id>`        | Fetch the credential's Token Status List afresh and report its status and the list's signer; `--aggregation` also lists the issuer's status lists |
 | `credentials import [file]`      | Store a compact SD-JWT VC or base64url mdoc from a file or stdin, **without verification**                                                        |
@@ -144,6 +144,10 @@ task run -- receive "$OFFER" --manual-login
 #         then paste the URL you were redirected to (https://medusa-wallet.invalid/callback...):
 # stdin:  https://medusa-wallet.invalid/callback?iss=…&code=…
 ```
+
+### Credentials that do not verify
+
+A received credential that does not verify (signature, `x5c` chain, Disclosures, `exp`/`nbf`, `typ`, `vct`, the mdoc's checks), that is of another `vct` or `doctype` than the configuration requested, or that is bound to a key the wallet does not hold, is stored anyway: `receive` exits `0`, the credential on stdout has `"verification": "failed"` and a `verificationReport` with its `findings`, and stderr has one line per rule it breaks, e.g. `error: issuance: the SD-JWT VC signature does not verify with the key of its \`x5c\` leaf certificate [issuance.credential.signature_invalid] (RFC 7515 §5.2)` (`STANDARDS.md`, Received credentials). `credentials list`shows`verification` for each credential (`verified`, `failed`, or `unchecked`for one stored before medusa recorded verification),`credentials show`the whole`verificationReport`. One bound to a key the wallet does not hold is never offered to a verifier that asks for holder binding: `present inspect`lists it under`unmatched`with why. With strict mode on and`issuance`in the config's`strict.areas`, `receive`fails with`StrictModeError`instead, stores nothing and tells the issuer`credential_failure`.
 
 ### Issuer assessment
 

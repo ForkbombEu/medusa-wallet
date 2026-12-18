@@ -56,6 +56,17 @@ describe('cli commands', () => {
     expect(result.stderr).toContain('CredentialNotFoundError')
   })
 
+  it('lists each credential with whether it verified', async () => {
+    // The issuer DID does not resolve, so the credential is stored but does not verify.
+    const { id } = JSON.parse((await runCli(['credentials', 'import'], env, SD_JWT_VC)).stdout) as { id: string }
+
+    const listed = await runCli(['credentials', 'list'], env)
+    expect(listed.code).toBe(0)
+    expect(JSON.parse(listed.stdout)).toEqual([
+      expect.objectContaining({ id, format: 'dc+sd-jwt', verification: 'failed' }),
+    ])
+  })
+
   it('shows an imported credential with no exchange, and --raw prints it as issued', async () => {
     const { id } = JSON.parse((await runCli(['credentials', 'import'], env, SD_JWT_VC)).stdout) as { id: string }
 

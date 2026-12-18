@@ -11,6 +11,7 @@ import {
   type IssuanceSession,
   revokeSession,
 } from '../../core/test/support/capture-wallet.js'
+import { TestIssuer } from '../../core/test/support/test-issuer.js'
 import { DEFAULT_CONFIG } from '../src/config.js'
 import { runCli } from './support/run-cli.js'
 
@@ -178,6 +179,57 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(statusStep?.messages[0]?.response?.status).toBe(200)
     expect(statusStep?.error).toBeUndefined()
     await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+  })
+
+  // capture-wallet answers the credential request with an SD-JWT VC medusa's test issuer signs, its signature broken
+  // and bound to a key of the test issuer's own: kept unverified, or refused with strict mode for issuance.
+  const unverifiable = async () => {
+    const testIssuer = await TestIssuer.create()
+    try {
+      const [jwt = '', ...disclosures] = (await testIssuer.sdJwtVc()).split('~')
+      const last = jwt.at(-2) === 'A' ? 'B' : 'A'
+      const credential = [`${jwt.slice(0, -2)}${last}${jwt.at(-1)}`, ...disclosures].join('~')
+      return await createIssuanceSession({
+        issuer_configuration_id: 'eu-pid-jwt-proof-only',
+        credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+        flow: 'pre_authorized_code',
+        issuance_response_scenario: { credential: { extra_parameters: { credentials: [{ credential }] } } },
+      })
+    } finally {
+      await testIssuer.close()
+    }
+  }
+
+  it('stores a credential that does not verify, unverified, and prints what it breaks', async () => {
+    const session = await unverifiable()
+
+    const received = await runCli([...httpFlags, 'receive', session.deeplink], env)
+
+    expect(received.code).toBe(0)
+    expect(received.stderr).toMatch(
+      /^error: issuance: [^\n]+ \[issuance\.credential\.signature_invalid\] \(RFC 7515 §5\.2\)$/m,
+    )
+    expect(received.stderr).toMatch(/^error: issuance: [^\n]+ \[issuance\.credential\.key_not_held\] /m)
+    const [credential] = JSON.parse(received.stdout) as Array<{ id: string; verification: string }>
+    expect(credential?.verification).toBe('failed')
+    expect(JSON.parse((await runCli(['credentials', 'list'], env)).stdout)).toEqual([
+      expect.objectContaining({ id: credential?.id, verification: 'failed' }),
+    ])
+    await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_accepted'])
+  })
+
+  it('with strict mode for issuance, refuses a credential that does not verify and stores nothing', async () => {
+    const session = await unverifiable()
+    const config = join(dir, 'config.json')
+    await writeFile(config, JSON.stringify({ strict: { enabled: true, areas: ['issuance'] } }))
+
+    const received = await runCli([...httpFlags, '--config-file', config, 'receive', session.deeplink], env)
+
+    expect(received).toMatchObject({ code: 1, stdout: '' })
+    expect(received.stderr).toMatch(/^error: StrictModeError: Strict mode \(issuance\) refuses it: /m)
+    expect(received.stderr).toMatch(/\[issuance\.credential\.signature_invalid\] \(RFC 7515 §5\.2\)$/m)
+    expect((await runCli(['credentials', 'list'], env)).stdout).toBe('[]\n')
+    await expect.poll(async () => notified(await getSession(session.session_id))).toEqual(['credential_failure'])
   })
 
   // capture-wallet's `negative_index` issues a credential whose reference has idx -1, which the draft forbids (§6.2).

@@ -37,13 +37,18 @@ export function reportStatus(io: Io, checked: CredentialStatus, level: FindingSe
   io.stderr(findingLines(checked.findings, level))
 }
 
-const summary = ({ id, format, type, issuer, storedAt, expiresAt }: Credential) => ({
+/**
+ * `verification`: `verified`, `failed` (it did not verify on receipt or import, or is bound to a key the wallet does
+ * not hold), or `unchecked` (stored before medusa recorded verification).
+ */
+const summary = ({ id, format, type, issuer, storedAt, expiresAt, verification }: Credential) => ({
   id,
   format,
   type,
   issuer,
   storedAt,
   expiresAt,
+  verification,
 })
 
 /** The issuance exchanges that stored the credential, newest first: `exchanges show <id>` prints each one. */
