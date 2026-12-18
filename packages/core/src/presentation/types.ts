@@ -81,6 +81,17 @@ export interface SignerCertificate {
 }
 
 /** The Verifier Attestation JWT (OpenID4VP 1.0 §12) a `verifier_attestation` request carries in its `jwt` header. */
+/** An attester key a Verifier Attestation verifies with, and where medusa had it. */
+export interface AttesterKeySummary {
+  source: 'configured' | 'fetched'
+  /** The key's `kid`, when it has one. */
+  kid?: string
+  /** RFC 7638 JWK thumbprint (SHA-256, base64url). */
+  thumbprint: string
+  /** For `fetched`: where medusa fetched it, `<iss>/jwks.json`. */
+  url?: string
+}
+
 export interface VerifierAttestationSummary {
   /** Who issued the attestation. */
   iss?: string
@@ -92,6 +103,12 @@ export interface VerifierAttestationSummary {
   redirectUris?: string[]
   /** The `x5c` chain the attestation is signed with, leaf first, when its header carries one. */
   chain?: SignerCertificate[]
+  /**
+   * The attester key the attestation's signature verifies with, when medusa had it apart from the header: `configured`
+   * for its issuer (`verifierAttesters`), or `fetched` from the attester itself (`url`, never trusted). Absent when
+   * no such key verifies it.
+   */
+  attesterKey?: AttesterKeySummary
   /** The attestation as received. */
   jwt: string
 }

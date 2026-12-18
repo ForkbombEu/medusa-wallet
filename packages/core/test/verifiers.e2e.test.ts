@@ -186,7 +186,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
 
   describe('verifier_attestation', () => {
     it.each(['by_value', 'by_reference'] as Delivery[])(
-      'presents %s, reporting that the attestation carries nothing to verify it with',
+      'presents %s, verifying the attestation with the key its issuer publishes, its issuer not trusted',
       async (delivery) => {
         const { session, request } = await presents(
           {
@@ -209,20 +209,28 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
         // biome-ignore lint/suspicious/noConsole: the attestation header, so a run shows what capture-wallet sends.
         console.log(`capture-wallet Verifier Attestation header: ${JSON.stringify(header)}`)
         // capture-wallet's attestation header names its key by kid alone, no x5c and no jwk: OpenID4VP 1.0 §12 leaves
-        // how the key is obtained out of scope (an info), and with no key configured for its issuer medusa cannot
-        // verify it, an error finding, reported while the presentation goes on. This turns red the day capture-wallet
-        // adds one.
-        expect(request.findings).toContainEqual(
-          expect.objectContaining({ code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' }),
-        )
-        expect(request.findings).toContainEqual(
-          expect.objectContaining({
-            code: 'trust.verifier_attestation.unverifiable',
-            severity: 'error',
-            area: 'trust',
-          }),
-        )
+        // how the key is obtained out of scope (an info). With no key configured for its issuer medusa fetches the
+        // keys capture-wallet publishes at <iss>/jwks.json, and one verifies the signature: a warning, since the
+        // attester's own key vouches for nothing, and the issuer stays untrusted, an error, reported while the
+        // presentation goes on. This turns red the day capture-wallet adds key material to the header.
+        const iss = request.verifier.signer?.attestation?.iss ?? ''
+        expect(
+          request.findings.filter(({ area }) => area === 'trust').map(({ code, severity }) => ({ code, severity })),
+        ).toEqual([
+          { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+          { code: 'trust.verifier_attestation.key_from_attester', severity: 'warning' },
+          { code: 'trust.verifier_attestation.issuer_untrusted', severity: 'error' },
+        ])
+        expect(request.verifier.trust).toMatchObject({ status: 'unknown' })
+        expect(request.verifier.signer?.attestation?.attesterKey).toMatchObject({
+          source: 'fetched',
+          url: `${iss}/jwks.json`,
+        })
         allChecksPass(await getPresentationSession(session.session_id), false)
+        const [exchange] = await wallet.exchanges.list({ kind: 'verification' })
+        expect(exchange?.steps.flatMap(({ messages }) => messages.map(({ request: sent }) => sent.url))).toContain(
+          `${iss}/jwks.json`,
+        )
       },
     )
 

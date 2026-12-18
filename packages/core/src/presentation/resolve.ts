@@ -269,6 +269,8 @@ async function checkVerifier(
       clientIdentifier: identifier,
       anchors,
       attesters,
+      // Through the wallet's fetch, so the exchange log keeps the request, with the federation's insecure-http rule.
+      fetchKeys: { fetch: federation.fetch, allowInsecureHttp: federation.allowInsecureHttp ?? false },
     })
     return {
       trust: result.trust,

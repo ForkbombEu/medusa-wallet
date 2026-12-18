@@ -340,15 +340,193 @@ describe('verifier trust', () => {
       })
     })
 
-    it('reports an attestation whose header names no key, and no key is configured for its issuer, as unverifiable', async () => {
+    it('reports an attestation whose header names no key, no key configured for its issuer and none fetched, as unverifiable', async () => {
       const request = await resolve({
         clientIdPrefix: 'verifier_attestation',
         attestation: { header: { x5c: undefined } },
       })
       expect(trustFindings(request)).toEqual([
         { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+        { code: 'trust.verifier_attestation.key_fetch_failed', severity: 'info' },
         { code: 'trust.verifier_attestation.unverifiable', severity: 'error' },
       ])
+      expect(request.findings.find(({ code }) => code.endsWith('.key_fetch_failed'))).toMatchObject({
+        message: `the keys of the Verifier Attestation issuer ${FAKE_ATTESTER} could not be fetched from ${FAKE_ATTESTER}/jwks.json: HTTP 404`,
+        spec: 'medusa policy',
+      })
+      expect(request.verifier.trust).toMatchObject({ status: 'unknown' })
+      expect(request.verifier.signer?.attestation?.attesterKey).toBeUndefined()
+    })
+
+    describe('with no key configured for its issuer, the keys the attester publishes', () => {
+      const kid = 'attester-1'
+      const serveKeys = (keys: unknown[], at = `${FAKE_ATTESTER}/jwks.json`) => {
+        verifier.routes[at] = () => Response.json({ keys })
+      }
+
+      it('verify an attestation that names its key by kid alone, with a warning, and never trust its issuer', async () => {
+        serveKeys([
+          { ...verifier.signingPublicJwk, kid: 'unrelated' },
+          { ...verifier.attesterPublicJwk, kid },
+        ])
+        const request = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: undefined, kid } },
+        })
+        expect(trustFindings(request)).toEqual([
+          { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+          { code: 'trust.verifier_attestation.key_from_attester', severity: 'warning' },
+          { code: 'trust.verifier_attestation.issuer_untrusted', severity: 'error' },
+        ])
+        expect(request.findings.find(({ code }) => code.endsWith('.key_from_attester'))).toMatchObject({
+          message: `the Verifier Attestation is signed by the key ${kid} its issuer publishes at ${FAKE_ATTESTER}/jwks.json: the attester's own key, not one configured as trusted`,
+          spec: 'medusa policy',
+        })
+        expect(request.verifier.trust).toMatchObject({ status: 'unknown' })
+        expect(request.verifier.signer?.attestation?.attesterKey).toEqual({
+          source: 'fetched',
+          kid,
+          thumbprint: expect.any(String),
+          url: `${FAKE_ATTESTER}/jwks.json`,
+        })
+
+        await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+        // The exchange log keeps the fetch, in the request step.
+        const [exchange] = await (wallet as Wallet).exchanges.list({ kind: 'verification' })
+        const urls = exchange?.steps
+          .filter(({ name }) => name === 'request')
+          .flatMap(({ messages }) => messages.map(({ request: sent }) => sent.url))
+        expect(urls).toContain(`${FAKE_ATTESTER}/jwks.json`)
+
+        // A fetched key never makes the attester trusted: strict mode for trust refuses it.
+        await open({ strict: { enabled: true, areas: ['trust'] } })
+        const refused = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: undefined, kid } },
+        }).catch((error: unknown) => error)
+        expect(refused).toBeInstanceOf(StrictModeError)
+      })
+
+      it('report an attestation none of them verifies as signature_invalid', async () => {
+        serveKeys([{ ...verifier.signingPublicJwk, kid }])
+        const request = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: undefined, kid } },
+        })
+        expect(trustFindings(request)).toEqual([
+          { code: 'trust.verifier_attestation.key_not_in_header', severity: 'info' },
+          { code: 'trust.verifier_attestation.signature_invalid', severity: 'error' },
+        ])
+        expect(request.verifier.trust).toMatchObject({
+          status: 'invalid',
+          reason: `the Verifier Attestation signature does not verify with any key its issuer ${FAKE_ATTESTER} publishes at ${FAKE_ATTESTER}/jwks.json`,
+        })
+      })
+
+      it('are fetched over plain http only when insecure http is allowed', async () => {
+        const iss = 'http://attester.medusa.test'
+        serveKeys([{ ...verifier.attesterPublicJwk, kid }], `${iss}/jwks.json`)
+        const attestation = { header: { x5c: undefined, kid }, claims: { iss } }
+        const refused = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
+        expect(refused.findings.find(({ code }) => code.endsWith('.key_fetch_failed'))?.message).toBe(
+          `the keys of the Verifier Attestation issuer ${iss} could not be fetched from ${iss}/jwks.json: it is plain http, which medusa fetches only when insecure http is allowed`,
+        )
+        expect(trustFindings(refused)).toContainEqual({
+          code: 'trust.verifier_attestation.unverifiable',
+          severity: 'error',
+        })
+
+        await open({ allowInsecureHttp: true })
+        const fetched = await resolve({ clientIdPrefix: 'verifier_attestation', attestation })
+        expect(trustFindings(fetched)).toContainEqual({
+          code: 'trust.verifier_attestation.key_from_attester',
+          severity: 'warning',
+        })
+      })
+
+      it('are not fetched for an attestation whose header carries a key, or whose issuer has keys configured', async () => {
+        serveKeys([{ ...verifier.attesterPublicJwk, kid }])
+        await open({ verifierTrustAnchors: [verifier.rootCertificateBase64] })
+        await resolve({ clientIdPrefix: 'verifier_attestation' })
+        await open({ verifierAttesters: [{ issuer: FAKE_ATTESTER, jwks: { keys: [verifier.attesterPublicJwk] } }] })
+        await resolve({ clientIdPrefix: 'verifier_attestation', attestation: { header: { x5c: undefined, kid } } })
+        expect(verifier.requests.map(({ url }) => url)).not.toContain(`${FAKE_ATTESTER}/jwks.json`)
+      })
+    })
+
+    describe('with keys configured for its issuer, the key material its header carries as well', () => {
+      const configured = () => ({
+        verifierAttesters: [{ issuer: FAKE_ATTESTER, jwks: { keys: [{ ...verifier.attesterPublicJwk, kid: 'a-1' }] } }],
+      })
+
+      it('reports its x5c chain and that its leaf is the configured key, trust left to the configured keys', async () => {
+        await open(configured())
+        const request = await resolve({ clientIdPrefix: 'verifier_attestation' })
+        expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: FAKE_ATTESTER })
+        expect(trustFindings(request)).toEqual([
+          { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+          { code: 'trust.verifier_attestation.anchors_not_configured', severity: 'info' },
+          { code: 'trust.verifier_attestation.header_key_configured', severity: 'info' },
+        ])
+        expect(request.verifier.signer?.attestation).toMatchObject({
+          chain: [expect.objectContaining({ subject: 'CN=Medusa Test Attester, C=NL' })],
+          attesterKey: { source: 'configured', kid: 'a-1', thumbprint: expect.any(String) },
+        })
+
+        await open({ ...configured(), verifierTrustAnchors: [verifier.rootCertificateBase64] })
+        const anchored = await resolve({ clientIdPrefix: 'verifier_attestation' })
+        expect(trustFindings(anchored)).toEqual([
+          { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+          { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+          { code: 'trust.verifier_attestation.header_key_configured', severity: 'info' },
+        ])
+        expect(anchored.findings.filter(({ code }) => code.endsWith('.trusted')).map(({ message }) => message)).toEqual(
+          [
+            `the Verifier Attestation is signed by the key a-1 configured for its issuer ${FAKE_ATTESTER}`,
+            'the Verifier Attestation is signed by a chain up to the verifier trust anchor CN=Medusa Test Verifier CA, C=NL',
+          ],
+        )
+      })
+
+      it('reports an x5c or jwk that is not the key the attestation is signed with as an error, still trusted', async () => {
+        await open(configured())
+        const x5c = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: [verifier.certificateBase64] } },
+        })
+        expect(x5c.verifier.trust).toMatchObject({ status: 'trusted', anchor: FAKE_ATTESTER })
+        expect(x5c.findings.find(({ code }) => code.endsWith('.header_key_mismatch'))).toMatchObject({
+          severity: 'error',
+          spec: 'RFC 7515 §4.1.6',
+        })
+
+        const jwk = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: undefined, jwk: verifier.signingPublicJwk } },
+        })
+        expect(jwk.verifier.trust).toMatchObject({ status: 'trusted', anchor: FAKE_ATTESTER })
+        expect(trustFindings(jwk)).toEqual([
+          { code: 'trust.verifier_attestation.trusted', severity: 'info' },
+          { code: 'trust.verifier_attestation.header_key_mismatch', severity: 'error' },
+        ])
+      })
+
+      it('reports a header key that verifies the attestation when no configured key does', async () => {
+        await open({
+          verifierAttesters: [
+            { issuer: FAKE_ATTESTER, jwks: { keys: [{ ...verifier.signingPublicJwk, kid: 'a-1' }] } },
+          ],
+        })
+        const request = await resolve({
+          clientIdPrefix: 'verifier_attestation',
+          attestation: { header: { x5c: undefined, jwk: verifier.attesterPublicJwk } },
+        })
+        expect(request.verifier.trust).toMatchObject({ status: 'invalid' })
+        expect(trustFindings(request)).toEqual([
+          { code: 'trust.verifier_attestation.signature_invalid', severity: 'error' },
+          { code: 'trust.verifier_attestation.header_key_not_configured', severity: 'info' },
+        ])
+      })
     })
 
     it('refuses to open with a verifier attester medusa cannot use', async () => {
