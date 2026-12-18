@@ -1,8 +1,8 @@
 import {
   type Credential,
   type EstablishedCredentialStatus,
-  StatusCheckError,
   StrictModeError,
+  type UnestablishedCredentialStatus,
   WalletOpenError,
 } from '@medusa-wallet/core'
 import { render, screen, within } from '@testing-library/svelte'
@@ -333,22 +333,73 @@ describe('CredentialDetail', () => {
       expect(title.closest('.alert')?.textContent).toContain('status.list_expired')
     })
 
-    it('shows why a check failed, with the answer and the log of the attempt', async () => {
+    const unestablished = (overrides: Partial<UnestablishedCredentialStatus> = {}): UnestablishedCredentialStatus => ({
+      credentialId: 'cred-1',
+      established: false,
+      reason: { code: 'status.http_error', message: 'The status list answered HTTP 503', response: 'down' },
+      idx: 7,
+      uri: statusList.uri,
+      checkedAt: new Date(2026, 4, 22, 10, 1),
+      exchangeId: 'st-2',
+      findings: [
+        finding({
+          code: 'status.http_error',
+          severity: 'error',
+          message: 'The status list answered HTTP 503',
+          spec: 'draft-ietf-oauth-status-list-16 §8.3',
+          step: 'status',
+          area: 'status',
+        }),
+      ],
+      ...overrides,
+    })
+
+    it('reports a status it cannot establish, with why, the answer and the log, never as a failure', async () => {
       const { stub } = setup(credential({ statusList }))
-      stub.checkStatus.mockRejectedValue(
-        new StatusCheckError('The status list answered HTTP 503', { exchangeId: 'st-2', response: 'down' }),
+      stub.checkStatus.mockResolvedValue(unestablished())
+      const user = userEvent.setup()
+      await user.click(await screen.findByRole('button', { name: 'Check status' }))
+
+      const section = statusSection()
+      const title = await within(section).findByText('No status established')
+      const alert = title.closest('.alert') as HTMLElement
+      expect(alert.getAttribute('role')).toBe('status')
+      expect(alert.textContent).toContain('The status list answered HTTP 503')
+      expect(alert.textContent).toContain('status.http_error')
+      expect(alert.textContent).toContain('Status list response')
+      expect(within(section).queryByRole('alert')).toBeNull()
+      expect(within(section).getByText('Not established', { exact: false, selector: 'dd' })).toBeTruthy()
+      const found = within(section).getByText('What the check found').closest('.alert') as HTMLElement
+      expect(found.textContent).toContain('status.http_error')
+      expect(within(section).queryByText("Issuer's key")).toBeNull()
+      expect(within(section).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
+        '#/statuses/st-2/log',
+      )
+    })
+
+    it('shows what a list whose signature does not verify says, as unverified', async () => {
+      const { stub } = setup(credential({ statusList }))
+      stub.checkStatus.mockResolvedValue(
+        unestablished({
+          reason: { code: 'status.unverifiable', message: 'the Status List Token signature does not verify' },
+          signer: { method: 'x5c', subject: 'CN=Forged', issuer: 'CN=Forged', thumbprint: 'thumb' },
+          list: { format: 'jwt', bits: 1 },
+          unverified: { status: 'INVALID', value: 1 },
+          findings: [],
+        }),
       )
       const user = userEvent.setup()
       await user.click(await screen.findByRole('button', { name: 'Check status' }))
 
-      const alert = await within(statusSection()).findByRole('alert')
-      expect(alert.textContent).toContain('StatusCheckError')
-      expect(alert.textContent).toContain('The status list answered HTTP 503')
-      expect(alert.textContent).toContain('Status list response')
-      expect(within(statusSection()).getByRole('link', { name: 'See the exchange log ↗' }).getAttribute('href')).toBe(
-        '#/statuses/st-2/log',
-      )
+      const section = statusSection()
+      const status = await within(section).findByText('Not established', { exact: false, selector: 'dd' })
+      expect(status.textContent).toContain('the list, unverified, says Invalid (revoked)')
+      expect(status.textContent).toContain('0x01')
+      expect(within(section).getByText('Signed by, as the list says')).toBeTruthy()
+      expect(within(section).getByText('CN=Forged')).toBeTruthy()
+      expect(within(section).queryByText('Status list response')).toBeNull()
     })
+
     it('fails a check in strict mode when the status is not Valid, with the log of the check', async () => {
       const { stub } = setup(credential({ statusList }))
       const notValid = finding({
