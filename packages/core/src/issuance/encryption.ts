@@ -1,5 +1,6 @@
 import { IssuanceError } from '../errors.js'
 import type { ExchangeRecorder } from '../exchanges/recorder.js'
+import type { Finding } from '../findings.js'
 import {
   CONTENT_ENCRYPTIONS,
   type ContentEncryption,
@@ -103,7 +104,10 @@ export function planEncryption(credentialIssuer: unknown, encrypt: boolean): Enc
 /**
  * The wallet's fetch, encrypting the credential requests made during `during` and decrypting their responses, so
  * Credo, which sends neither encrypted, still reads plain JSON. It wraps the recorder's fetch: the exchange log
- * keeps the JWEs as sent and received, with their plaintext beside them.
+ * keeps the JWEs as sent and received, with their plaintext beside them. A response that breaks the encryption medusa
+ * asked for, but can still be read (in clear, or under another `enc` or `kid`), is an `error` finding of area
+ * `issuance` and is read all the same: only strict mode refuses it (`issuance.ts`). One that cannot be decrypted
+ * fails with IssuanceError.
  */
 export interface CredentialEncryption {
   readonly fetch: typeof globalThis.fetch
@@ -113,17 +117,18 @@ export interface CredentialEncryption {
 
 type FetchInput = Parameters<typeof globalThis.fetch>[0]
 
+const RESPONSE_SPEC = 'OpenID4VCI 1.0 §8.2, §10'
+
+const responseFinding = (code: string, message: string): Finding => ({
+  code: `vci.credential_response.${code}`,
+  severity: 'error',
+  message,
+  spec: RESPONSE_SPEC,
+  area: 'issuance',
+})
+
 const urlOf = (input: FetchInput) => (input instanceof Request ? input.url : input instanceof URL ? input.href : input)
 const mediaType = (response: Response) => response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-
-async function issuerAnswer(response: Response): Promise<unknown> {
-  const text = await response.text().catch(() => '')
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return text === '' ? undefined : text
-  }
-}
 
 export function createCredentialEncryption(recorder: ExchangeRecorder): CredentialEncryption {
   let active: EncryptionPlan | undefined
@@ -161,10 +166,13 @@ export function createCredentialEncryption(recorder: ExchangeRecorder): Credenti
     // Error responses are never encrypted (§8.3.1.2).
     if (!responseKey || !response.ok) return response
     if (mediaType(response) !== 'application/jwt') {
-      throw new IssuanceError(
-        `medusa asked for an encrypted credential response, but the issuer answered in clear (${response.headers.get('content-type') ?? 'no content type'})`,
-        await issuerAnswer(response),
+      recorder.report(
+        responseFinding(
+          'not_encrypted',
+          `medusa asked for an encrypted credential response, but the issuer answered in clear (${response.headers.get('content-type') ?? 'no content type'})`,
+        ),
       )
+      return response
     }
 
     let decrypted: Awaited<ReturnType<typeof decryptJwe>>
@@ -176,10 +184,20 @@ export function createCredentialEncryption(recorder: ExchangeRecorder): Credenti
     }
     recorder.reveal(sent, { response: decrypted.plaintext })
     if (decrypted.header.enc !== responseKey.enc) {
-      throw fail(`The credential response is encrypted with ${decrypted.header.enc}, not ${responseKey.enc} as asked`)
+      recorder.report(
+        responseFinding(
+          'enc_mismatch',
+          `the credential response is encrypted with ${String(decrypted.header.enc)}, not ${responseKey.enc} as asked`,
+        ),
+      )
     }
     if (decrypted.header.kid !== responseKey.kid) {
-      throw fail(`The credential response JWE names kid ${String(decrypted.header.kid)}, not the key medusa sent`)
+      recorder.report(
+        responseFinding(
+          'kid_mismatch',
+          `the credential response JWE names kid ${String(decrypted.header.kid)}, not the key medusa sent`,
+        ),
+      )
     }
     const answered = new Headers(response.headers)
     answered.set('content-type', 'application/json')

@@ -349,11 +349,10 @@ export function createIssuance(
       recorder.report(...report.findings)
     }
     try {
-      // Strict mode for `issuance` refuses every credential of the issuance when one does not verify: none is stored.
-      const refused = strictRefusals(
-        strict,
-        [...verifications.values()].flatMap(({ findings }) => findings),
-      )
+      // What the credential requests found (a response not encrypted as asked) and what verifying each credential
+      // found refuse only in strict mode, before anything is stored: none of the issuance's credentials is stored and
+      // the issuer hears credential_failure.
+      const refused = strictRefusals(strict, exchange.findings)
       if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
       // Every credential before the first is stored: with status enforced, one refused leaves the wallet as it was.
       const statusOnReceipt = await checkStatusOnReceipt(

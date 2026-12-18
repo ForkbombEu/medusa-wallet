@@ -160,7 +160,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
 
   // The Credential Offer (OpenID4VCI 1.0 §4.1): by value, or fetched from credential_offer_uri.
   const parameters = offerParameters(offerUri)
-  findings.push(...offerParameterFindings(parameters))
+  findings.push(...offerParameterFindings(parameters, options))
   let offer: Json | undefined
   const byValue = parameters.get('credential_offer')
   const byReference = parameters.get('credential_offer_uri')
@@ -181,7 +181,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
         ),
       )
     }
-  } else if (byReference !== null && httpsUrlProblem(byReference)?.startsWith('is not a URL') !== true) {
+  } else if (byReference !== null && httpsUrlProblem(byReference)?.message.startsWith('is not a URL') !== true) {
     const answer = await get('credential_offer', byReference)
     if (answer) {
       const read = readJsonAnswer('credential_offer', answer, { anyOk: true })
@@ -190,7 +190,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
     }
   }
   if (!offer) return
-  findings.push(...credentialOfferFindings(offer))
+  findings.push(...credentialOfferFindings(offer, options))
 
   // The Credential Issuer Metadata (§12.2), from the identifier the offer names.
   const issuer = offer.credential_issuer
@@ -200,7 +200,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
   const offered = Array.isArray(offer.credential_configuration_ids)
     ? offer.credential_configuration_ids.filter((id): id is string => typeof id === 'string')
     : []
-  findings.push(...issuerMetadataFindings(metadata, issuer, offered))
+  findings.push(...issuerMetadataFindings(metadata, issuer, offered, options))
   findings.push(...offerAgainstMetadataFindings(offer, metadata))
 
   // The Authorization Server Metadata (RFC 8414) of every server the issuer names, as Credo fetches each of them.
@@ -226,7 +226,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
       preAuthorized: server === preAuthorizedServer,
       authorizationCode: server === authorizationCodeServer,
     }
-    findings.push(...authorizationServerFindings(serverMetadata, server, use))
+    findings.push(...authorizationServerFindings(serverMetadata, server, use, options))
   }
 
   // HAIP 1.0 §4, against the server the authorization code flow would use.

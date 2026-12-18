@@ -47,24 +47,42 @@ const show = (value: unknown): string => (typeof value === 'string' ? value : (J
 export const mediaType = (contentType: string | null | undefined): string =>
   (contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
 
+/** Why a URL is not one medusa reads as https, and how serious that is. */
+export interface UrlProblem {
+  message: string
+  severity: FindingSeverity
+}
+
+/** What the checks of a URL take: plain http is a `warning` when the wallet was told to use it. */
+export interface UrlCheckOptions {
+  allowInsecureHttp?: boolean
+}
+
 /**
- * Why `value` is not an https URL (an identifier also has no query or fragment), or undefined when it is one. Plain
- * http is reported whatever `allowInsecureHttp` says: the specifications require https; the switch decides only what
- * medusa fetches.
+ * Why `value` is not an https URL (an identifier also has no query or fragment), or undefined when it is one. The
+ * specifications require https, so plain http is an `error`, unless `allowInsecureHttp` is on: the tester chose to
+ * test over plain http, and it is then a `warning` (medusa policy). Any other problem is an `error` either way.
  */
-export function httpsUrlProblem(value: unknown, { identifier = false } = {}): string | undefined {
-  if (typeof value !== 'string') return `is not a string (${show(value)})`
+export function httpsUrlProblem(
+  value: unknown,
+  { identifier = false, allowInsecureHttp = false }: UrlCheckOptions & { identifier?: boolean } = {},
+): UrlProblem | undefined {
+  const error = (message: string): UrlProblem => ({ message, severity: 'error' })
+  if (typeof value !== 'string') return error(`is not a string (${show(value)})`)
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    return `is not a URL (${value})`
+    return error(`is not a URL (${value})`)
   }
-  if (url.protocol !== 'https:') return `does not use https (${value})`
   if (identifier && (value.includes('?') || value.includes('#'))) {
-    return `has a query or fragment component (${value})`
+    return error(`has a query or fragment component (${value})`)
   }
-  return undefined
+  if (url.protocol === 'https:') return undefined
+  if (url.protocol === 'http:' && allowInsecureHttp) {
+    return { message: `uses plain http (${value}), allowed by allowInsecureHttp`, severity: 'warning' }
+  }
+  return error(`does not use https (${value})`)
 }
 
 // --- Fetched documents -------------------------------------------------------------------------------------------
@@ -192,7 +210,7 @@ export function readJsonAnswer(
 // --- Credential Offer (OpenID4VCI 1.0 §4.1) ----------------------------------------------------------------------
 
 /** How the offer reached the wallet (§4.1): the parameters of the offer URI. */
-export function offerParameterFindings(parameters: URLSearchParams): Finding[] {
+export function offerParameterFindings(parameters: URLSearchParams, options: UrlCheckOptions = {}): Finding[] {
   const byValue = parameters.has('credential_offer')
   const byReference = parameters.has('credential_offer_uri')
   if (byValue && byReference) {
@@ -216,26 +234,33 @@ export function offerParameterFindings(parameters: URLSearchParams): Finding[] {
     ]
   }
   const uri = parameters.get('credential_offer_uri')
-  const problem = uri === null ? undefined : httpsUrlProblem(uri)
+  const problem = uri === null ? undefined : httpsUrlProblem(uri, options)
   return problem
-    ? [assessmentFinding('vci.offer.not_https', 'error', `credential_offer_uri ${problem}`, `${VCI} §4.1`)]
+    ? [
+        assessmentFinding(
+          'vci.offer.not_https',
+          problem.severity,
+          `credential_offer_uri ${problem.message}`,
+          `${VCI} §4.1`,
+        ),
+      ]
     : []
 }
 
 /** The Credential Offer object's own parameters (§4.1.1), without the issuer metadata. */
-export function credentialOfferFindings(offer: Json): Finding[] {
+export function credentialOfferFindings(offer: Json, options: UrlCheckOptions = {}): Finding[] {
   const found: Finding[] = []
   const spec = `${VCI} §4.1.1`
-  const issuerProblem =
+  const issuerProblem: UrlProblem | undefined =
     offer.credential_issuer === undefined
-      ? 'is missing'
-      : httpsUrlProblem(offer.credential_issuer, { identifier: true })
+      ? { message: 'is missing', severity: 'error' }
+      : httpsUrlProblem(offer.credential_issuer, { ...options, identifier: true })
   if (issuerProblem) {
     found.push(
       assessmentFinding(
         'vci.offer.credential_issuer_invalid',
-        'error',
-        `the offer's credential_issuer ${issuerProblem}`,
+        issuerProblem.severity,
+        `the offer's credential_issuer ${issuerProblem.message}`,
         `${spec}, §12.2.1`,
       ),
     )
@@ -464,11 +489,16 @@ const ISSUER_ENDPOINTS = [
 ]
 
 /** The Credential Issuer Metadata parameters (§12.2.4), for the identifier its URL was built from. */
-export function issuerMetadataFindings(metadata: Json, identifier: string, offered: readonly string[]): Finding[] {
+export function issuerMetadataFindings(
+  metadata: Json,
+  identifier: string,
+  offered: readonly string[],
+  options: UrlCheckOptions = {},
+): Finding[] {
   const spec = `${VCI} §12.2.4`
   const found: Finding[] = []
-  const error = (code: string, message: string, at = spec) =>
-    found.push(assessmentFinding(`vci.issuer_metadata.${code}`, 'error', message, at))
+  const error = (code: string, message: string, at = spec, severity: FindingSeverity = 'error') =>
+    found.push(assessmentFinding(`vci.issuer_metadata.${code}`, severity, message, at))
 
   if (metadata.credential_issuer === undefined) {
     error('credential_issuer_missing', 'the Credential Issuer Metadata has no credential_issuer')
@@ -483,8 +513,8 @@ export function issuerMetadataFindings(metadata: Json, identifier: string, offer
   }
   for (const endpoint of ISSUER_ENDPOINTS) {
     if (metadata[endpoint] === undefined) continue
-    const problem = httpsUrlProblem(metadata[endpoint])
-    if (problem) error('not_https', `${endpoint} ${problem}`)
+    const problem = httpsUrlProblem(metadata[endpoint], options)
+    if (problem) error('not_https', `${endpoint} ${problem.message}`, spec, problem.severity)
   }
   if (metadata.signed_metadata !== undefined) {
     found.push(
@@ -505,9 +535,15 @@ export function issuerMetadataFindings(metadata: Json, identifier: string, offer
       )
     } else {
       for (const server of servers) {
-        const problem = httpsUrlProblem(server, { identifier: true })
-        if (problem)
-          error('authorization_servers_invalid', `the authorization server ${problem}`, `${spec}, RFC 8414 §2`)
+        const problem = httpsUrlProblem(server, { ...options, identifier: true })
+        if (problem) {
+          error(
+            'authorization_servers_invalid',
+            `the authorization server ${problem.message}`,
+            `${spec}, RFC 8414 §2`,
+            problem.severity,
+          )
+        }
       }
     }
   }
@@ -748,6 +784,7 @@ export function authorizationServerFindings(
   metadata: Json,
   identifier: string,
   use: AuthorizationServerUse,
+  options: UrlCheckOptions = {},
 ): Finding[] {
   const found: Finding[] = []
   const finding = (code: string, severity: FindingSeverity, message: string, spec: string) =>
@@ -768,8 +805,8 @@ export function authorizationServerFindings(
   }
   for (const [endpoint, spec] of AS_ENDPOINTS) {
     if (metadata[endpoint] === undefined) continue
-    const problem = httpsUrlProblem(metadata[endpoint])
-    if (problem) finding('not_https', 'error', `${endpoint} ${problem}`, spec)
+    const problem = httpsUrlProblem(metadata[endpoint], options)
+    if (problem) finding('not_https', problem.severity, `${endpoint} ${problem.message}`, spec)
   }
   const authorizationCode = use.authorizationCode || supportsGrant(metadata, AUTHORIZATION_CODE_GRANT)
   if (authorizationCode && metadata.authorization_endpoint === undefined) {
