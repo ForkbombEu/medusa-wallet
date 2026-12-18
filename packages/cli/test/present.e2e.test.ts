@@ -327,10 +327,16 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     const presented = await runCli([...httpFlags, 'present', session.deeplink], env)
 
     expect(presented.code).toBe(0)
-    // The verifier line names the Request Object's client_id, the one capture-wallet generated, which validates.
-    expect(presented.stderr).toMatch(
-      /^verifier: x509_hash:(?!A{43})\S+ \(x509_hash\): [^\n]+\nerror: presentation: the request's client_id "x509_hash:A{43}" is not the Request Object's [^\n]*\[vp\.request\.client_id_mismatch\] \(OpenID4VP 1\.0 §5, RFC 9101 §5\)\nprofile: HAIP 1\.0: met \(\d+\/\d+\)\n$/,
+    // The verifier line names the Request Object's client_id, the one capture-wallet generated, which validates; with no
+    // verifier trust anchors configured, its chain is an error as well.
+    const [verifierLine, mismatch, unanchored, profile, ...rest] = presented.stderr.split('\n')
+    expect(verifierLine).toMatch(/^verifier: x509_hash:(?!A{43})\S+ \(x509_hash\): /)
+    expect(mismatch).toMatch(
+      /^error: presentation: the request's client_id "x509_hash:A{43}" is not the Request Object's .*\[vp\.request\.client_id_mismatch\] \(OpenID4VP 1\.0 §5, RFC 9101 §5\)$/,
     )
+    expect(unanchored).toBe(UNANCHORED)
+    expect(profile).toMatch(/^profile: HAIP 1\.0: met \(\d+\/\d+\)$/)
+    expect(rest).toEqual([''])
     expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
     await expectValidated(session.session_id)
   })
