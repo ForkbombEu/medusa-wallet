@@ -1,4 +1,4 @@
-import { MdocRecord, SdJwtVcRecord } from '@credo-ts/core'
+import { MdocRecord, SdJwtVcRecord, type X509Certificate } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from '../credentials/decode.js'
 import {
@@ -44,6 +44,7 @@ import {
   withAuthorizationDetails,
 } from './authorization-details.js'
 import { type CredentialEncryption, planEncryption } from './encryption.js'
+import { issuerAnchorFindings } from './issuer-x509.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 import { keepReport, type ReceiptVerification, toReport } from './receipt.js'
@@ -134,6 +135,8 @@ export interface IssuanceExchanges {
    * step of the issuance exchange; throws StrictModeError only with strict mode on for `status`.
    */
   checkStatusOnReceipt: StatusChecker['checkOnReceipt']
+  /** The issuer trust anchors (`trust: { certificates }`) each received credential's chain is checked against. */
+  issuerAnchors?: readonly X509Certificate[]
   /**
    * Strict mode: an `error` finding of an area it is on for refuses the issuance (StrictModeError); for the issuer
    * assessment (`issuance`) and federation trust (`trust`), before any request that changes state on the issuer.
@@ -157,6 +160,7 @@ export function createIssuance(
     receipt,
     issuerTrust,
     checkStatusOnReceipt,
+    issuerAnchors = [],
     strict,
   }: IssuanceExchanges,
 ): Issuance {
@@ -354,13 +358,13 @@ export function createIssuance(
       // the issuer hears credential_failure.
       const refused = strictRefusals(strict, exchange.findings)
       if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
+      // Reported only: a chain that reaches no issuer trust anchor is a warning, the credential still received.
+      const received = response.credentials
+        .map(({ record }) => record)
+        .filter((record) => record instanceof SdJwtVcRecord || record instanceof MdocRecord)
+      recorder.report(...(await issuerAnchorFindings(agent.context, received, issuerAnchors)))
       // Every credential before the first is stored: with status enforced, one refused leaves the wallet as it was.
-      const statusOnReceipt = await checkStatusOnReceipt(
-        response.credentials
-          .map(({ record }) => record)
-          .filter((record) => record instanceof SdJwtVcRecord || record instanceof MdocRecord),
-        exchange.id,
-      )
+      const statusOnReceipt = await checkStatusOnReceipt(received, exchange.id)
       await recorder.step('storage', async () => {
         for (const { record, notificationId } of response.credentials) {
           const found = (record instanceof SdJwtVcRecord || record instanceof MdocRecord) && statusOnReceipt.get(record)

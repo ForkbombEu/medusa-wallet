@@ -13,6 +13,7 @@ import { createDocumentReplay } from './issuance/assessment.js'
 import { createAuthorizationDetailsFetch } from './issuance/authorization-details.js'
 import { createCredentialEncryption } from './issuance/encryption.js'
 import { createIssuance, type Issuance } from './issuance/issuance.js'
+import { readIssuerTrustAnchors } from './issuance/issuer-x509.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 import { createReceiptVerification } from './issuance/receipt.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
@@ -30,8 +31,8 @@ export interface WalletOptions extends AgentOptions {
    */
   federationTrustAnchors?: readonly FederationTrustAnchor[]
   /**
-   * The certificates (PEM or base64 DER) verifiers are trusted through, apart from `trust`, the policy received
-   * credentials are verified with: the roots or intermediates a Request Object's `x5c` chain, or a Verifier
+   * The certificates (PEM or base64 DER) verifiers are trusted through, apart from `trust`, the issuer trust
+   * anchors: the roots or intermediates a Request Object's `x5c` chain, or a Verifier
    * Attestation's, must reach. None (the default) reports every chain as not checked against anchors. Report only: an
    * untrusted verifier can still be presented to, unless strict mode is on for `trust`. An unreadable certificate fails
    * `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix are resolved to
@@ -99,6 +100,9 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
     if (problem) throw new TypeError(`Invalid federation trust anchor: ${problem}`)
   }
   const verifierAnchors = readVerifierTrustAnchors(options.verifierTrustAnchors ?? [])
+  const issuerAnchors = readIssuerTrustAnchors(
+    options.trust === undefined || options.trust === 'presented-chain' ? [] : options.trust.certificates,
+  )
   const trustedClientIds = readVerifierTrustedClientIds(options.verifierTrustedClientIds ?? [])
   const attesters = readVerifierAttesters(options.verifierAttesters ?? [])
   await options.platform.prepare?.()
@@ -149,6 +153,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       documents,
       receipt,
       checkStatusOnReceipt: status.checkOnReceipt,
+      issuerAnchors,
       strict,
       ...(anchors.length > 0 && {
         issuerTrust: createIssuerTrustCheck({
