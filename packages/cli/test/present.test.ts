@@ -385,6 +385,60 @@ describe('present output', () => {
       'verifier: verifier_attestation:verifier.medusa.test (verifier_attestation, attested by https://attester.medusa.test): not trusted: no verifier trust anchors configured\n' +
         'error: trust: the Verifier Attestation issuer https://attester.medusa.test was not checked [trust.verifier_attestation.issuer_not_checked] (OpenID4VP 1.0 §5.9.3)\n',
     )
+    const fetched = request({
+      verifier: {
+        clientIdPrefix: 'verifier_attestation',
+        clientId: 'verifier_attestation:verifier.medusa.test',
+        signer: {
+          method: 'verifier_attestation',
+          alg: 'ES256',
+          attestation: {
+            iss: 'https://attester.medusa.test',
+            jwt: 'a.b.c',
+            attesterKey: {
+              source: 'fetched',
+              kid: 'k-1',
+              thumbprint: 'tp',
+              url: 'https://attester.medusa.test/jwks.json',
+            },
+          },
+        },
+        trust: { status: 'unknown', reason: 'signed by a key its issuer publishes', checkedAt: '2026-12-14T12:00:00Z' },
+      },
+      findings: [
+        {
+          code: 'trust.verifier_attestation.key_from_attester',
+          severity: 'warning',
+          message: "the attester's own key, not one configured as trusted",
+          spec: 'medusa policy',
+          step: 'request',
+          area: 'trust',
+        },
+      ],
+    })
+    expect(verifierNote(fetched)).toBe(
+      'verifier: verifier_attestation:verifier.medusa.test (verifier_attestation, attested by https://attester.medusa.test, key k-1 fetched from https://attester.medusa.test/jwks.json): not trusted: signed by a key its issuer publishes\n' +
+        "warning: trust: the attester's own key, not one configured as trusted [trust.verifier_attestation.key_from_attester] (medusa policy)\n",
+    )
+    const configured = request({
+      verifier: {
+        clientIdPrefix: 'verifier_attestation',
+        clientId: 'verifier_attestation:verifier.medusa.test',
+        signer: {
+          method: 'verifier_attestation',
+          alg: 'ES256',
+          attestation: {
+            iss: 'https://attester.medusa.test',
+            jwt: 'a.b.c',
+            attesterKey: { source: 'configured', thumbprint: 'tp' },
+          },
+        },
+        trust: { status: 'trusted', anchor: 'https://attester.medusa.test', checkedAt: '2026-12-14T12:00:00Z' },
+      },
+    })
+    expect(verifierNote(configured)).toBe(
+      'verifier: verifier_attestation:verifier.medusa.test (verifier_attestation, attested by https://attester.medusa.test, key with thumbprint tp configured): trusted via https://attester.medusa.test\n',
+    )
     const federated = request({
       verifier: {
         clientIdPrefix: 'openid_federation',

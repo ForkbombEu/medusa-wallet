@@ -235,11 +235,22 @@ const NONCE_CHECKS = {
   not_sent: 'not sent',
 }
 
-/** Who vouches for the signer, when the prefix says more than the client id: the attester, the federation entity. */
+/**
+ * Who vouches for the signer, when the prefix says more than the client id: the attester, with the key its attestation
+ * verifies with when medusa had it apart from the header (configured, or fetched from the attester), the federation
+ * entity.
+ */
 function vouchedBy(request: ResolvedPresentationRequest): string {
   const { signer } = request.verifier
-  if (signer?.method === 'verifier_attestation')
-    return `, attested by ${signer.attestation?.iss ?? 'an unnamed issuer'}`
+  if (signer?.method === 'verifier_attestation') {
+    const attester = `, attested by ${signer.attestation?.iss ?? 'an unnamed issuer'}`
+    const key = signer.attestation?.attesterKey
+    if (!key) return attester
+    const named = key.kid === undefined ? `key with thumbprint ${key.thumbprint}` : `key ${key.kid}`
+    return key.source === 'configured'
+      ? `${attester}, ${named} configured`
+      : `${attester}, ${named} fetched from ${key.url ?? 'the attester'}`
+  }
   if (signer?.method === 'federation') return `, federation entity ${signer.entityId ?? ''}, key ${signer.kid ?? ''}`
   return ''
 }

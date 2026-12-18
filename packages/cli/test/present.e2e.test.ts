@@ -359,6 +359,12 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(inspected.code).toBe(0)
     const iss = (JSON.parse(inspected.stdout) as { verifier: { signer: { attestation: { iss: string } } } }).verifier
       .signer.attestation.iss
+    // No attester configured: medusa fetches the attester's own key, which verifies the attestation, never trusted.
+    expect(inspected.stderr).toContain(
+      `(verifier_attestation, attested by ${iss}, key credimi-fake-verifier-attestation-issuer-key fetched from ${iss}/jwks.json): not trusted: `,
+    )
+    expect(inspected.stderr).toMatch(/^warning: trust: .*\[trust\.verifier_attestation\.key_from_attester\]/m)
+    expect(inspected.stderr).toMatch(/^error: trust: .*\[trust\.verifier_attestation\.issuer_untrusted\]/m)
     const jwks = await (await fetch(`${iss}/jwks.json`)).json()
     const config = join(dir, 'config.json')
     await writeFile(
@@ -376,7 +382,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     const [configLine, verifierLine] = presented.stderr.split('\n')
     expect(configLine).toBe(`config: ${config}`)
     expect(verifierLine).toMatch(/^verifier: verifier_attestation:\S+ \(verifier_attestation, attested by /)
-    expect(verifierLine).toContain(`attested by ${iss}): trusted via ${iss}`)
+    expect(verifierLine).toContain(
+      `attested by ${iss}, key credimi-fake-verifier-attestation-issuer-key configured): trusted via ${iss}`,
+    )
     expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
     await expectValidated(session.session_id)
   })
