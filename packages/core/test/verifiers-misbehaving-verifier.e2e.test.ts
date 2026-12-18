@@ -160,6 +160,9 @@ interface Reported {
 /** An x509_hash client id that is no certificate's hash. */
 const NOT_THE_HASH = `x509_hash:${'A'.repeat(43)}`
 
+/** A client id under the DC API's prefix, origin. */
+const ORIGIN_CLIENT_ID = 'origin:https://verifier.invalid'
+
 const REPORTED: Reported[] = [
   {
     name: 'a Request Object whose signature does not verify, by reference',
@@ -230,6 +233,21 @@ const REPORTED: Reported[] = [
       },
     },
     finding: 'trust.verifier_attestation.missing',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'presentation_invalid',
+    strictCode: 'invalid_request',
+  },
+  {
+    // §5.9.3: the wallet must not accept origin outside the DC API; medusa reports it and answers under it as sent.
+    name: 'an origin client id outside the DC API',
+    options: {
+      request_mutation: {
+        request_object: { set: { '/client_id': ORIGIN_CLIENT_ID } },
+        outer_request: { set: { '/client_id': ORIGIN_CLIENT_ID } },
+      },
+    },
+    finding: 'trust.verifier.origin_outside_dc_api',
     severity: 'error',
     area: 'trust',
     verifier: 'presentation_invalid',

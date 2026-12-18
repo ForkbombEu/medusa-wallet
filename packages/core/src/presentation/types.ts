@@ -42,7 +42,9 @@ export const PRESENTED_FORMATS: readonly CredentialFormat[] = ['dc+sd-jwt', 'mso
  * without a prefix (§5.9.2): medusa knows no pre-registered verifier, and reports one
  * (`trust.verifier.pre_registered_unknown`). `x509_san_uri`, a draft's, is a prefix medusa does not answer: it reports
  * it (`trust.verifier.client_id_prefix_unsupported`), checks nothing it requires, and presents under the client id as
- * sent. A prefix `@openid4vc/openid4vp` does not know, and `origin` outside the DC API, fail the resolution.
+ * sent. `origin` is the DC API's (Appendix A, `wallet.dcApi.inspect`); outside it, medusa reports it
+ * (`trust.verifier.origin_outside_dc_api`, §5.9.3 has the wallet refuse it) and presents under the client id as sent.
+ * A prefix `@openid4vc/openid4vp` does not know fails the resolution.
  */
 export type VerifierClientIdPrefix =
   | 'x509_san_dns'
@@ -53,6 +55,7 @@ export type VerifierClientIdPrefix =
   | 'openid_federation'
   | 'pre-registered'
   | 'x509_san_uri'
+  | 'origin'
 
 /**
  * A claims path pointer as a DCQL query carries it (OpenID4VP 1.0 §7): an object key (string), an array position
