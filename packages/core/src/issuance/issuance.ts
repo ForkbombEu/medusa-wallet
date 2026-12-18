@@ -276,6 +276,23 @@ export function createIssuance(
   }
 
   /**
+   * The offer's `issuer_state`, added to the request to the authorization servers' interactive authorization
+   * endpoints: `@openid4vc/openid4vci` 0.6.0 leaves it out there, though OpenID4VCI 1.0 §4.1.1 has the wallet send it
+   * in the authorization request. Undefined when the offer has none or no server has such an endpoint.
+   */
+  function issuerStateRewrite(
+    resolvedCredentialOffer: CredoOffer,
+  ): Extract<RequestRewrite, { kind: 'issuer_state' }> | undefined {
+    const issuerState = resolvedCredentialOffer.credentialOfferPayload.grants?.authorization_code?.issuer_state
+    const endpoints = resolvedCredentialOffer.metadata.authorizationServers
+      .map((server) => server.interactive_authorization_endpoint)
+      .filter((url) => url !== undefined)
+    return issuerState !== undefined && endpoints.length > 0
+      ? { kind: 'issuer_state', endpoints, issuerState }
+      : undefined
+  }
+
+  /**
    * Shared by both grants: the token request of `grant`, sent even when the authorization server's
    * `grant_types_supported` does not list it (the issuer assessment reports that). A failure says whether anything was
    * sent: Credo refuses some requests before sending them.
@@ -331,7 +348,7 @@ export function createIssuance(
           : undefined
         let response: CredentialResponse
         try {
-          response = await details.during(rewrite, () =>
+          response = await details.during(rewrite ? [rewrite] : [], () =>
             encryption.during(plan, () =>
               verification.during(() =>
                 holder.requestCredentials({
@@ -490,13 +507,16 @@ export function createIssuance(
             'pushed_authorization_request_endpoint',
           )
         : undefined
+      const issuerState = issuerStateRewrite(resolvedCredentialOffer)
       try {
-        request = await details.during(rewrite, () =>
-          holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
-            clientId: sessionOptions.clientId,
-            redirectUri: sessionOptions.redirectUri,
-            ...(scope && { scope }),
-          }),
+        request = await details.during(
+          [rewrite, issuerState].filter((entry) => entry !== undefined),
+          () =>
+            holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
+              clientId: sessionOptions.clientId,
+              redirectUri: sessionOptions.redirectUri,
+              ...(scope && { scope }),
+            }),
         )
       } catch (cause) {
         // Credo 0.7.5 refuses interactive authorization itself (`STANDARDS.md`, To confirm).
@@ -610,7 +630,7 @@ export function createIssuance(
             exchange,
             PRE_AUTHORIZED_GRANT,
             (offer) =>
-              details.during(rewrite, () =>
+              details.during(rewrite ? [rewrite] : [], () =>
                 holder.requestToken({
                   resolvedCredentialOffer: offer,
                   ...(options.txCode !== undefined && { txCode: options.txCode }),
