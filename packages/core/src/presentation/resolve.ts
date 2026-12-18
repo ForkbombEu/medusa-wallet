@@ -75,6 +75,9 @@ import { verifyWithJwk } from './verify-jws.js'
  * `@openid4vc/openid4vp` 0.6.0 refuses a request whose `wallet_nonce` differs from the one it expects, so it is told
  * that value; medusa checks the nonce itself (`request-uri-post.ts`).
  *
+ * Every finding is also added to `found` as soon as it is known, so that a failure later in the resolution (a
+ * malformed DCQL query, `transaction_data` naming no query) keeps what was found before it.
+ *
  * For `openid_federation` the resolved request carries the federation's `openid_credential_verifier` metadata as its
  * `client_metadata` (§5.9.3 has the wallet ignore the request's), so Credo encrypts the response to the keys the
  * federation vouches for; `withVerifierMetadata` hands Credo the same metadata when it answers. Without such metadata
@@ -443,6 +446,7 @@ export async function resolveAuthorizationRequest(
   uri: string,
   trustOptions: VerifierTrustOptions,
   walletNonce?: unknown,
+  found: Finding[] = [],
 ): Promise<ResolvedAuthorizationRequest> {
   const callbacks = getOid4vcCallbacks(agentContext, { isVerifyOpenId4VpAuthorizationRequest: true })
   const client = new Openid4vpClient({ callbacks })
@@ -470,6 +474,7 @@ export async function resolveAuthorizationRequest(
   // Reported before the library, which throws on it; the rest validated under a client id it does not take for an
   // origin one, and that is no https URL either, as the original is not (its `trust_chain` check reads that).
   const originFindings = originOutsideDcApi(parsed.client_id)
+  found.push(...originFindings)
   validateOpenid4vpAuthorizationRequestPayload({
     params: originFindings.length > 0 ? { ...typed, client_id: `unchecked-${parsed.client_id}` } : typed,
     walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
@@ -477,6 +482,7 @@ export async function resolveAuthorizationRequest(
   const version = parseAuthorizationRequestVersion(typed)
   // What the Request Object breaks, whoever signed it: reported, the request resolved under its own client_id.
   const requestObjectFindings = requestObject ? checkRequestObject(requestObject, parameters, version) : []
+  found.push(...requestObjectFindings)
   const clientId = getOpenid4vpClientId({
     clientId: parsed.client_id,
     legacyClientIdScheme: parsed.client_id_scheme as never,
@@ -492,6 +498,7 @@ export async function resolveAuthorizationRequest(
     ...(requestObject && { requestObject }),
     trust: trustOptions,
   })
+  found.push(...checked.findings)
   const check: VerifierCheck = {
     ...checked,
     findings: [...requestObjectFindings, ...originFindings, ...checked.findings],
