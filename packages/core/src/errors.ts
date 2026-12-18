@@ -104,8 +104,8 @@ export class StatusCheckError extends MedusaError {
  * token request; one refused later stores nothing and tells the issuer `credential_failure`; a status check
  * fails; a presentation request is not answered, and the verifier hears an Error Response only with
  * `notifyVerifier`. `findings` are those it was refused for (every finding stays in the exchange log); `exchangeId`
- * names the exchange that logged it; `status` is the status a refused on-demand check established; `errorCode` is the
- * OpenID4VP 1.0 §8.5 code a refused presentation request maps to.
+ * names the exchange that logged it; `status` is the result of a refused on-demand check, established or not;
+ * `errorCode` is the OpenID4VP 1.0 §8.5 code a refused presentation request maps to.
  */
 export class StrictModeError extends MedusaError {
   override name = 'StrictModeError'
