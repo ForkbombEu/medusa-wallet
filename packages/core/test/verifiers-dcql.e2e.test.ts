@@ -178,11 +178,13 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier, DCQL', () => {
     await wallet.presentation.decline(request)
   })
 
-  it('reports a doctype_value given as an array as the rule it breaks', async () => {
+  it('reports a doctype_value given as an array as the rule it breaks, beside what it found before', async () => {
     const session = await createPresentationSession({
       dcql_query: {
         credentials: [{ ...mdocQuery, meta: { doctype_value: ['eu.europa.ec.eudi.pid.1'] } }],
       },
+      // Signed under an x5c chain the wallet, which has no verifier trust anchors, cannot validate.
+      client_id_scheme: 'x509_hash',
     })
 
     const error = await wallet.presentation.resolveRequest(session.deeplink).catch((caught: unknown) => caught)
@@ -192,6 +194,12 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier, DCQL', () => {
     const exchange = await wallet.exchanges.get((error as PresentationRequestError).exchangeId ?? '')
     expect(exchange?.findings).toContainEqual(
       expect.objectContaining({ code: 'vp.dcql.doctype_value_not_string', severity: 'error' }),
+    )
+    // The failure keeps what the request was found with before it: the error carries every finding of the exchange.
+    const refused = error as PresentationRequestError
+    expect(refused.findings).toEqual(exchange?.findings)
+    expect(refused.findings).toContainEqual(
+      expect.objectContaining({ code: 'trust.verifier.anchors_not_configured', severity: 'error', area: 'trust' }),
     )
   })
 })

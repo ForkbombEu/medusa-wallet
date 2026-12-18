@@ -69,6 +69,8 @@ interface Refused {
   told: boolean
   /** For a request medusa refuses by design: the feature its UnsupportedPresentationRequestError names. */
   feature?: UnsupportedPresentationFeature
+  /** Findings made before the failure, which the error carries (the wallet has no verifier trust anchors). */
+  carries?: string[]
 }
 
 /** An `exp` long past, as a NumericDate: 2001-09-09. */
@@ -132,6 +134,7 @@ const REFUSED: Refused[] = [
     options: { transaction_data: [{ type: 'medusa_e2e_payment', credential_ids: ['no-such-query'] }] },
     code: 'invalid_transaction_data',
     told: true,
+    carries: ['trust.verifier.anchors_not_configured'],
   },
 ]
 
@@ -549,7 +552,7 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
 
   describe('misbehaving verifier', () => {
     describe('refused requests', () => {
-      for (const { name, options, code, told, feature } of REFUSED) {
+      for (const { name, options, code, told, feature, carries = [] } of REFUSED) {
         it(`refuses ${name} with ${code}${told ? ', and tells the verifier' : ''}`, async (context) => {
           const created = await session(context, options)
 
@@ -564,11 +567,15 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
             expect(refused).toBeInstanceOf(UnsupportedPresentationRequestError)
             expect(refused).toMatchObject({ feature })
           }
-          expect(await wallet.exchanges.get(refused.exchangeId as string)).toMatchObject({
+          const exchange = await wallet.exchanges.get(refused.exchangeId as string)
+          expect(exchange).toMatchObject({
             kind: 'verification',
             status: 'failed',
             error: { name: feature ? 'UnsupportedPresentationRequestError' : 'PresentationRequestError', code },
           })
+          // The error carries every finding made before the failure, as the exchange log keeps them.
+          expect(refused.findings).toEqual(exchange?.findings)
+          expect(refused.findings.map((finding) => finding.code)).toEqual(expect.arrayContaining(carries))
           await expectApplied(created.session_id, options)
           if (told) {
             await expectVerifierTold(wallet, refused, created.session_id, code)
