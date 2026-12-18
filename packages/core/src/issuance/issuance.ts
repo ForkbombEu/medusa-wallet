@@ -24,6 +24,7 @@ import { type StrictMode, strictRefusals } from '../findings.js'
 import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
 import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
 import { assessIssuer, type DocumentReplay } from './assessment.js'
+import { AUTHORIZATION_CODE_GRANT, PRE_AUTHORIZED_GRANT } from './assessment-checks.js'
 import {
   type AuthorizationOptions,
   type AuthorizationSession,
@@ -46,7 +47,7 @@ import {
 import { type CredentialEncryption, planEncryption } from './encryption.js'
 import { issuerAnchorFindings } from './issuer-x509.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
-import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
+import { advertisingGrant, credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 import { keepReport, type ReceiptVerification, toReport } from './receipt.js'
 
 export interface ReceivePreAuthorizedOptions {
@@ -271,6 +272,27 @@ export function createIssuance(
         .map((server) => server[endpoint])
         .filter((url) => url !== undefined),
       authorizationDetails: authorizationDetailsFor(requested),
+    }
+  }
+
+  /**
+   * Shared by both grants: the token request of `grant`, sent even when the authorization server's
+   * `grant_types_supported` does not list it (the issuer assessment reports that). A failure says whether anything was
+   * sent: Credo refuses some requests before sending them.
+   */
+  async function requestToken(
+    exchange: Exchange,
+    grant: string,
+    request: (resolvedCredentialOffer: CredoOffer) => Promise<Token>,
+    resolvedCredentialOffer: CredoOffer,
+  ): Promise<Token> {
+    const sent = () => exchange.steps.reduce((count, step) => count + step.messages.length, 0)
+    const before = sent()
+    try {
+      return await request(advertisingGrant(resolvedCredentialOffer, grant))
+    } catch (cause) {
+      const outcome = sent() > before ? 'failed' : 'not sent'
+      throw new IssuanceError(`Token request ${outcome}: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
     }
   }
 
@@ -512,18 +534,20 @@ export function createIssuance(
         throw new IssuanceError(`Authorization failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
       }
 
-      try {
-        return await holder.requestToken({
-          resolvedCredentialOffer,
-          code,
-          clientId: session.clientId,
-          redirectUri: session.redirectUri,
-          ...(session.codeVerifier !== undefined && { codeVerifier: session.codeVerifier }),
-          ...(dpop !== undefined && { dpop }),
-        })
-      } catch (cause) {
-        throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
-      }
+      return requestToken(
+        exchange,
+        AUTHORIZATION_CODE_GRANT,
+        (offer) =>
+          holder.requestToken({
+            resolvedCredentialOffer: offer,
+            code,
+            clientId: session.clientId,
+            redirectUri: session.redirectUri,
+            ...(session.codeVerifier !== undefined && { codeVerifier: session.codeVerifier }),
+            ...(dpop !== undefined && { dpop }),
+          }),
+        resolvedCredentialOffer,
+      )
     })
     return requestAndStore(exchange, resolvedCredentialOffer, token, session)
   }
@@ -581,18 +605,20 @@ export function createIssuance(
         const rewrite = options.authorizationDetails
           ? authorizationDetailsRewrite(resolvedCredentialOffer, options.credentialConfigurationIds, 'token_endpoint')
           : undefined
-        const token = await recorder.step('authorization', async () => {
-          try {
-            return await details.during(rewrite, () =>
-              holder.requestToken({
-                resolvedCredentialOffer,
-                ...(options.txCode !== undefined && { txCode: options.txCode }),
-              }),
-            )
-          } catch (cause) {
-            throw new IssuanceError(`Token request failed: ${errorMessage(cause)}`, issuerResponse(cause), { cause })
-          }
-        })
+        const token = await recorder.step('authorization', () =>
+          requestToken(
+            exchange,
+            PRE_AUTHORIZED_GRANT,
+            (offer) =>
+              details.during(rewrite, () =>
+                holder.requestToken({
+                  resolvedCredentialOffer: offer,
+                  ...(options.txCode !== undefined && { txCode: options.txCode }),
+                }),
+              ),
+            resolvedCredentialOffer,
+          ),
+        )
         return requestAndStore(exchange, resolvedCredentialOffer, token, options)
       })
     },

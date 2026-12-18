@@ -85,3 +85,22 @@ export function credoOfferFor(offer: ResolvedOffer): OpenId4VciResolvedCredentia
   if (!credo) throw new TypeError('ResolvedOffer must come from this wallet: use issuance.resolveOffer()')
   return credo
 }
+
+// RFC 8414 §2: what an authorization server supports when its metadata has no grant_types_supported.
+const DEFAULT_GRANT_TYPES = ['authorization_code', 'implicit']
+
+/**
+ * A copy of `credo` whose authorization servers each list `grant` in `grant_types_supported`. Credo refuses a token
+ * request for a grant the server does not list before sending it; the issuer assessment reports that
+ * (`vci.as_metadata.grant_type_not_advertised`), and the server's own answer decides.
+ */
+export function advertisingGrant(
+  credo: OpenId4VciResolvedCredentialOffer,
+  grant: string,
+): OpenId4VciResolvedCredentialOffer {
+  const authorizationServers = credo.metadata.authorizationServers.map((server) => {
+    const supported = server.grant_types_supported ?? DEFAULT_GRANT_TYPES
+    return supported.includes(grant) ? server : { ...server, grant_types_supported: [...supported, grant] }
+  })
+  return { ...credo, metadata: { ...credo.metadata, authorizationServers } }
+}

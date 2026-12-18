@@ -830,7 +830,7 @@ export function authorizationServerFindings(
       finding(
         'grant_type_not_advertised',
         'warning',
-        `the offer's ${label} grant is not in grant_types_supported (${Array.isArray(metadata.grant_types_supported) ? metadata.grant_types_supported.join(', ') : 'absent: authorization_code, implicit'})`,
+        `the offer's ${label} grant is not in grant_types_supported (${Array.isArray(metadata.grant_types_supported) ? metadata.grant_types_supported.join(', ') : 'absent: authorization_code, implicit'}): medusa sends the token request anyway`,
         `${VCI} §4.1.1, RFC 8414 §2`,
       )
     }
