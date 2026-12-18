@@ -42,8 +42,10 @@ import { verifyWithJwk } from './verify-jws.js'
  * pre-registered verifier, and the `verifier_attestation` and `openid_federation` prefixes Credo refuses. medusa takes
  * its steps itself, with the library's exported pieces where they report nothing:
  *
- * - The Request Object is fetched with GET and decoded (`request-object.ts`), and refused when unusable whoever signed
- *   it: unreadable, expired, of another `typ`, or under another `client_id` than the request's.
+ * - The Request Object is fetched with GET and decoded (`request-object.ts`), and refused only when there is nothing to
+ *   resolve: unreadable, encrypted to no key of medusa's, without `client_id`. An `exp` past or `nbf` ahead, another
+ *   `typ`, or another `client_id` than the request's are `error` findings of area `presentation`: the request is
+ *   resolved under the Request Object's own `client_id`.
  * - The payload is parsed and validated by the library (`parseOpenid4vpAuthorizationRequest`,
  *   `validateOpenid4vpAuthorizationRequestPayload`, `parseAuthorizationRequestVersion`, `getOpenid4vpClientId`,
  *   `parseTransactionData`), whose failures fail the resolution.
@@ -53,9 +55,15 @@ import { verifyWithJwk } from './verify-jws.js'
  *   callback), and the client id binding (`verifier-binding.ts`). Each failure is an `error` finding of area `trust`,
  *   and makes `verifier.trust` `invalid`; a pre-registered verifier, which medusa knows none of, is one too
  *   (`trust.verifier.pre_registered_unknown`). Strict mode for `trust` refuses them (`presentation.ts`).
- * - What a prefix requires of the request's form stays a failure (`invalid_request`): a prefix medusa does not
- *   answer, a signed `redirect_uri` request, an unsigned request under a prefix that needs a signature, a request
- *   whose header names no key its prefix allows.
+ * - What a prefix requires of the request's form is reported too, as a finding of area `trust`, where the request can
+ *   still be answered: an `x509_*` request without `x5c` or whose `x5c` leaf cannot be read (`error`s,
+ *   `trust.verifier.x5c_missing`, `.x5c_leaf_unreadable`, both leaving it unauthenticated), a signed `redirect_uri`
+ *   request (a `warning`, `trust.verifier.redirect_uri_signed`: §5.9.3 says it cannot be signed, and sets no MUST), a
+ *   prefix medusa does not answer, a draft's `x509_san_uri` (a `warning`, `trust.verifier.client_id_prefix_unsupported`:
+ *   §5.9.2 lets the wallet refuse it or not; the verifier then `unknown`, as a pre-registered one). What stays a failure
+ *   (`invalid_request`): an unsigned request under a prefix that needs a signature, a `decentralized_identifier` one
+ *   whose `kid` names no DID key, and `origin` outside the DC API, which `@openid4vc/openid4vp` refuses as §5.9.3 has
+ *   the wallet do.
  *
  * The resolved request keeps Credo's `OpenId4VpResolvedAuthorizationRequest` shape and the effective client id as sent,
  * so Credo's holder answers it, and the presentation is bound to that client id whatever the checks found.
@@ -96,7 +104,10 @@ export interface ResolvedAuthorizationRequest {
   verifier: VerifierCheck
 }
 
-/** The client id prefixes medusa answers: OpenID4VP 1.0 §5.9.2 and §5.9.3, `x509_san_uri` and `origin` aside. */
+/**
+ * The client id prefixes medusa answers: OpenID4VP 1.0 §5.9.2 and §5.9.3, `x509_san_uri` aside, which it reports
+ * (`trust.verifier.client_id_prefix_unsupported`) and answers under the client id as sent.
+ */
 export const VERIFIER_CLIENT_ID_PREFIXES: readonly VerifierClientIdPrefix[] = [
   'x509_san_dns',
   'x509_hash',
@@ -132,14 +143,24 @@ function didUrlOf({ header, payload }: RequestObject): string | undefined {
 const x5cOf = ({ header }: RequestObject): string[] =>
   Array.isArray(header.x5c) ? header.x5c.filter((item): item is string => typeof item === 'string') : []
 
-/** The leaf of an `x5c`; an unreadable one fails the resolution, as nothing can be checked without it. */
-function leafOf(x5c: readonly string[]): X509Certificate {
+/** The leaf of an `x5c`, or why it cannot be read. */
+function leafOf(x5c: readonly string[]): { leaf: X509Certificate } | { unreadable: string } {
   try {
-    return X509Certificate.fromEncodedCertificate(x5c[0] as string)
+    return { leaf: X509Certificate.fromEncodedCertificate(x5c[0] as string) }
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    throw refuse(`The signing certificate of the Request Object cannot be read: ${reason}`)
+    return { unreadable: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/** The certificates of an `x5c` medusa can read, leaf first; an unreadable one is left out (its findings say). */
+function readableChain(x5c: readonly string[]): NonNullable<PresentationRequestSigner['chain']> {
+  return x5c.flatMap((encoded) => {
+    try {
+      return [signerCertificate(encoded)]
+    } catch {
+      return []
+    }
+  })
 }
 
 /** Verifies a Request Object signed by a DID through Credo's callback: its key, or why it does not verify. */
@@ -163,23 +184,35 @@ async function verifyWithDid(
   }
 }
 
-/** An `x5c` signer: its leaf key verifies the Request Object or not; its chain is checked apart. */
+/**
+ * An `x5c` signer: its leaf key verifies the Request Object or not; its chain is checked apart. A leaf that cannot be
+ * read leaves the request unauthenticated (`trust.verifier.x5c_leaf_unreadable`): nothing verifies its signature.
+ */
 async function x5cSigner(
   agentContext: AgentContext,
   requestObject: RequestObject,
   x5c: readonly string[],
   findings: Finding[],
 ): Promise<PresentationRequestSigner> {
-  const publicJwk = leafOf(x5c).publicJwk.toJson() as Record<string, unknown>
+  const alg = String(requestObject.header.alg)
+  const read = leafOf(x5c)
+  if ('unreadable' in read) {
+    findings.push(
+      trustFinding(
+        'trust.verifier',
+        'x5c_leaf_unreadable',
+        'error',
+        `the signing certificate of the Request Object cannot be read, so its signature cannot be verified: ${read.unreadable}`,
+        'OpenID4VP 1.0 §5.9.3',
+      ),
+    )
+    return { method: 'x5c', alg, chain: readableChain(x5c) }
+  }
+  const publicJwk = read.leaf.publicJwk.toJson() as Record<string, unknown>
   if (!(await verifyWithJwk(agentContext, requestObject.compact, publicJwk))) {
     findings.push(signatureInvalid('the Request Object signature does not verify with the key of its x5c leaf'))
   }
-  return {
-    method: 'x5c',
-    alg: String(requestObject.header.alg),
-    chain: x5c.map(signerCertificate),
-    thumbprint: thumbprint(publicJwk),
-  }
+  return { method: 'x5c', alg, chain: readableChain(x5c), thumbprint: thumbprint(publicJwk) }
 }
 
 /** A DID signer: Credo resolves the DID and verifies the Request Object with the key `kid` names. */
@@ -197,6 +230,28 @@ async function didSigner(
     didUrl,
     ...(publicJwk && { thumbprint: thumbprint(publicJwk) }),
   }
+}
+
+/**
+ * Who signed a Request Object whose prefix gives medusa no key to check it with (a pre-registered verifier, a prefix
+ * medusa does not answer, a signed `redirect_uri` request): the key its header names, if any, which verifies it or not.
+ */
+async function headerSigner(
+  agentContext: AgentContext,
+  callbacks: Callbacks,
+  requestObject: RequestObject,
+  findings: Finding[],
+): Promise<PresentationRequestSigner | undefined> {
+  const x5c = x5cOf(requestObject)
+  const didUrl = didUrlOf(requestObject)
+  const jwk = requestObject.header.jwk
+  if (x5c.length > 0) return x5cSigner(agentContext, requestObject, x5c, findings)
+  if (didUrl) return didSigner(callbacks, requestObject, didUrl, findings)
+  if (!isObject(jwk)) return undefined
+  if (!(await verifyWithJwk(agentContext, requestObject.compact, jwk))) {
+    findings.push(signatureInvalid('the Request Object signature does not verify with the jwk in its header'))
+  }
+  return { method: 'jwk', alg: String(requestObject.header.alg), thumbprint: thumbprint(jwk) }
 }
 
 interface VerifierCheckOptions {
@@ -222,11 +277,39 @@ async function checkVerifier(
   const unknown = (reason: string): VerifierTrust => ({ status: 'unknown', reason, checkedAt })
 
   if (prefix === 'redirect_uri') {
-    if (requestObject) {
-      throw refuse('A request under client id prefix redirect_uri must not be signed (OpenID4VP 1.0 §5.9.3)')
-    }
     findings.push(...redirectUriBinding(identifier, payload))
-    return { trust: unknown('the request is not signed'), findings }
+    if (!requestObject) return { trust: unknown('the request is not signed'), findings }
+    findings.push(
+      trustFinding(
+        'trust.verifier',
+        'redirect_uri_signed',
+        'warning',
+        'the request is signed, but a request under client id prefix redirect_uri cannot be: its signature authenticates nothing',
+        'OpenID4VP 1.0 §5.9.3',
+      ),
+    )
+    const signer = await headerSigner(agentContext, callbacks, requestObject, findings)
+    return {
+      trust: unknown('a redirect_uri client id, which nothing authenticates'),
+      findings,
+      ...(signer && { signer }),
+    }
+  }
+  if (!VERIFIER_CLIENT_ID_PREFIXES.includes(prefix)) {
+    // §5.9.2 lets the wallet refuse a prefix it does not support, or not.
+    findings.push(
+      trustFinding(
+        'trust.verifier',
+        'client_id_prefix_unsupported',
+        'warning',
+        `medusa does not answer verifiers with client id prefix ${prefix}, so it checks nothing that prefix requires`,
+        'OpenID4VP 1.0 §5.9.2',
+      ),
+    )
+    const reason = `a client id prefix medusa does not answer, ${prefix}`
+    if (!requestObject) return { trust: unknown(reason), findings }
+    const signer = await headerSigner(agentContext, callbacks, requestObject, findings)
+    return { trust: unknown(reason), findings, ...(signer && { signer }) }
   }
   if (prefix === 'pre-registered') {
     findings.push(
@@ -241,18 +324,7 @@ async function checkVerifier(
     const reason = 'a pre-registered verifier, which medusa knows none of'
     if (!requestObject) return { trust: unknown(reason), findings }
     // Its keys come with its registration; the header's own key, when it names one, still says who signed it.
-    const x5c = x5cOf(requestObject)
-    const didUrl = didUrlOf(requestObject)
-    const jwk = requestObject.header.jwk
-    let signer: PresentationRequestSigner | undefined
-    if (x5c.length > 0) signer = await x5cSigner(agentContext, requestObject, x5c, findings)
-    else if (didUrl) signer = await didSigner(callbacks, requestObject, didUrl, findings)
-    else if (isObject(jwk)) {
-      if (!(await verifyWithJwk(agentContext, requestObject.compact, jwk))) {
-        findings.push(signatureInvalid('the Request Object signature does not verify with the jwk in its header'))
-      }
-      signer = { method: 'jwk', alg: String(requestObject.header.alg), thumbprint: thumbprint(jwk) }
-    }
+    const signer = await headerSigner(agentContext, callbacks, requestObject, findings)
     return { trust: unknown(reason), findings, ...(signer && { signer }) }
   }
   if (!requestObject) {
@@ -314,13 +386,23 @@ async function checkVerifier(
 
   // x509_san_dns, x509_hash
   const x5c = x5cOf(requestObject)
-  if (x5c.length === 0) throw refuse(`A ${prefix} Request Object carries no x5c in its header`)
+  if (x5c.length === 0) {
+    findings.push(
+      trustFinding(
+        'trust.verifier',
+        'x5c_missing',
+        'error',
+        `a ${prefix} Request Object carries no x5c in its header, so nothing binds its client id to its signer`,
+        'OpenID4VP 1.0 §5.9.3',
+      ),
+    )
+    const signer = await headerSigner(agentContext, callbacks, requestObject, findings)
+    return { trust: unknown(`a ${prefix} request without x5c`), findings, ...(signer && { signer }) }
+  }
   const signer = await x5cSigner(agentContext, requestObject, x5c, findings)
-  findings.push(
-    ...(prefix === 'x509_hash'
-      ? await x509HashBinding(identifier, x5c[0] as string, callbacks.hash)
-      : x509SanDnsBinding(identifier, leafOf(x5c), payload)),
-  )
+  const read = leafOf(x5c)
+  if (prefix === 'x509_hash') findings.push(...(await x509HashBinding(identifier, x5c[0] as string, callbacks.hash)))
+  else if ('leaf' in read) findings.push(...x509SanDnsBinding(identifier, read.leaf, payload))
   const chain = await checkX509Chain(agentContext, x5c, { prefix: 'trust.verifier', what: 'the request', anchors })
   findings.push(...chain.findings)
   return { trust: chain.trust, findings, signer }
@@ -360,7 +442,8 @@ export async function resolveAuthorizationRequest(
     walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
   })
   const version = parseAuthorizationRequestVersion(typed)
-  if (requestObject) checkRequestObject(requestObject, parameters, version)
+  // What the Request Object breaks, whoever signed it: reported, the request resolved under its own client_id.
+  const requestObjectFindings = requestObject ? checkRequestObject(requestObject, parameters, version) : []
   const clientId = getOpenid4vpClientId({
     clientId: parsed.client_id,
     legacyClientIdScheme: parsed.client_id_scheme as never,
@@ -368,17 +451,15 @@ export async function resolveAuthorizationRequest(
     version,
   })
   const prefix = clientId.clientIdPrefix as VerifierClientIdPrefix
-  if (!VERIFIER_CLIENT_ID_PREFIXES.includes(prefix)) {
-    throw refuse(`medusa does not answer verifiers with client id prefix ${clientId.clientIdPrefix}`)
-  }
 
-  const check = await checkVerifier(agentContext, callbacks, {
+  const checked = await checkVerifier(agentContext, callbacks, {
     prefix,
     identifier: clientId.clientIdIdentifier,
     payload: parsed,
     ...(requestObject && { requestObject }),
     trust: trustOptions,
   })
+  const check: VerifierCheck = { ...checked, findings: [...requestObjectFindings, ...checked.findings] }
   // A signature or a binding that fails leaves the verifier unauthenticated, whatever vouches for its signer.
   const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
   const authenticated: VerifierCheck = failed

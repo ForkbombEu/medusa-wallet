@@ -1,13 +1,18 @@
 import { PresentationRequestError } from '../errors.js'
 import { decodeJws } from '../federation/jws.js'
+import type { Finding } from '../findings.js'
+import { requestFinding } from './request.js'
 
 /**
  * The Request Object (RFC 9101) of a request by value or by reference, read by medusa as `@openid4vc/openid4vp` 0.6.0's
  * `verifyJarRequest` reads it: fetched from `request_uri` with GET (medusa POSTs `request_uri_method=post` itself,
- * `request-uri-post.ts`), decoded, then checked for what makes it unusable: an `exp` past or `nbf` ahead, a `typ`
- * other than `oauth-authz-req+jwt`, a `client_id` other than the request's. Each fails the resolution
- * (PresentationRequestError). Its signature is not checked here: `resolve.ts` checks it, and reports one that does not
- * verify as a finding.
+ * `request-uri-post.ts`), decoded, then checked: an `exp` past or `nbf` ahead, a `typ` other than
+ * `oauth-authz-req+jwt`, a `client_id` other than the request's. The library refuses each; medusa reports each as an
+ * `error` finding of area `presentation` and resolves the request all the same, under the Request Object's own
+ * `client_id`, the one its signature covers. Only what leaves nothing to resolve fails it (PresentationRequestError):
+ * both `request` and `request_uri`, a `request_uri` that answers no 2xx, an encrypted answer medusa gave no key for,
+ * anything but a compact JWS, no `client_id`. Its signature is not checked here: `resolve.ts` checks it, and reports one
+ * that does not verify as a finding.
  */
 
 export interface RequestObject {
@@ -89,48 +94,73 @@ export async function readRequestObject(
   return { compact, header: decoded.header, payload: decoded.payload }
 }
 
+const VP = 'OpenID4VP 1.0'
+
 /**
- * Checks what makes a Request Object unusable, whoever signed it: an `exp` past or an `nbf` ahead (no clock skew, as
- * `@openid4vc/oauth2` checks them), a `typ` other than `oauth-authz-req+jwt` from OpenID4VP draft 24 on
- * (`invalid_request_object`, RFC 9101 §4), and a `client_id` or `client_id_scheme` other than the request's
- * (`invalid_request`, RFC 9101 §5). `version` is the OpenID4VP draft the request reads as
- * (`parseAuthorizationRequestVersion`).
+ * Checks a Request Object whoever signed it, as `@openid4vc/openid4vp` 0.6.0 would before refusing it: an `exp` past
+ * or an `nbf` ahead (no clock skew, as `@openid4vc/oauth2` checks them), a `typ` other than `oauth-authz-req+jwt` from
+ * OpenID4VP draft 24 on, a `client_id` or `client_id_scheme` other than the request's (RFC 9101 §5: the request's own
+ * parameters are not integrity protected). Each is an `error` finding: strict mode for `presentation` refuses it
+ * (`invalid_request_object` for the Request Object's own claims, `invalid_request` for the client id). `version` is the
+ * OpenID4VP draft the request reads as (`parseAuthorizationRequestVersion`).
  */
 export function checkRequestObject(
   { header, payload }: RequestObject,
   parameters: Record<string, unknown>,
   version: number,
   now = Date.now(),
-): void {
+): Finding[] {
+  const findings: Finding[] = []
   const seconds = Math.floor(now / 1000)
   if (typeof payload.exp === 'number' && seconds > payload.exp) {
-    throw new PresentationRequestError(
-      `The Request Object expired at ${new Date(payload.exp * 1000).toISOString()}`,
-      'invalid_request_object',
+    findings.push(
+      requestFinding(
+        'request_object.expired',
+        'error',
+        `the Request Object expired at ${new Date(payload.exp * 1000).toISOString()}`,
+        'RFC 7519 §4.1.4',
+      ),
     )
   }
   if (typeof payload.nbf === 'number' && seconds < payload.nbf) {
-    throw new PresentationRequestError(
-      `The Request Object is not valid before ${new Date(payload.nbf * 1000).toISOString()}`,
-      'invalid_request_object',
+    findings.push(
+      requestFinding(
+        'request_object.not_yet_valid',
+        'error',
+        `the Request Object is not valid before ${new Date(payload.nbf * 1000).toISOString()}`,
+        'RFC 7519 §4.1.5',
+      ),
     )
   }
   if (version >= 24 && header.typ !== SIGNED_REQUEST_TYPE) {
-    throw new PresentationRequestError(
-      `The Request Object typ is ${String(header.typ)}, not ${SIGNED_REQUEST_TYPE}`,
-      'invalid_request_object',
+    findings.push(
+      requestFinding(
+        'request_object.typ',
+        'error',
+        `the Request Object typ is ${JSON.stringify(header.typ)}, not ${SIGNED_REQUEST_TYPE}`,
+        `${VP} §5, RFC 9101 §4`,
+      ),
     )
   }
   if (parameters.client_id !== payload.client_id) {
-    throw new PresentationRequestError(
-      `The request's client_id ${String(parameters.client_id)} is not the Request Object's ${String(payload.client_id)}`,
-      'invalid_request',
+    findings.push(
+      requestFinding(
+        'request.client_id_mismatch',
+        'error',
+        `the request's client_id ${JSON.stringify(parameters.client_id)} is not the Request Object's ${JSON.stringify(payload.client_id)}`,
+        `${VP} §5, RFC 9101 §5`,
+      ),
     )
   }
   if (parameters.client_id_scheme !== undefined && parameters.client_id_scheme !== payload.client_id_scheme) {
-    throw new PresentationRequestError(
-      `The request's client_id_scheme ${String(parameters.client_id_scheme)} is not the Request Object's`,
-      'invalid_request',
+    findings.push(
+      requestFinding(
+        'request.client_id_mismatch',
+        'error',
+        `the request's client_id_scheme ${JSON.stringify(parameters.client_id_scheme)} is not the Request Object's ${JSON.stringify(payload.client_id_scheme)}`,
+        'RFC 9101 §5',
+      ),
     )
   }
+  return findings
 }

@@ -199,13 +199,10 @@ Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered
 | `request_behavior.request_uri_response.status: 500` (its body still the Request Object) | `invalid_request`            | yes  |
 | `request_behavior.request_uri_response.body`: not a JWT                                 | `invalid_request_object`     | no   |
 | `request_uri_method: PUT` (no FCAF: any string is delivered)                            | `invalid_request_uri_method` | no   |
-| `request_object_header` `/typ: jwt`                                                     | `invalid_request_object`     | yes  |
-| `request_object` `/exp` in the past                                                     | `invalid_request_object`     | yes  |
 | `request_object` without `/response_uri`                                                | `invalid_request`            | no   |
 | `request_object` `/response_type: code`                                                 | `unsupported_response_type`  | yes  |
 | `request_object` without `/dcql_query`                                                  | `invalid_request`            | yes  |
 | `request_object` `/scope` and no `/dcql_query`                                          | `invalid_scope`              | yes  |
-| `outer_request` `/client_id` other than the Request Object's                            | `invalid_request`            | yes  |
 | `request_object` `/transaction_data` not base64url JSON                                 | `invalid_transaction_data`   | yes  |
 | `transaction_data` whose `credential_ids` name no query (no FCAF)                       | `invalid_transaction_data`   | yes  |
 | `transaction_data` on an mdoc (no FCAF; `present`, `PresentationError`)                 | `invalid_transaction_data`   | yes  |
@@ -221,6 +218,11 @@ Until capture-wallet 5829915 (2026-12-18), `walletAuthorizationResponsePayload` 
 | `/client_id` (both) an `x509_hash` that is not the certificate's                                | `trust.verifier.client_id_mismatch` (error, `trust`)  | `presentation_invalid`                                                                     | `invalid_request`           |
 | `/client_id` (both) `verifier_attestation:`, no Verifier Attestation in the `jwt` header        | `trust.verifier_attestation.missing` (error, `trust`) | `presentation_invalid`                                                                     | `invalid_request`           |
 | `request_object` without `/client_metadata/jwks` (`direct_post.jwt`)                            | `vp.client_metadata.encryption_key_missing` (error)   | not presented: `present` fails with `PresentationError` (`invalid_request`) before sending | `invalid_request`, not told |
+| `request_object_header` `/typ: jwt`                                                             | `vp.request_object.typ` (error)                       | `presentation_validated`                                                                   | `invalid_request_object`    |
+| `request_object` `/exp` in the past                                                             | `vp.request_object.expired` (error)                   | `presentation_validated`                                                                   | `invalid_request_object`    |
+| `outer_request` `/client_id` other than the Request Object's (answered under the signed one)    | `vp.request.client_id_mismatch` (error)               | `presentation_validated`                                                                   | `invalid_request`           |
+| `request_object_header` without `/x5c`                                                          | `trust.verifier.x5c_missing` (error, `trust`)         | `presentation_validated`                                                                   | `invalid_request`           |
+| `request_object_header` `/x5c/0` not a certificate                                              | `trust.verifier.x5c_leaf_unreadable` (error, `trust`) | `presentation_validated`                                                                   | `invalid_request`           |
 | `request_object` `/aud: https://verifier.invalid`                                               | `vp.request_object.aud_mismatch` (error)              | `presentation_validated`                                                                   | `invalid_request_object`    |
 | `request_object` without `/aud`                                                                 | `vp.request_object.aud_missing` (warning)             | `presentation_validated`                                                                   |                             |
 | `request_object` without `/iat`                                                                 | `vp.request_object.iat_missing` (warning)             | `presentation_validated`                                                                   |                             |

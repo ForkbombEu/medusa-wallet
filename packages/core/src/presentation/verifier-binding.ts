@@ -21,6 +21,8 @@ export const UNAUTHENTICATED = new Set([
   `${PREFIX}.client_id_mismatch`,
   `${PREFIX}.federation_kid_missing`,
   `${PREFIX}.federation_key_missing`,
+  `${PREFIX}.x5c_missing`,
+  `${PREFIX}.x5c_leaf_unreadable`,
   'trust.verifier_attestation.missing',
   'trust.verifier_attestation.malformed',
   'trust.verifier_attestation.cnf_missing',
