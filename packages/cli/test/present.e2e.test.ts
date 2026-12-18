@@ -316,6 +316,25 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(walletError(recorded)).toBe('invalid_request_object')
   })
 
+  it("presents a request whose client_id is not the Request Object's under the signed one, reporting it", async (context) => {
+    context.skip(fcafDisabled !== undefined, fcafDisabled)
+    await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    const session = await createPresentationSession({
+      dcql_query: SD_JWT_PID_DCQL,
+      request_mutation: { outer_request: { set: { '/client_id': `x509_hash:${'A'.repeat(43)}` } } },
+    })
+
+    const presented = await runCli([...httpFlags, 'present', session.deeplink], env)
+
+    expect(presented.code).toBe(0)
+    // The verifier line names the Request Object's client_id, the one capture-wallet generated, which validates.
+    expect(presented.stderr).toMatch(
+      /^verifier: x509_hash:(?!A{43})\S+ \(x509_hash\): [^\n]+\nerror: presentation: the request's client_id "x509_hash:A{43}" is not the Request Object's [^\n]*\[vp\.request\.client_id_mismatch\] \(OpenID4VP 1\.0 §5, RFC 9101 §5\)\nprofile: HAIP 1\.0: met \(\d+\/\d+\)\n$/,
+    )
+    expect(JSON.parse(presented.stdout)).toMatchObject({ ok: true })
+    await expectValidated(session.session_id)
+  })
+
   it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
     context.skip(fcafDisabled !== undefined, fcafDisabled)
     // `--strict` turns strict mode on; the areas it covers come from the config only.
