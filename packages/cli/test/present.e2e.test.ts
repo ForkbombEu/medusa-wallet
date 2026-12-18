@@ -292,23 +292,16 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(exchangeId).toBeDefined()
     expect(finding).toMatch(/^error: trust: .*\[trust\.verifier\.signature_invalid\] \(RFC 9101 §6\.2\)$/)
 
-    // capture-wallet bug (`walletAuthorizationResponsePayload`, `src/openid4vp/credo-verifier.ts`): it takes a
-    // decrypted `direct_post.jwt` payload holding exactly two `.` for a JWT, fails to decode it and drops it, so the
-    // Error Response is answered 400 and the session records no wallet error. This payload holds two, both in
-    // `trust.verifier.signature_invalid`. The test turns red the day capture-wallet is fixed: then expect 200 and
-    // `invalid_request_object` recorded.
     const shown = JSON.parse((await runCli(['exchanges', 'show', exchangeId as string], env)).stdout) as Exchange
-    const payload = shown.verification?.errorResponse?.payload
-    expect(payload).toMatchObject({ error: 'invalid_request_object' })
-    expect(JSON.stringify(payload).split('.')).toHaveLength(3)
+    expect(shown.verification?.errorResponse?.payload).toMatchObject({ error: 'invalid_request_object' })
     expect(JSON.parse(detail.join('\n'))).toMatchObject({
       errorCode: 'invalid_request_object',
-      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 400 } },
+      sentErrorResponse: { error: 'invalid_request_object', verifierResponse: { status: 200 } },
     })
     const recorded = await getPresentationSession(strict.session_id)
     expect(recorded.status).toBe('presentation_invalid')
     expect(recorded.raw?.presentation_response).toBeDefined()
-    expect(walletError(recorded)).toBeUndefined()
+    expect(walletError(recorded)).toBe('invalid_request_object')
   })
 
   it('refuses in strict mode a request with an error finding, and tells the verifier with --notify-verifier', async (context) => {
