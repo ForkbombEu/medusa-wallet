@@ -476,11 +476,9 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
   }
 
   /**
-   * The verifier got the Error Response medusa sent (`notifyVerifier`) and read `code` from it. capture-wallet bug
-   * (`walletAuthorizationResponsePayload`, `src/openid4vp/credo-verifier.ts`): it takes a decrypted `direct_post.jwt`
-   * payload holding exactly two `.` for a JWT, fails to decode it and drops it, so the session records no wallet error
-   * and the response is answered 400; an `error_description` such as `... [vp.request_object.content_type]` is enough.
-   * Those cases assert that failure, read from the plaintext medusa logged, so they turn red the day it is fixed.
+   * The verifier got the Error Response medusa sent (`notifyVerifier`) and read `code` from it. Until capture-wallet
+   * 5829915 (2026-12-18) it took a decrypted payload holding exactly two `.` for a JWT and dropped it; now it reads
+   * JSON first, so every told case is acknowledged.
    */
   async function expectVerifierTold(
     from: Wallet,
@@ -489,7 +487,6 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
     code: PresentationErrorCode,
   ) {
     const logged = (await from.exchanges.get(refused.exchangeId as string))?.verification?.errorResponse
-    const plaintext = JSON.stringify(logged?.payload)
     expect(logged?.payload).toMatchObject({ error: code })
     const recorded = await getPresentationSession(sessionId)
     const seen = {
@@ -497,15 +494,6 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       status: recorded.status,
       error: walletError(recorded),
       received: recorded.raw?.presentation_response !== undefined,
-    }
-    if (plaintext.split('.').length === 3) {
-      expect(seen).toMatchObject({
-        sent: { error: code, verifierResponse: { status: 400 } },
-        status: 'presentation_invalid',
-        error: undefined,
-        received: true,
-      })
-      return
     }
     expect(seen).toMatchObject({
       sent: { error: code, verifierResponse: { status: 200, body: {} } },
