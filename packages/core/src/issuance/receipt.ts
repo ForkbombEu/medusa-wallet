@@ -1,0 +1,425 @@
+import {
+  JwsService,
+  Kms,
+  type Mdoc,
+  type MdocRecord,
+  MdocService,
+  SdJwtVcRecord,
+  SdJwtVcService,
+  TypedArrayEncoder,
+  X509Certificate,
+  X509Service,
+} from '@credo-ts/core'
+import { OpenId4VciHolderService } from '@credo-ts/openid4vc'
+import type { VerificationAssessment } from '@owf/mdoc'
+import { decodeSdJwt, type Hasher } from '@sd-jwt/core'
+import type { MedusaAgent } from '../agent.js'
+import type { VerificationOnReceipt } from '../credentials/types.js'
+import type { Finding } from '../findings.js'
+
+/**
+ * The key id a received credential gets when it is bound to a key the wallet does not hold: Credo refuses such a
+ * credential, medusa keeps it under this id, which names no key, so nothing can ever sign for it.
+ */
+export const UNHELD_KEY_ID = 'medusa:unheld-key'
+
+/** Where a stored credential keeps what its verification on receipt found, when anything failed. */
+export const VERIFICATION_METADATA_KEY = 'medusa:verification-on-receipt'
+
+const SD_JWT_VC = 'draft-ietf-oauth-sd-jwt-vc-13'
+const SD_JWT = 'RFC 9901'
+const ISO_18013_5 = 'ISO/IEC 18013-5'
+const SKEW_SECONDS = 30
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const credentialFinding = (code: string, message: string, spec?: string, severity: Finding['severity'] = 'error') =>
+  ({
+    code: `issuance.credential.${code}`,
+    severity,
+    message,
+    ...(spec !== undefined && { spec }),
+    step: 'issuance',
+    area: 'issuance',
+  }) satisfies Finding
+
+/** What failed verifying the credentials of one credential request, by credential, as Credo saw them. */
+interface Failures {
+  /** By compact SD-JWT VC: Credo's error. */
+  sdJwtVc: Map<string, unknown>
+  /** By compact SD-JWT VC, those Credo could not even decode (a Disclosure no digest references): its error. */
+  undecodable: Map<string, unknown>
+  /** By base64url IssuerSigned: Credo's error and every check `@owf/mdoc` ran. */
+  mdoc: Map<string, { error: unknown; assessments: VerificationAssessment[] }>
+}
+
+/**
+ * Credo refuses a received credential whose verification fails, or that is bound to a key the wallet did not prove
+ * possession of, and stores nothing. medusa keeps it instead (STANDARDS.md, Received credentials): during a session's
+ * `during`, the agent's SD-JWT VC and mdoc verification report a failure as a success, remembering it, and a holder
+ * key the wallet does not hold gets `UNHELD_KEY_ID`. The session's `findingsFor` then tells, per received record, what
+ * failed. One `during` at a time, as the wallet's other fetch layers.
+ */
+export interface ReceiptVerification {
+  /** A session for one issuance: what its credential requests' verification found accumulates in it. */
+  session(): ReceiptSession
+}
+
+export interface ReceiptSession {
+  during<T>(task: () => Promise<T>): Promise<T>
+  /**
+   * What verifying `record` on receipt found, as findings (area `issuance`, step `issuance`); undefined when Credo
+   * verified it and it is bound to a key the wallet holds.
+   */
+  findingsFor(record: SdJwtVcRecord | MdocRecord): Promise<VerificationOnReceipt | undefined>
+  /**
+   * What is wrong with the credentials Credo refused although medusa would have kept them, because it could not decode
+   * them into a record (an SD-JWT VC with a Disclosure no digest references): reported with the issuance's failure.
+   */
+  unstorable(): Promise<Finding[]>
+}
+
+/**
+ * The method of Credo 0.7.5's OpenID4VCI holder that verifies and binds each credential of a credential response,
+ * private in its types: its `jwkThumbprintKmsKeyIdMapping` names the keys the wallet proved possession of.
+ */
+interface CredentialResponseHandler {
+  handleCredentialResponse(
+    agentContext: unknown,
+    credentialResponse: unknown,
+    options: { jwkThumbprintKmsKeyIdMapping?: Record<string, string> },
+  ): Promise<unknown>
+}
+
+export function createReceiptVerification(agent: MedusaAgent): ReceiptVerification {
+  let active: Failures | undefined
+
+  const sdJwtVcService = agent.dependencyManager.resolve(SdJwtVcService)
+  const verifySdJwtVc = sdJwtVcService.verify.bind(sdJwtVcService)
+  sdJwtVcService.verify = (async (agentContext, options) => {
+    let result: Awaited<ReturnType<typeof verifySdJwtVc>>
+    try {
+      result = await verifySdJwtVc(agentContext, options)
+    } catch (error) {
+      // Credo 0.7.5 throws, rather than answer invalid, for a Disclosure no digest references.
+      active?.undecodable.set(options.compactSdJwtVc, error)
+      throw error
+    }
+    if (!active || result.isValid) return result
+    // Without a decoded credential there is nothing to keep: Credo's refusal stands, and what is wrong is reported.
+    if (!result.sdJwtVc) {
+      active.undecodable.set(options.compactSdJwtVc, result.error)
+      return result
+    }
+    active.sdJwtVc.set(options.compactSdJwtVc, result.error)
+    return { isValid: true, sdJwtVc: result.sdJwtVc }
+  }) as SdJwtVcService['verify']
+
+  const mdocService = agent.dependencyManager.resolve(MdocService)
+  const verifyMdoc = mdocService.verifyMdoc.bind(mdocService)
+  mdocService.verifyMdoc = async (agentContext, mdoc, options) => {
+    const failures = active
+    if (!failures) return verifyMdoc(agentContext, mdoc, options)
+    const assessments = await collectingAssessments(mdoc, async () => verifyMdoc(agentContext, mdoc, options))
+    if (assessments.result.isValid) return assessments.result
+    failures.mdoc.set(mdoc.base64Url, { error: assessments.result.error, assessments: assessments.checks })
+    return { isValid: true }
+  }
+
+  const holder = agent.dependencyManager.resolve(OpenId4VciHolderService) as unknown as CredentialResponseHandler
+  const handle = holder.handleCredentialResponse.bind(holder)
+  holder.handleCredentialResponse = async (agentContext, credentialResponse, options) => {
+    const mapping = options.jwkThumbprintKmsKeyIdMapping
+    if (!active || !mapping) return handle(agentContext, credentialResponse, options)
+    // A thumbprint the wallet sent no proof for gets a key id that names no key, instead of Credo's refusal.
+    const held = new Proxy(mapping, {
+      get(target, thumbprint) {
+        const keyId = Reflect.get(target, thumbprint)
+        return keyId !== undefined || typeof thumbprint !== 'string' ? keyId : UNHELD_KEY_ID
+      },
+    })
+    return handle(agentContext, credentialResponse, { ...options, jwkThumbprintKmsKeyIdMapping: held })
+  }
+
+  return {
+    session() {
+      const failures: Failures = { sdJwtVc: new Map(), undecodable: new Map(), mdoc: new Map() }
+      return {
+        async during(task) {
+          active = failures
+          try {
+            return await task()
+          } finally {
+            active = undefined
+          }
+        },
+
+        async findingsFor(record) {
+          const keyHeld = record.credentialInstances.every((instance) => instance.kmsKeyId !== UNHELD_KEY_ID)
+          const findings: Finding[] = []
+          if (record instanceof SdJwtVcRecord) {
+            const { compact, holder } = record.firstCredential
+            if (failures.sdJwtVc.has(compact)) {
+              findings.push(...(await sdJwtVcFindings(agent, compact, failures.sdJwtVc.get(compact))))
+            }
+            if (!keyHeld) findings.push(keyNotHeld(holder?.method === 'jwk' ? holder.jwk : undefined))
+          } else {
+            const mdoc = record.firstCredential
+            const failed = failures.mdoc.get(mdoc.base64Url)
+            if (failed) findings.push(...mdocFindings(failed))
+            if (!keyHeld) findings.push(keyNotHeld(mdoc.deviceKey))
+          }
+          if (findings.length === 0) return undefined
+          return { verified: false, keyHeld, findings }
+        },
+
+        async unstorable() {
+          const findings: Finding[] = []
+          for (const [compact, error] of failures.undecodable)
+            findings.push(...(await sdJwtVcFindings(agent, compact, error)))
+          return findings
+        },
+      }
+    },
+  }
+}
+
+/**
+ * Runs Credo's verification of `mdoc` with `@owf/mdoc` reporting every check it runs, rather than throwing at the
+ * first that fails: for that one verification, an own property shadows the `verify` of its IssuerSigned. The checks
+ * are collected and the first failure thrown afterwards, as the default callback would, so Credo's result is the same.
+ */
+async function collectingAssessments(
+  mdoc: Mdoc,
+  verify: () => Promise<Awaited<ReturnType<MdocService['verifyMdoc']>>>,
+) {
+  const issuerSigned = mdoc.issuerSigned
+  const checks: VerificationAssessment[] = []
+  const original = issuerSigned.verify.bind(issuerSigned)
+  issuerSigned.verify = async (options, context) => {
+    const result = await original({ ...options, verificationCallback: (check) => checks.push(check) }, context)
+    const failed = checks.find((check) => check.status === 'FAILED')
+    if (failed) throw new Error(failed.reason ?? failed.check)
+    return result
+  }
+  try {
+    return { result: await verify(), checks }
+  } finally {
+    Reflect.deleteProperty(issuerSigned, 'verify')
+  }
+}
+
+const MDOC_CATEGORY_CODES: Record<VerificationAssessment['category'], string> = {
+  DOCUMENT_FORMAT: 'document_format',
+  ISSUER_AUTH: 'issuer_auth',
+  DATA_INTEGRITY: 'data_integrity',
+  DEVICE_AUTH: 'device_auth',
+  READER_AUTH: 'reader_auth',
+}
+
+/** One finding per check `@owf/mdoc` failed or warned about; Credo's own error when none did. */
+function mdocFindings({ error, assessments }: { error: unknown; assessments: VerificationAssessment[] }): Finding[] {
+  const findings = assessments
+    .filter((check) => check.status !== 'PASSED')
+    .map((check) =>
+      credentialFinding(
+        MDOC_CATEGORY_CODES[check.category],
+        `the mdoc ${check.status === 'FAILED' ? 'fails' : 'warns on'} a check of ${check.category}: ${check.reason ?? check.check}`,
+        `${ISO_18013_5} §9.3.1`,
+        check.status === 'FAILED' ? 'error' : 'warning',
+      ),
+    )
+  if (findings.some((finding) => finding.severity === 'error')) return findings
+  return [...findings, credentialFinding('invalid', `the mdoc does not verify: ${errorMessage(error)}`, ISO_18013_5)]
+}
+
+function keyNotHeld(key: Kms.PublicJwk | undefined): Finding {
+  let thumbprint: string | undefined
+  try {
+    if (key) thumbprint = TypedArrayEncoder.toBase64Url(key.getJwkThumbprint())
+  } catch {
+    // The finding stands without the thumbprint.
+  }
+  return credentialFinding(
+    'key_not_held',
+    `the credential is bound to a key the wallet did not prove possession of${thumbprint ? ` (JWK thumbprint ${thumbprint})` : ''}, so it can never be presented with holder binding`,
+    'OpenID4VCI 1.0 §8.2',
+  )
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+
+const hasher: Hasher = async (data, alg) =>
+  new Uint8Array(
+    await globalThis.crypto.subtle.digest(
+      alg.toUpperCase(),
+      typeof data === 'string' ? new TextEncoder().encode(data) : data,
+    ),
+  )
+
+/** Every digest `value` references: `_sd` entries and array elements `{ "...": digest }`, at any depth. */
+function referencedDigests(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (isRecord(entry) && Object.keys(entry).length === 1 && typeof entry['...'] === 'string') into.add(entry['...'])
+      else referencedDigests(entry, into)
+    }
+  } else if (isRecord(value)) {
+    for (const [name, entry] of Object.entries(value)) {
+      if (name === '_sd' && isStringArray(entry)) for (const digest of entry) into.add(digest)
+      else referencedDigests(entry, into)
+    }
+  }
+  return into
+}
+
+/**
+ * Each rule an SD-JWT VC that Credo would not verify breaks, checked one by one so that every failure is reported,
+ * not only the first: the `typ`, the `x5c` chain, the issuer signature, every Disclosure referenced exactly once, `exp`
+ * and `nbf`, `vct`. Credo's own error when none of these explains its refusal (an untrusted issuer, a DID that does
+ * not resolve).
+ */
+async function sdJwtVcFindings(agent: MedusaAgent, compact: string, credoError: unknown): Promise<Finding[]> {
+  const findings: Finding[] = []
+  let decoded: Awaited<ReturnType<typeof decodeSdJwt>>
+  try {
+    decoded = await decodeSdJwt(compact, hasher)
+  } catch (error) {
+    return [credentialFinding('invalid', `the SD-JWT VC cannot be decoded: ${errorMessage(error)}`, `${SD_JWT} §4`)]
+  }
+  const header = decoded.jwt.header as Record<string, unknown>
+  const payload = decoded.jwt.payload as Record<string, unknown>
+
+  if (header.typ !== 'dc+sd-jwt' && header.typ !== 'vc+sd-jwt') {
+    findings.push(
+      credentialFinding(
+        'typ',
+        `the SD-JWT VC \`typ\` is ${JSON.stringify(header.typ)}, not "dc+sd-jwt"`,
+        `${SD_JWT_VC} §3.2.1`,
+      ),
+    )
+  }
+
+  const issuerJwt = compact.split('~')[0] ?? ''
+  if (isStringArray(header.x5c) && header.x5c.length > 0) {
+    try {
+      await X509Service.validateCertificateChain(agent.context, {
+        certificateChain: header.x5c,
+        // As the `presented-chain` trust policy: the chain is checked against its own root.
+        trustedCertificates: header.x5c.slice(-1),
+      })
+    } catch (error) {
+      findings.push(
+        credentialFinding(
+          'chain_invalid',
+          `the SD-JWT VC \`x5c\` chain does not verify: ${errorMessage(error)}`,
+          'RFC 7515 §4.1.6',
+        ),
+      )
+    }
+    try {
+      const leaf = X509Certificate.fromEncodedCertificate(header.x5c[0] as string)
+      const { isValid } = await agent.dependencyManager
+        .resolve(JwsService)
+        .verifyJws(agent.context, { jws: issuerJwt, jwsSigner: { method: 'jwk', jwk: leaf.publicJwk } })
+      if (!isValid) {
+        findings.push(
+          credentialFinding(
+            'signature_invalid',
+            'the SD-JWT VC signature does not verify with the key of its `x5c` leaf certificate',
+            'RFC 7515 §5.2',
+          ),
+        )
+      }
+    } catch (error) {
+      findings.push(
+        credentialFinding(
+          'signature_invalid',
+          `the SD-JWT VC signature cannot be verified: ${errorMessage(error)}`,
+          'RFC 7515 §5.2',
+        ),
+      )
+    }
+  } else if (isRecord(header.jwk)) {
+    try {
+      const jwk = Kms.PublicJwk.fromUnknown(header.jwk)
+      const { isValid } = await agent.dependencyManager
+        .resolve(JwsService)
+        .verifyJws(agent.context, { jws: issuerJwt, jwsSigner: { method: 'jwk', jwk } })
+      if (!isValid) {
+        findings.push(
+          credentialFinding(
+            'signature_invalid',
+            'the SD-JWT VC signature does not verify with its `jwk` header',
+            'RFC 7515 §5.2',
+          ),
+        )
+      }
+    } catch (error) {
+      findings.push(
+        credentialFinding(
+          'signature_invalid',
+          `the SD-JWT VC signature cannot be verified: ${errorMessage(error)}`,
+          'RFC 7515 §5.2',
+        ),
+      )
+    }
+  }
+
+  const referenced = referencedDigests(payload, new Set())
+  for (const disclosure of decoded.disclosures) referencedDigests(disclosure.value, referenced)
+  const seen = new Set<string>()
+  for (const disclosure of decoded.disclosures) {
+    const digest = disclosure._digest
+    const name = disclosure.key === undefined ? 'an array element' : `claim ${JSON.stringify(disclosure.key)}`
+    if (digest === undefined) continue
+    if (seen.has(digest)) {
+      findings.push(
+        credentialFinding('disclosure_duplicate', `the Disclosure of ${name} appears more than once`, `${SD_JWT} §7.1`),
+      )
+    } else if (!referenced.has(digest)) {
+      findings.push(
+        credentialFinding(
+          'disclosure_unreferenced',
+          `the Disclosure of ${name} is not referenced by any digest in the signed payload`,
+          `${SD_JWT} §7.1`,
+        ),
+      )
+    }
+    seen.add(digest)
+  }
+
+  const now = Date.now() / 1000
+  if (payload.exp !== undefined && (typeof payload.exp !== 'number' || payload.exp < now - SKEW_SECONDS)) {
+    findings.push(
+      credentialFinding('expired', `the SD-JWT VC expired (exp ${JSON.stringify(payload.exp)})`, 'RFC 7519 §4.1.4'),
+    )
+  }
+  if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || payload.nbf > now + SKEW_SECONDS)) {
+    findings.push(
+      credentialFinding(
+        'not_yet_valid',
+        `the SD-JWT VC is not valid yet (nbf ${JSON.stringify(payload.nbf)})`,
+        'RFC 7519 §4.1.5',
+      ),
+    )
+  }
+  if (typeof payload.vct !== 'string' || payload.vct === '') {
+    findings.push(credentialFinding('vct_missing', 'the SD-JWT VC has no `vct` string', `${SD_JWT_VC} §3.2.2.1`))
+  }
+
+  if (findings.length === 0) {
+    findings.push(credentialFinding('invalid', `the SD-JWT VC does not verify: ${errorMessage(credoError)}`, SD_JWT_VC))
+  }
+  return findings
+}
+
+export const isVerificationOnReceipt = (value: unknown): value is VerificationOnReceipt =>
+  isRecord(value) &&
+  typeof value.verified === 'boolean' &&
+  typeof value.keyHeld === 'boolean' &&
+  Array.isArray(value.findings)

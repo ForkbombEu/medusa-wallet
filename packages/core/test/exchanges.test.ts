@@ -23,6 +23,7 @@ import { createDocumentReplay } from '../src/issuance/assessment.js'
 import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-details.js'
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
+import { createReceiptVerification } from '../src/issuance/receipt.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
 
@@ -396,6 +397,7 @@ describe('exchange log storage failure', () => {
         encryption,
         authorizationDetails,
         documents,
+        receipt: createReceiptVerification(agent),
         checkStatusOnReceipt: async () => new Map(),
         strict: STRICT_OFF,
       })

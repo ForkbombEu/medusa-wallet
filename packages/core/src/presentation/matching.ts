@@ -5,6 +5,7 @@ import {
   MdocRecord,
   SdJwtVcRecord,
 } from '@credo-ts/core'
+import { UNHELD_KEY_ID } from '../issuance/receipt.js'
 import type {
   CandidateClaimSet,
   ClaimPath,
@@ -202,6 +203,16 @@ function rejection(query: PresentationQuery, credential: DcqlFailedCredential): 
   return [`its format or type does not match the query's (${query.format}): ${describeIssues(issues)}`]
 }
 
+/**
+ * A credential bound to a key the wallet does not hold (kept on receipt, `UNHELD_KEY_ID`) cannot answer a query that
+ * needs holder binding: nothing can sign its Key Binding JWT or mdoc device signature.
+ */
+function unheldKey(query: PresentationQuery, record: SdJwtVcRecord | MdocRecord): string | undefined {
+  if (record.credentialInstances.every((instance) => instance.kmsKeyId !== UNHELD_KEY_ID)) return undefined
+  if (record instanceof SdJwtVcRecord && !query.requireCryptographicHolderBinding) return undefined
+  return 'bound to a key the wallet does not hold (kept on receipt without proof of possession): it cannot be presented with holder binding'
+}
+
 const newestFirst = (a: CandidateRecord, b: CandidateRecord) =>
   b.record.createdAt.getTime() - a.record.createdAt.getTime()
 
@@ -226,9 +237,19 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
     const found: Array<{ candidate: PresentationCandidate; record: CandidateRecord }> = []
     // Credo can list one record more than once (an SD-JWT VC under each of its types).
     const seen = new Set<string>()
+    // Matched by Credo, yet not a candidate: the reason goes to the exchange log beside the rejected ones.
+    const excluded = new Map<string, Set<string>>()
     for (const credential of match?.success ? match.valid_credentials : []) {
       if (seen.has(credential.record.id)) continue
       seen.add(credential.record.id)
+      const unheld =
+        credential.record instanceof SdJwtVcRecord || credential.record instanceof MdocRecord
+          ? unheldKey(query, credential.record)
+          : undefined
+      if (unheld) {
+        excluded.set(credential.record.id, new Set([unheld]))
+        continue
+      }
       const candidate = candidateOf(query, credential)
       if (candidate) found.push(candidate)
     }
@@ -243,6 +264,7 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
         const reason = shortfalls(query, credential)
         if (reason.length > 0) reasons.add(`credential ${credential.record.id}: ${reason.join('; ')}`)
       }
+      for (const [credentialId, why] of excluded) reasons.add(`credential ${credentialId}: ${[...why].join('; ')}`)
       unmatched.push({ queryId: query.id, reasons: [...reasons] })
     }
     // Credo lists an SD-JWT VC once per format it could be (`dc+sd-jwt`, `vc+sd-jwt`): when one listing is of the
@@ -250,7 +272,7 @@ export function matchDcqlQuery(dcqlQuery: RawDcqlQuery, queryResult: DcqlQueryRe
     const listings = new Map<string, DcqlFailedCredential[]>()
     for (const credential of failed)
       listings.set(credential.record.id, [...(listings.get(credential.record.id) ?? []), credential])
-    const rejected = new Map<string, Set<string>>()
+    const rejected = new Map<string, Set<string>>(excluded)
     for (const [credentialId, listed] of listings) {
       const ofType = listed.filter(({ meta }) => meta.success)
       const reasons = new Set(

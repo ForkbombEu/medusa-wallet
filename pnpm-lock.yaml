@@ -75,6 +75,12 @@ importers:
       '@openid4vc/openid4vp':
         specifier: 0.6.0
         version: 0.6.0
+      '@owf/mdoc':
+        specifier: 0.8.2
+        version: 0.8.2
+      '@sd-jwt/core':
+        specifier: 0.21.1
+        version: 0.21.1
     devDependencies:
       '@credo-ts/askar':
         specifier: 0.7.5

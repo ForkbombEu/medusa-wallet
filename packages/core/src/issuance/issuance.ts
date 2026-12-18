@@ -7,7 +7,7 @@ import {
   STATUS_ON_RECEIPT_METADATA_KEY,
   type StatusChecker,
 } from '../credentials/status.js'
-import type { Credential } from '../credentials/types.js'
+import type { Credential, VerificationOnReceipt } from '../credentials/types.js'
 import {
   IssuanceError,
   OfferResolutionError,
@@ -46,6 +46,7 @@ import {
 import { type CredentialEncryption, planEncryption } from './encryption.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
+import { type ReceiptVerification, VERIFICATION_METADATA_KEY } from './receipt.js'
 
 export interface ReceivePreAuthorizedOptions {
   txCode?: string
@@ -120,6 +121,11 @@ export interface IssuanceExchanges {
   authorizationDetails: AuthorizationDetailsFetch
   /** The wallet's fetch layer that answers Credo's requests for the documents the issuer assessment fetched. */
   documents: DocumentReplay
+  /**
+   * Keeps a received credential that does not verify, or is bound to a key the wallet does not hold, and says what
+   * failed; strict mode for `issuance` refuses it before anything is stored.
+   */
+  receipt: ReceiptVerification
   /** Reports the issuer's federation trust on each exchange, first thing in each flow call; never throws. Absent
    * when the wallet has no trust anchors: no check. */
   issuerTrust?: IssuerTrustCheck
@@ -148,6 +154,7 @@ export function createIssuance(
     encryption,
     authorizationDetails: details,
     documents,
+    receipt,
     issuerTrust,
     checkStatusOnReceipt,
     strict,
@@ -276,6 +283,7 @@ export function createIssuance(
       authorizationDetails?: boolean
     },
   ): Promise<Credential[]> {
+    const verification = receipt.session()
     const response = await recorder.step('issuance', async (): Promise<Issued> => {
       const { metadata, offeredCredentialConfigurations } = resolvedCredentialOffer
       const plan = planEncryption(metadata.credentialIssuer, options.encrypt === true)
@@ -299,19 +307,23 @@ export function createIssuance(
         try {
           response = await details.during(rewrite, () =>
             encryption.during(plan, () =>
-              holder.requestCredentials({
-                resolvedCredentialOffer,
-                accessToken: token.accessToken,
-                ...(cNonce !== undefined && { cNonce }),
-                ...(issued.dpop !== undefined && { dpop: issued.dpop }),
-                ...(options.clientId !== undefined && { clientId: options.clientId }),
-                ...(credentialConfigurationIds && { credentialConfigurationIds }),
-                allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-                credentialBindingResolver: p256JwkBinding(attester, options.proofType),
-              }),
+              verification.during(() =>
+                holder.requestCredentials({
+                  resolvedCredentialOffer,
+                  accessToken: token.accessToken,
+                  ...(cNonce !== undefined && { cNonce }),
+                  ...(issued.dpop !== undefined && { dpop: issued.dpop }),
+                  ...(options.clientId !== undefined && { clientId: options.clientId }),
+                  ...(credentialConfigurationIds && { credentialConfigurationIds }),
+                  allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
+                  credentialBindingResolver: p256JwkBinding(attester, options.proofType),
+                }),
+              ),
             ),
           )
         } catch (cause) {
+          // A credential Credo could not decode still has its problems reported, beside the failure.
+          recorder.report(...(await verification.unstorable()))
           throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), {
             cause,
           })
@@ -328,7 +340,22 @@ export function createIssuance(
     const credentials: Credential[] = []
     // Kept with each credential, so a status check can find the issuer's Status List Aggregation later.
     const aggregationEndpoint = aggregationEndpointOf(resolvedCredentialOffer.metadata)
+    // What failed verifying each credential, reported whatever strict mode says.
+    const verifications = new Map<SdJwtVcRecord | MdocRecord, VerificationOnReceipt>()
+    for (const { record } of response.credentials) {
+      if (!(record instanceof SdJwtVcRecord || record instanceof MdocRecord)) continue
+      const found = await verification.findingsFor(record)
+      if (!found) continue
+      verifications.set(record, found)
+      recorder.report(...found.findings)
+    }
     try {
+      // Strict mode for `issuance` refuses every credential of the issuance when one does not verify: none is stored.
+      const refused = strictRefusals(
+        strict,
+        [...verifications.values()].flatMap(({ findings }) => findings),
+      )
+      if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
       // Every credential before the first is stored: with status enforced, one refused leaves the wallet as it was.
       const statusOnReceipt = await checkStatusOnReceipt(
         response.credentials
@@ -346,6 +373,9 @@ export function createIssuance(
           const context = toNotificationContext(resolvedCredentialOffer.metadata, notificationId, token)
           if (context) record.metadata.set(NOTIFICATION_METADATA_KEY, context)
           if (aggregationEndpoint) record.metadata.set(AGGREGATION_METADATA_KEY, { endpoint: aggregationEndpoint })
+          const verified =
+            (record instanceof SdJwtVcRecord || record instanceof MdocRecord) && verifications.get(record)
+          if (verified) record.metadata.set(VERIFICATION_METADATA_KEY, verified)
           const credential = await store(record)
           credentials.push(credential)
           exchange.credentialIds.push(credential.id)

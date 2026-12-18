@@ -24,6 +24,7 @@ export function credential(overrides: Partial<Credential> = {}): Credential {
     validFrom: undefined,
     expiresAt: new Date(2027, 4, 20, 14, 32),
     storedAt: new Date(2026, 4, 21, 9, 5),
+    verified: true,
     raw: 'eyJ.sd.jwt~',
     ...overrides,
   }
