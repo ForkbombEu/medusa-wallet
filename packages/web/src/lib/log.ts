@@ -4,6 +4,7 @@ import type {
   ExchangeRequest,
   ExchangeResponse,
   ExchangeStepName,
+  KeyAttestationLog,
   RequestUriPostLog,
   ResponseEncryptionLog,
   SignerCertificate,
@@ -13,6 +14,7 @@ import type {
 } from '@medusa-wallet/core'
 import { parseJson } from './exchanges.js'
 import { deliveryLabel, pathLabel } from './presentation.js'
+import { OWN_ATTESTER } from './settings.js'
 
 export const STEP_TITLES: Record<ExchangeStepName, string> = {
   request: 'Presentation request',
@@ -195,6 +197,18 @@ export function requestUriPostFacts(post: RequestUriPostLog): LogFact[] {
 /** The X.509 chain that signed the request, leaf first: as resolved, else as its header gave it. */
 export function signerChain(log: VerificationRequestLog): SignerCertificate[] {
   return log.resolved?.verifier.signer?.chain ?? log.requestObject?.chain ?? []
+}
+
+/** Who signed a key attestation the wallet obtained for a proof, and what it claims. */
+export function keyAttestationFacts(attestation: KeyAttestationLog): LogFact[] {
+  return facts([
+    ['Attested by', attestation.attester.type === 'medusa' ? OWN_ATTESTER : attestation.attester.url],
+    ['Signed by', attestation.signedBy],
+    ['Credential configuration', attestation.credentialConfigurationId],
+    ['Proof type', attestation.proofType],
+    ['Key storage claimed', attestation.keyStorage?.join(', ')],
+    ['User authentication claimed', attestation.userAuthentication?.join(', ')],
+  ])
 }
 
 /** A certificate's facts. */

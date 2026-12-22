@@ -11,6 +11,7 @@ import {
   SD_JWT_PID_DCQL,
 } from '../../core/test/support/capture-wallet.js'
 import { TestIssuer } from '../../core/test/support/test-issuer.js'
+import { OWN_ATTESTER } from '../src/lib/settings.js'
 
 // Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
 // It needs CAPTURE_WALLET_URL and a Chromium (WEB_E2E_CHROME, or the one Playwright installed).
@@ -318,6 +319,11 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
 
   // The key attester runs on WebCrypto here, and the attestation carries the nonce the issuer handed out.
   it('sends the attestation proof type chosen under Advanced', async () => {
+    // medusa's own attester signs, so the test does not depend on an external wallet provider.
+    await page.goto(`${appUrl}#/settings`)
+    await page.getByLabel('Key attestations signed by').selectOption({ label: OWN_ATTESTER })
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByText('Settings saved').waitFor()
     const session = await createSession('pre_authorized_code', DEVICE_BOUND_SESSION)
     await page.goto(`${appUrl}#/receive`)
     await page.getByLabel('Offer deeplink').fill(session.deeplink)
@@ -363,6 +369,7 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     })
     await federation.getByText('Issuer trusted via https://federation.credimi.io').waitFor()
     expect(await federation.locator('summary', { hasText: /GET .*federation_fetch\?sub=/ }).count()).toBe(1)
+    expect(await page.getByRole('table', { name: 'Key attestation' }).textContent()).toContain(OWN_ATTESTER)
     await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
     expect(await page.getByRole('group', { name: 'Request body' }).first().textContent()).toContain('"attestation": [')
   }, 90_000)

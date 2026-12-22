@@ -3,7 +3,7 @@ import type { Exchange, Finding, FindingSeverity } from '@medusa-wallet/core'
 import { describeExchangeError } from '../lib/errors.js'
 import { STATUS_LABELS } from '../lib/exchanges.js'
 import { formatDateTime } from '../lib/format.js'
-import { formatClock, formatDuration, STEP_TITLES } from '../lib/log.js'
+import { formatClock, formatDuration, keyAttestationFacts, STEP_TITLES } from '../lib/log.js'
 import { links } from '../lib/route.js'
 import type { GetWallet } from '../lib/wallet.js'
 import Alert from './Alert.svelte'
@@ -11,6 +11,7 @@ import ErrorAlert from './ErrorAlert.svelte'
 import Findings from './Findings.svelte'
 import HaipReport from './HaipReport.svelte'
 import IssuerTrust from './IssuerTrust.svelte'
+import LogFacts from './LogFacts.svelte'
 import LogMessage from './LogMessage.svelte'
 import PageHero from './PageHero.svelte'
 import Spinner from './Spinner.svelte'
@@ -184,6 +185,14 @@ function download() {
         <Findings findings={findingsOf(exchange, index)} level={findingsLevel} />
         {#if exchange.profiles?.haip && index === haipStep(exchange)}
           <HaipReport report={exchange.profiles.haip} />
+        {/if}
+
+        {#if step.name === 'issuance' && exchange.keyAttestations}
+          {#each exchange.keyAttestations as attestation, position (position)}
+            <p class="log-label">Key attestation</p>
+            <LogFacts facts={keyAttestationFacts(attestation)} label="Key attestation" />
+          {/each}
+          <p class="log-label">HTTP messages</p>
         {/if}
 
         {#if exchange.verification && (step.name === 'request' || step.name === 'presentation')}
