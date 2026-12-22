@@ -33,9 +33,15 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers, keys attested by the
         userAuthentication: ['iso_18045_high'],
       },
     ])
+    // What the real provider is found with (2026-12-22): nothing. Its signature verifies, its leaf is issued by a CA
+    // left out of x5c, its key_storage_status is VALID. capture-wallet requires no level, so none was compared.
+    expect(exchange?.findings.filter(({ code }) => code.startsWith('vci.key_attestation.'))).toEqual([])
     const step = exchange?.steps.find(({ name }) => name === 'issuance')
     const asked = step?.messages.find(({ request }) => request.url === EUDI_WALLET_PROVIDER)
     expect(asked?.response?.status).toBe(200)
+    // The status list its key_storage_status points at was asked for too.
+    const list = step?.messages.find(({ request }) => request.headers.accept === 'application/statuslist+jwt')
+    expect(list?.response?.status).toBe(200)
     // The holder's public key, and the c_nonce for an attestation proof: nothing else goes to the provider.
     expect(JSON.parse(asked?.request.body ?? '')).toEqual({
       jwkSet: {

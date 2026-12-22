@@ -23,7 +23,11 @@ describe('key attestation', () => {
   }
 
   // medusa's own attester, as a wallet without a wallet provider uses it.
-  const ownAttester = () => createKeyAttestations(agent, undefined)(() => undefined)
+  const ownAttester = () =>
+    createKeyAttestations(
+      agent,
+      undefined,
+    )({ log: () => undefined, report: () => undefined, metadataOf: () => undefined })
 
   // Just enough of Credo's binding options for medusa's resolver: the jwt proof type alone, unless `proofTypes` says.
   function bindingOptions(

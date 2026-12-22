@@ -185,6 +185,10 @@ export function aggregationEndpointOf(metadata: {
 // Accepted clock skew for `exp` and `iat`, as Credo's default.
 const SKEW_SECONDS = 30
 
+/** What carries a status list reference: it decides the format its list must have. */
+export type StatusCarrier = 'mdoc' | 'sd-jwt' | 'key attestation'
+const ATTESTATION_LIST_TIMEOUT_MS = 5_000
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -535,7 +539,8 @@ function seconds(value: unknown, name: string, spec: string, findings: Finding[]
  * future (a SHOULD: freshness is local policy). An index beyond the list leaves no status to read
  * (`status.index_out_of_range`).
  */
-function assess(token: ReadToken, reference: StatusReference, now: Date) {
+function assess(token: ReadToken, reference: StatusReference, now: Date, carrier: StatusCarrier) {
+  const what = carrier === 'key attestation' ? carrier : 'credential'
   const findings = [...token.findings]
   // The claims of each format: §5.1 for a JWT, §5.2 for a CWT.
   const spec = tsl(token.format === 'jwt' ? '§5.1' : '§5.2')
@@ -549,7 +554,7 @@ function assess(token: ReadToken, reference: StatusReference, now: Date) {
       findings.push(
         must(
           'sub_mismatch',
-          `the Status List Token \`sub\` ${JSON.stringify(claims.subject)} is not the credential's uri`,
+          `the Status List Token \`sub\` ${JSON.stringify(claims.subject)} is not the ${what}'s uri`,
           tsl('§8.3'),
         ),
       )
@@ -593,7 +598,7 @@ function assess(token: ReadToken, reference: StatusReference, now: Date) {
     try {
       value = statusAt(token.list, reference.idx)
     } catch (cause) {
-      findings.push(must('index_out_of_range', `${errorMessage(cause)}: the credential must be rejected`, tsl('§8.3')))
+      findings.push(must('index_out_of_range', `${errorMessage(cause)}: the ${what} must be rejected`, tsl('§8.3')))
     }
   }
   const list: StatusListInfo | undefined = token.list && {
@@ -620,7 +625,7 @@ const COSE_TAGS = [0xd2, 0xd1]
  * an mdoc, which ISO/IEC 18013-5 requires to be a CWT; and a CWT list for an SD-JWT VC, which the SD-JWT VC draft
  * (§3.2.2.2) requires to be a JWT.
  */
-async function readAnswer(agent: MedusaAgent, response: Response, mdoc: boolean): Promise<ReadToken> {
+async function readAnswer(agent: MedusaAgent, response: Response, carrier: StatusCarrier): Promise<ReadToken> {
   const contentType = response.headers.get('content-type')
   const type = mediaType(contentType)
   const bytes = new Uint8Array(await response.arrayBuffer())
@@ -646,10 +651,10 @@ async function readAnswer(agent: MedusaAgent, response: Response, mdoc: boolean)
       ),
     )
   }
-  if (format === 'jwt' && mdoc) {
+  if (format === 'jwt' && carrier === 'mdoc') {
     findings.push(must('jwt_for_mdoc', "an mdoc's status list must be a CWT, and this one is a JWT", 'ISO/IEC 18013-5'))
   }
-  if (format === 'cwt' && !mdoc) {
+  if (format === 'cwt' && carrier === 'sd-jwt') {
     findings.push(
       must(
         'cwt_for_sd_jwt',
@@ -814,6 +819,8 @@ const insecureUri = (uri: string, what = 'status list'): Finding[] =>
     ? [statusFinding('uri_insecure', 'warning', `the ${what} uri is not https: ${uri}`)]
     : []
 
+const isInsecureUri = ({ code }: Finding) => code === 'status.uri_insecure'
+
 const hex = (value: number) => `0x${value.toString(16).padStart(2, '0')}`
 
 /** The finding for a status that is not VALID. */
@@ -930,6 +937,74 @@ export function statusOnReceiptOf(record: SdJwtVcRecord | MdocRecord): StatusOnR
   }
 }
 
+/** A status read from the list a reference names, and what is wrong with that list. */
+export interface ListedStatus {
+  findings: Finding[]
+  signer?: StatusListSigner
+  key?: Kms.PublicJwk
+  list?: StatusListInfo
+  /** The value at `idx`, read from a token that verified or not (`verified`). */
+  value?: number
+  verified: boolean
+  /** The body of an error answer. */
+  response?: unknown
+}
+
+/**
+ * Fetches and reads the token `reference` names, in the step that runs, collecting every finding on the way: a `uri`
+ * medusa may not fetch, a fetch that fails, an answer that is not a token, a signature that does not verify, a list or
+ * an index that cannot be read each end what can be read, and say so as a finding. What the value means is left to the
+ * caller. `carrier` is what holds the reference.
+ */
+export async function readListedStatus(
+  agent: MedusaAgent,
+  reference: StatusReference,
+  { carrier, now }: { carrier: StatusCarrier; now: Date },
+): Promise<ListedStatus> {
+  try {
+    assertFetchable(agent, reference.uri)
+  } catch (error) {
+    return { findings: [unknownStatus(error)], verified: false }
+  }
+  const findings = insecureUri(reference.uri)
+  let response: Response
+  try {
+    // Always fresh: a cached list could hide a revocation for as long as its max-age. An mdoc asks for the CWT
+    // ISO/IEC 18013-5 requires; an SD-JWT VC for the JWT the SD-JWT VC draft requires.
+    response = await agent.config.agentDependencies.fetch(reference.uri, {
+      headers: { accept: carrier === 'mdoc' ? STATUS_LIST_CWT : STATUS_LIST_JWT },
+      cache: 'no-store',
+      // The credential request waits for a key attestation's: its c_nonce must not expire behind a list that hangs.
+      ...(carrier === 'key attestation' && { signal: AbortSignal.timeout(ATTESTATION_LIST_TIMEOUT_MS) }),
+    })
+  } catch (cause) {
+    const message = `The status list could not be fetched: ${errorMessage(cause)}`
+    return { findings: [...findings, must('unreachable', message, tsl('§8.3'))], verified: false }
+  }
+  try {
+    if (!response.ok) {
+      const message = `The status list answered HTTP ${response.status}`
+      const body = await response.text()
+      return { findings: [...findings, must('http_error', message, tsl('§8.3'))], verified: false, response: body }
+    }
+    const { findings: broken, ...read } = assess(await readAnswer(agent, response, carrier), reference, now, carrier)
+    return {
+      findings: [...findings, ...broken],
+      verified: read.verified,
+      ...(read.signer && { signer: read.signer }),
+      ...(read.key && { key: read.key }),
+      ...(read.list && { list: read.list }),
+      ...(read.value !== undefined && { value: read.value }),
+    }
+  } catch (cause) {
+    const finding = unknownStatus(cause)
+    return {
+      findings: [...findings, { ...finding, message: `The status list could not be read: ${finding.message}` }],
+      verified: false,
+    }
+  }
+}
+
 /**
  * Each check is its own `status` exchange, naming the credential, with a single `status` step: the request for the
  * Status List Token, sent past every HTTP cache, and its answer (and the aggregation's, when asked for). Nothing else
@@ -948,63 +1023,24 @@ export function createStatusChecker(
     return issuerKey !== undefined && thumbprint(issuerKey) === thumbprint(key)
   }
 
-  /**
-   * Fetches and reads the token `reference` names, in the step that runs, collecting every finding on the way: a
-   * `uri` medusa may not fetch, a fetch that fails, an answer that is not a token, a signature that does not verify,
-   * a list or an index that cannot be read each end what can be read, and say so as a finding.
-   */
+  /** What the list `reference` names says of `record`: its status, and who signed the list. */
   async function establish(
     record: SdJwtVcRecord | MdocRecord,
     reference: StatusReference,
     now: Date,
   ): Promise<Outcome> {
-    try {
-      assertFetchable(agent, reference.uri)
-    } catch (error) {
-      return { findings: [unknownStatus(error)], verified: false }
-    }
-    const findings = insecureUri(reference.uri)
-    const mdoc = record instanceof MdocRecord
-    let response: Response
-    try {
-      // Always fresh: a cached list could hide a revocation for as long as its max-age. An mdoc asks for the CWT
-      // ISO/IEC 18013-5 requires; an SD-JWT VC for the JWT the SD-JWT VC draft requires.
-      response = await agent.config.agentDependencies.fetch(reference.uri, {
-        headers: { accept: mdoc ? STATUS_LIST_CWT : STATUS_LIST_JWT },
-        cache: 'no-store',
-      })
-    } catch (cause) {
-      const message = `The status list could not be fetched: ${errorMessage(cause)}`
-      return { findings: [...findings, must('unreachable', message, tsl('§8.3'))], verified: false }
-    }
-    if (!response.ok) {
-      const message = `The status list answered HTTP ${response.status}`
-      const body = await response.text()
-      return { findings: [...findings, must('http_error', message, tsl('§8.3'))], verified: false, response: body }
-    }
-    let read: ReturnType<typeof assess>
-    try {
-      read = assess(await readAnswer(agent, response, mdoc), reference, now)
-    } catch (cause) {
-      const finding = unknownStatus(cause)
-      return {
-        findings: [...findings, { ...finding, message: `The status list could not be read: ${finding.message}` }],
-        verified: false,
-      }
-    }
-    const signerLinkedToIssuer = read.verified && read.key !== undefined ? linked(record, read.key) : undefined
+    const carrier = record instanceof MdocRecord ? 'mdoc' : 'sd-jwt'
+    const { key, findings, ...read } = await readListedStatus(agent, reference, { carrier, now })
+    const signerLinkedToIssuer = read.verified && key !== undefined ? linked(record, key) : undefined
     return {
+      ...read,
       findings: [
-        ...findings,
+        ...findings.filter(isInsecureUri),
         ...(read.verified && read.value !== undefined && read.value !== 0 ? [notValid(read.value, reference)] : []),
-        ...read.findings,
+        ...findings.filter((finding) => !isInsecureUri(finding)),
         ...(signerLinkedToIssuer === false && read.signer ? [signerNotLinked(read.signer)] : []),
       ],
-      verified: read.verified,
-      ...(read.signer && { signer: read.signer }),
       ...(signerLinkedToIssuer !== undefined && { signerLinkedToIssuer }),
-      ...(read.list && { list: read.list }),
-      ...(read.value !== undefined && { value: read.value }),
     }
   }
 

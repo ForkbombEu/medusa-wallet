@@ -1,7 +1,7 @@
 import type { Kms } from '@credo-ts/core'
 import { IssuanceError } from '../errors.js'
 import { fetchErrorMessage } from '../exchanges/http.js'
-import { decodeJws } from '../federation/jws.js'
+import { type DecodedJws, decodeJws } from '../federation/jws.js'
 
 /**
  * A wallet provider as key attester: the endpoint `https://wallet-provider.eudiw.dev/key-attestation/jwk-set` answers,
@@ -47,6 +47,8 @@ export interface WalletProviderRequest {
   holderKey: Kms.PublicJwk
   /** The `c_nonce`, for an `attestation` proof only. */
   nonce?: string | undefined
+  /** Hears of any answer that reads as a JWT before it is judged, so what is wrong with a refused one is known too. */
+  inspect?: (attestation: DecodedJws) => Promise<void>
 }
 
 // Named one by one: whatever a key carries, only its public parameters and its kid leave the wallet.
@@ -66,18 +68,37 @@ function json(text: string): unknown {
   }
 }
 
-/** Everything that keeps `attestation` from being the key attestation asked for; empty when nothing does. */
-function attestationProblems(attestation: string, asked: Record<string, unknown>, nonce: string | undefined): string[] {
-  let decoded: ReturnType<typeof decodeJws>
-  try {
-    decoded = decodeJws(attestation)
-  } catch (cause) {
-    return [`it is not a JWT: ${fetchErrorMessage(cause)}`]
+/**
+ * What `@openid4vc/openid4vci` 0.6.0 refuses to put in a credential request, said here so the failure names the
+ * provider; `attestation-findings.ts` reports the rules it breaks.
+ */
+function unsendable({ header, payload }: DecodedJws): string[] {
+  const problems: string[] = []
+  const strings = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+  if (typeof header.alg !== 'string' || header.alg === 'none') problems.push('it is not signed')
+  if (header.x5c !== undefined && !strings(header.x5c)) problems.push('its x5c is not an array of strings')
+  if (header.jwk !== undefined && header.kid !== undefined) problems.push('its header has both jwk and kid')
+  for (const claim of ['key_storage', 'user_authentication']) {
+    const value = payload[claim]
+    if (value !== undefined && !(strings(value) && (value as unknown[]).length > 0)) {
+      problems.push(`its ${claim} is not a non-empty array of strings`)
+    }
   }
+  const { certification, status } = payload
+  if (certification !== undefined && !(typeof certification === 'string' && URL.canParse(certification))) {
+    problems.push('its certification is not a URL')
+  }
+  if (status !== undefined && !isObject(status)) problems.push('its status is not an object')
+  return problems
+}
+
+/** Everything that keeps `attestation` from being the key attestation asked for; empty when nothing does. */
+function attestationProblems(decoded: DecodedJws, asked: Record<string, unknown>, nonce: string | undefined): string[] {
   const { header, payload } = decoded
   const problems: string[] = []
   if (header.typ !== 'key-attestation+jwt') problems.push(`its typ is ${String(header.typ)}, not key-attestation+jwt`)
   if (typeof payload.iat !== 'number') problems.push('it has no iat')
+  problems.push(...unsendable(decoded))
   // Appendix D.1: exp is optional, unless the attestation goes in a jwt proof.
   if (typeof payload.exp === 'number') {
     if (payload.exp * 1000 <= Date.now()) problems.push('it is expired')
@@ -98,13 +119,13 @@ function attestationProblems(attestation: string, asked: Record<string, unknown>
 
 /**
  * Asks the wallet provider to attest `holderKey` and returns its `key-attestation+jwt`, once it is the one asked for:
- * it parses, attests that key alone, carries the nonce exactly when one was sent, and is not expired. Its signature is
- * the issuer's to check: medusa has no trust list of wallet providers. Throws IssuanceError naming the provider, with
+ * it parses, attests that key alone, carries the nonce exactly when one was sent, and is not expired. Its
+ * signature and everything else about it go to `inspect`, which reports. Throws IssuanceError naming the provider, with
  * its answer as `response`, on any failure; there is no other attester to fall back to.
  */
 export async function requestKeyAttestation(
   { url, fetch, timeoutMs = TIMEOUT_MS }: WalletProviderOptions,
-  { holderKey, nonce }: WalletProviderRequest,
+  { holderKey, nonce, inspect }: WalletProviderRequest,
 ): Promise<string> {
   const fail = (reason: string, response?: unknown, cause?: unknown) =>
     new IssuanceError(
@@ -136,7 +157,14 @@ export async function requestKeyAttestation(
   if (!isObject(body) || typeof body.keyAttestation !== 'string') {
     throw fail('its answer is not JSON with a keyAttestation', answer)
   }
-  const problems = attestationProblems(body.keyAttestation, key, nonce)
+  let decoded: DecodedJws
+  try {
+    decoded = decodeJws(body.keyAttestation)
+  } catch (cause) {
+    throw fail(`it is not a JWT: ${fetchErrorMessage(cause)}`, answer)
+  }
+  await inspect?.(decoded)
+  const problems = attestationProblems(decoded, key, nonce)
   if (problems.length > 0) throw fail(problems.join('; '), answer)
   return body.keyAttestation
 }

@@ -324,8 +324,15 @@ export function createIssuance(
     },
   ): Promise<Credential[]> {
     const verification = receipt.session()
-    const attest = attestKeys((attestation) => {
-      exchange.keyAttestations = [...(exchange.keyAttestations ?? []), attestation]
+    const attest = attestKeys({
+      log: (attestation) => {
+        exchange.keyAttestations = [...(exchange.keyAttestations ?? []), attestation]
+      },
+      report: (...findings) => {
+        recorder.report(...findings)
+      },
+      metadataOf: (id, proofType) =>
+        resolvedCredentialOffer.offeredCredentialConfigurations[id]?.proof_types_supported?.[proofType],
     })
     const response = await recorder.step('issuance', async (): Promise<Issued> => {
       const { metadata, offeredCredentialConfigurations } = resolvedCredentialOffer
