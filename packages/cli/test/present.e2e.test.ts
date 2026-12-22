@@ -13,6 +13,7 @@ import {
   SD_JWT_PID_DCQL,
   walletError,
 } from '../../core/test/support/capture-wallet.js'
+import { selfSignedCertificate } from './support/certificate.js'
 import { runCli } from './support/run-cli.js'
 
 const MDOC_NAMESPACE = 'eu.europa.ec.eudi.pid.1'
@@ -314,6 +315,49 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(recorded.status).toBe('presentation_invalid')
     expect(recorded.raw?.presentation_response).toBeDefined()
     expect(walletError(recorded)).toBe('invalid_request_object')
+  })
+
+  it('reports a chain the configured verifier anchors do not reach as an error, refused in strict mode for trust', async () => {
+    await receivePid('urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof')
+    // An anchor that vouches for no capture-wallet certificate: its chain no longer goes unchecked, it reaches no anchor.
+    const config = join(dir, 'config.json')
+    await writeFile(
+      config,
+      JSON.stringify({
+        strict: { enabled: false, areas: ['trust'] },
+        verifier: { trustAnchors: [selfSignedCertificate('medusa CLI unrelated verifier anchor')] },
+      }),
+    )
+    const unreached =
+      /^error: trust: the x5c of the request: the chain ends at [^\n]+, which is neither in the x5c nor a verifier trust anchor \[trust\.verifier\.x5c_chain_incomplete\] \(OpenID4VP 1\.0 §5\.9\.3\)$/
+    const session = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL })
+
+    const inspected = await runCli([...httpFlags, 'present', 'inspect', session.deeplink], env)
+
+    expect(inspected.code).toBe(0)
+    const [configLine, verifierLine, finding, ...rest] = inspected.stderr.trimEnd().split('\n')
+    expect(configLine).toBe(`config: ${config}`)
+    expect(verifierLine).toMatch(/^verifier: x509_hash:\S+ \(x509_hash\): not trusted: the chain ends at /)
+    expect(finding).toMatch(unreached)
+    expect(rest).toEqual([])
+
+    const strict = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL })
+
+    const refused = await runCli([...httpFlags, '--strict', 'present', strict.deeplink, '--notify-verifier'], env)
+
+    expect(refused.code).toBe(1)
+    expect(refused.stdout).toBe('')
+    const [, profile, line, refusedFinding, ...detail] = refused.stderr.split('\n')
+    expect(profile).toBe('profile: HAIP 1.0: met (12/12)')
+    expect(line).toMatch(
+      /^error: StrictModeError \[invalid_request\]: Strict mode \(trust\) refuses it: .*\[trust\.verifier\.x5c_chain_incomplete\] \(exchanges show [\w-]+\)$/,
+    )
+    expect(refusedFinding).toMatch(unreached)
+    expect(JSON.parse(detail.join('\n'))).toMatchObject({
+      errorCode: 'invalid_request',
+      sentErrorResponse: { error: 'invalid_request', verifierResponse: { status: 200 } },
+    })
+    expect(walletError(await getPresentationSession(strict.session_id))).toBe('invalid_request')
   })
 
   it("presents a request whose client_id is not the Request Object's under the signed one, reporting it", async (context) => {
