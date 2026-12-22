@@ -29,6 +29,11 @@ export function createProgram(io: Io = processIo): Command {
     )
     .option('--no-federation', 'skip the issuer federation trust check')
     .option(
+      '--wallet-provider <url>',
+      `have this wallet provider attest the holder keys when an issuer requires it: it is sent each new key's public JWK (default: config keyAttestation.walletProvider, else ${DEFAULT_CONFIG.keyAttestation.walletProvider})`,
+    )
+    .option('--no-wallet-provider', "sign key attestations with medusa's own self-signed test attester")
+    .option(
       '--strict',
       `strict mode: refuse a flow for an error finding of the config's strict.areas (by default ${DEFAULT_CONFIG.strict.areas.join(', ')}) instead of only reporting it (default: config strict.enabled, else off)`,
     )

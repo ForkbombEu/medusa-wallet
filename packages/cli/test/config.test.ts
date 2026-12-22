@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ConfigError, DEFAULT_CONFIG, parseConfig } from '../src/config.js'
 import type { Io } from '../src/io.js'
-import { federationAnchorsFrom, loadConfig, strictModeFrom } from '../src/wallet.js'
+import { federationAnchorsFrom, loadConfig, strictModeFrom, walletProviderFrom } from '../src/wallet.js'
 import { selfSignedCertificate } from './support/certificate.js'
 import { runCli } from './support/run-cli.js'
 
@@ -22,6 +22,8 @@ const ATTESTER_KEY = {
   x: '2ldSq_sTWJLaPGrL4qQxw6GUFvlLFZMO8TdhYvam86I',
   y: 'k6MOL1nQaXAVqFkgpJEf5irtNRwTHE85NU3YQ0HShEo',
 }
+
+const PROVIDER = 'https://provider.example/key-attestation'
 
 describe('config', () => {
   it('defaults to the file of @medusa-wallet/config: the Credimi federation, checked, and its proxy', () => {
@@ -108,6 +110,7 @@ describe('config', () => {
       federation: { enabled: true, trustAnchors: [anchor] },
       issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
+      keyAttestation: DEFAULT_CONFIG.keyAttestation,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,
@@ -176,6 +179,25 @@ describe('config', () => {
       },
       '"verifier.attesters[1]": https://attester.example is listed twice',
     ],
+    [{ keyAttestation: [] }, '"keyAttestation" must be an object'],
+    [{ keyAttestation: { walletProvider: null, url: 'x' } }, '"keyAttestation" has an unknown setting "url"'],
+    [
+      { keyAttestation: { walletProviders: 'x', walletProvider: null } },
+      '"keyAttestation.walletProviders" must be an array of URLs',
+    ],
+    [
+      { keyAttestation: { walletProviders: ['http://provider.example/'], walletProvider: null } },
+      '"keyAttestation.walletProviders[0]": http://provider.example/ is not an https URL',
+    ],
+    [
+      { keyAttestation: { walletProviders: [PROVIDER, PROVIDER], walletProvider: PROVIDER } },
+      `"keyAttestation.walletProviders[1]": ${PROVIDER} is listed twice`,
+    ],
+    [{ keyAttestation: { walletProviders: [PROVIDER] } }, '"keyAttestation.walletProvider" must be one of'],
+    [
+      { keyAttestation: { walletProviders: [], walletProvider: PROVIDER } },
+      '"keyAttestation.walletProvider" must be one of "keyAttestation.walletProviders", or null',
+    ],
     [{ federation: { enabled: true } }, '"federation.trustAnchors" must be an array of anchors'],
     [{ federation: { enabled: 'yes', trustAnchors: [] } }, '"federation.enabled" must be true or false'],
     [{ federation: { trustAnchors: [], anchors: [] } }, '"federation" has an unknown setting "anchors"'],
@@ -226,6 +248,30 @@ describe('config', () => {
     expect(strictModeFrom({}, on)).toEqual({ enabled: true, areas: ['status'] })
   })
 
+  it('has the EUDI wallet provider attest keys by default, and medusa itself for a config without the section', () => {
+    const eudi = 'https://wallet-provider.eudiw.dev/key-attestation/jwk-set'
+    expect(DEFAULT_CONFIG.keyAttestation).toEqual({ walletProviders: [eudi], walletProvider: eudi })
+    const { keyAttestation: _, ...older } = DEFAULT_CONFIG
+    expect(parseConfig(older, undefined).keyAttestation).toEqual({ walletProviders: [], walletProvider: null })
+    expect(parseConfig({ keyAttestation: { walletProvider: null } }, DEFAULT_CONFIG).keyAttestation).toEqual({
+      walletProviders: [],
+      walletProvider: null,
+    })
+  })
+
+  it('takes the wallet provider from --wallet-provider and --no-wallet-provider over the config', () => {
+    const chosen = { keyAttestation: { walletProviders: [PROVIDER], walletProvider: PROVIDER } }
+    const config = parseConfig(chosen, DEFAULT_CONFIG)
+    expect(walletProviderFrom({}, { config })).toBe(PROVIDER)
+    expect(walletProviderFrom({ walletProvider: false }, { config })).toBeUndefined()
+    expect(walletProviderFrom({ walletProvider: 'https://other.example/' }, { config })).toBe('https://other.example/')
+    const own = parseConfig({ keyAttestation: { walletProvider: null } }, DEFAULT_CONFIG)
+    expect(walletProviderFrom({}, { config: own })).toBeUndefined()
+    const plain = { walletProvider: 'http://localhost:8080/' }
+    expect(() => walletProviderFrom(plain, { config })).toThrow('--wallet-provider: http://localhost:8080/ is not an')
+    expect(walletProviderFrom(plain, { config, allowInsecureHttp: true })).toBe('http://localhost:8080/')
+  })
+
   it('accepts a plain-http anchor with insecure http, and needs every section without a base', () => {
     const insecure = { federation: { trustAnchors: [{ ...anchor, entityId: 'http://localhost:9000' }] } }
     expect(parseConfig(insecure, DEFAULT_CONFIG, { allowInsecureHttp: true }).federation.trustAnchors).toHaveLength(1)
@@ -262,6 +308,7 @@ describe('config file', () => {
       federation: { enabled: true, trustAnchors },
       issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
+      keyAttestation: DEFAULT_CONFIG.keyAttestation,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,
@@ -296,6 +343,7 @@ describe('config file', () => {
       federation: { enabled: true, trustAnchors: [anchor] },
       issuer: DEFAULT_CONFIG.issuer,
       verifier: DEFAULT_CONFIG.verifier,
+      keyAttestation: DEFAULT_CONFIG.keyAttestation,
       web: DEFAULT_CONFIG.web,
       findings: DEFAULT_CONFIG.findings,
       strict: DEFAULT_CONFIG.strict,

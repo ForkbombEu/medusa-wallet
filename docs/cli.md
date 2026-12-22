@@ -18,6 +18,7 @@ Binary: `medusa-wallet`. In this repo, run it from source with `task run -- <arg
 | Config file        | `--config-file <file>`, `MEDUSA_WALLET_CONFIG` or `<wallet-dir>/config.json`           | none: `packages/config/defaults.json`   |
 | Issuer trust check | `--no-federation` turns it off; config `federation.enabled`                            | on                                      |
 | Federation anchors | `--trust-anchor <entity-id>=<jwks-file>`, repeatable; config `federation.trustAnchors` | `https://federation.credimi.io`, pinned |
+| Key attester       | `--wallet-provider <url>` / `--no-wallet-provider`; config `keyAttestation`            | the EUDI wallet provider                |
 | Findings shown     | config `findings.level` (`info`, `warning` or `error`)                                 | `warning`: warnings and errors          |
 | Strict mode        | `--strict` / `--no-strict`; config `strict.enabled`                                    | off: every finding is only reported     |
 | Strict areas       | config `strict.areas` (`status`, `trust`, `issuance`, `presentation`)                  | `status`                                |
@@ -27,7 +28,7 @@ The wallet is a persistent SQLite file, `<wallet-dir>/wallet.db`, created on fir
 
 ### Config file
 
-The federation, the findings shown and strict mode come from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. The CLI reads at most **one** user config file, the first of:
+The federation, the key attester, the findings shown and strict mode come from three places, the first that decides winning: the flags, then the user config file, then the defaults. The defaults are `packages/config/defaults.json` (`@medusa-wallet/config`), the file the web app starts from too: the Credimi test federation, `https://federation.credimi.io` with its pinned JWKS, checked. The CLI reads at most **one** user config file, the first of:
 
 1. `--config-file <file>`;
 2. `MEDUSA_WALLET_CONFIG` (empty counts as unset);
@@ -59,6 +60,10 @@ The file chosen is the only one read: files are never merged with each other, on
       }
     ]
   },
+  "keyAttestation": {
+    "walletProviders": ["https://wallet-provider.example/key-attestation/jwk-set"],
+    "walletProvider": "https://wallet-provider.example/key-attestation/jwk-set"
+  },
   "web": { "proxyUrl": "https://proxy.example/" },
   "findings": { "level": "warning" },
   "strict": { "enabled": false, "areas": ["status"] },
@@ -78,6 +83,7 @@ The file chosen is the only one read: files are never merged with each other, on
 - `verifier.trustAnchors` (required in the section; the defaults have none, and a file without the section keeps the defaults'): the certificates, PEM or base64 DER, a verifier's Request Object `x5c` chain, or its Verifier Attestation's, must reach to be trusted (core `verifierTrustAnchors`, see `STANDARDS.md`, Verifier trust rules). They apply to verifiers only: issuers are not checked against them. An empty list reports every `x509_*` request's chain as not validated, an error (`trust.verifier.anchors_not_configured`, OpenID4VP 1.0 §5.9.3), so `--strict` with `trust` among the config's `strict.areas` refuses every such request. With anchors, a chain that reaches none of them is an error as well (`trust.verifier.untrusted` for a self-signed root that is no anchor, `trust.verifier.x5c_chain_incomplete` for a chain issued by a CA neither in it nor an anchor, OpenID4VP 1.0 §5.9.3), the verifier `not trusted`, and refused alike; a trusted client id (`verifier.trustedClientIds`) still trusts such a verifier, the chain's error kept. An anchor that is the request's own leaf certificate (pinning) trusts it with a warning, `trust.verifier.x5c_leaf_is_anchor`. A string that is not a certificate is a usage error.
 - `verifier.trustedClientIds` (optional, none): the client ids of verifiers trusted by name, prefix included (`x509_hash:<hash>`, `x509_san_dns:<dns name>`, `decentralized_identifier:<did>`, `verifier_attestation:<id>`, `openid_federation:<entity id>`; core `verifierTrustedClientIds`, OpenID4VP 1.0 §5.9.3). A request whose client id is one of them, and which authenticates it (signed, its signature and client id binding verified), is trusted by it, with the info finding `trust.verifier.client_id_trusted`; its other findings stay. So a trusted verifier whose `x5c` chain is not validated against an anchor (none configured, or none reached) still carries that error, and `--strict` with `trust` among the config's `strict.areas` still refuses its request. An `x509_san_dns` or `verifier_attestation` client id, which anyone can put in a certificate or an attestation, counts only when a verifier trust anchor already vouches for the certificate or the attester: otherwise trust is left as the anchors found it, with the warning `trust.verifier.client_id_not_authenticated`. To trust one verifier, list its `x509_hash` client id rather than pinning its certificate as an anchor. A string without one of those prefixes, a `redirect_uri` client id included (such a request cannot be signed), is a usage error.
 - `verifier.attesters` (optional, none): the Verifier Attestation issuers trusted by their keys (core `verifierAttesters`, OpenID4VP 1.0 §12), each an `issuer`, compared with the attestation's `iss`, and its public `jwks` (`{ "keys": [ … ] }`, EC, RSA or OKP keys, no private key). An attestation from one of them is verified with those keys (the one its header's `kid` names, else each), whatever its header carries, and the verifier is `trusted via <iss>` when one verifies (`trust.verifier_attestation.trusted`, info); when none does, `trust.verifier_attestation.signature_invalid`, an error. An `x5c` or `jwk` the attestation's header carries as well is checked all the same and its findings added, trust left to the configured keys: the chain's validity and anchors (`trust.verifier_attestation.x5c_*`, `.anchors_not_configured` an info), and whether its key is the configured one (`trust.verifier_attestation.header_key_configured`, info; `.header_key_mismatch`, an error, RFC 7515). An attestation header that names its key by `kid` alone, with no `x5c` or `jwk`, is the info `trust.verifier_attestation.key_not_in_header`: §12 leaves how the key is obtained out of scope. Without keys configured for its issuer, medusa then fetches the attester's own keys at `<iss>/jwks.json`, where capture-wallet publishes them (`--insecure-http` for a plain-http `iss`; the request is in the exchange log): a key that verifies the attestation is the warning `trust.verifier_attestation.key_from_attester`, and the attester stays untrusted (`trust.verifier_attestation.issuer_untrusted`, an error); none that verifies is `.signature_invalid`; a fetch that fails is the info `.key_fetch_failed`, and the attestation cannot be verified (`trust.verifier_attestation.unverifiable`, an error). An entry that is not `{ issuer, jwks }`, a key with private material, or an issuer listed twice is a usage error.
+- `keyAttestation.walletProvider` (required in the section): the wallet provider that attests the holder keys (core `walletProviderUrl`), one of `keyAttestation.walletProviders`, or `null` for medusa's own self-signed test attester. `keyAttestation.walletProviders` (optional, none): the URLs of the key attestation endpoints to choose from, https (http too with `--insecure-http`), each once; the CLI uses the chosen one, the web app's Settings list them all. The defaults have one, the EUDI reference wallet provider, in use. A file without the section keeps the defaults', so it uses that provider too. See Key attestations below.
 - `web.proxyUrl` (a string): the web app's CORS proxy. The CLI checks it like the rest of the file and otherwise ignores it.
 - `findings.level` (`"info"`, `"warning"` or `"error"`, required in the section): the least severe finding printed on stderr. The web app's Settings start from the defaults' value.
 - `strict.enabled` (`true` or `false`) and `strict.areas` (an array of `"status"`, `"trust"`, `"issuance"`, `"presentation"`), both required in the section: strict mode, and the areas it applies to (see Strict mode below). The web app's Settings start from the defaults' values.
@@ -180,6 +186,17 @@ Each credential request proves the holder key with one of the proof types the co
 
 ```sh
 task run -- receive "$OFFER" --proof-type attestation
+```
+
+### Key attestations
+
+An issuer that requires key attestations, or that is sent the `attestation` proof type, gets a `key-attestation+jwt` for the new holder key. By default a real wallet provider signs it, the EUDI reference one at `https://wallet-provider.eudiw.dev/key-attestation/jwk-set`; `--wallet-provider <url>` names another with the same interface, whether or not the config lists it, and `--no-wallet-provider` has medusa's own self-signed test attester sign, with no request to anyone. With `--start` and `--complete` the attestation is asked for by `--complete`, so give the flag there.
+
+**The provider is sent the holder's public key**, a new one for each credential, and the issuer's `c_nonce` for an `attestation` proof; nothing else (see `STANDARDS.md`). A provider that cannot be reached, answers an error or gives anything but the attestation asked for fails the command with exit code `1`, `error: IssuanceError: The wallet provider <url> gave no usable key attestation: <reason>`, followed by its answer as `response`; medusa never signs in its place. `exchanges show` prints who signed each attestation and what it claims in `keyAttestations`, and the request to the provider in the `issuance` step.
+
+```sh
+task run -- --no-wallet-provider receive "$OFFER"
+task run -- --wallet-provider https://wallet-provider.example/key-attestation/jwk-set receive "$OFFER"
 ```
 
 ### Logging in between two commands
