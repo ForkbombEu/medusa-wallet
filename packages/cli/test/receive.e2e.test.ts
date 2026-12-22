@@ -1,4 +1,6 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_REDIRECT_URI, type Exchange } from '@medusa-wallet/core'
@@ -439,6 +441,9 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.key-attestation-required',
   }
 
+  // medusa's own attester, so these tests do not depend on an external wallet provider.
+  const ownAttester = '--no-wallet-provider'
+
   // The credential request of the one exchange, as `exchanges show` prints it.
   async function credentialRequestBody(): Promise<{ proofs?: Record<string, string[]> }> {
     const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Array<{ id: string }>
@@ -452,7 +457,10 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
   it('sends the attestation proof type with --proof-type attestation, and logs it', async () => {
     const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
 
-    const received = await runCli([...httpFlags, 'receive', session.deeplink, '--proof-type', 'attestation'], env)
+    const received = await runCli(
+      [...httpFlags, ownAttester, 'receive', session.deeplink, '--proof-type', 'attestation'],
+      env,
+    )
     // eu-pid-device-bound is a member of the Credimi federation: the default anchor vouches for it.
     const [exchange] = JSON.parse((await runCli(['exchanges', 'list'], env)).stdout) as Exchange[]
     expect(received.stderr).toBe(`trust: trusted via https://federation.credimi.io (exchanges show ${exchange?.id})\n`)
@@ -513,7 +521,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       JSON.stringify({ federation: { trustAnchors: [{ entityId: anchorId, jwks: JSON.parse(fetched.stdout) }] } }),
     )
     const configured = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
-    const fromConfig = await runCli([...httpFlags, 'receive', configured.deeplink], {
+    const fromConfig = await runCli([...httpFlags, ownAttester, 'receive', configured.deeplink], {
       ...env,
       MEDUSA_WALLET_CONFIG: configFile,
     })
@@ -528,7 +536,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     const session = await createIssuanceSession({ ...deviceBound, flow: 'authorization_code' })
 
     const started = await runCli(
-      [...httpFlags, 'receive', session.deeplink, '--start', '--proof-type', 'attestation'],
+      [...httpFlags, ownAttester, 'receive', session.deeplink, '--start', '--proof-type', 'attestation'],
       env,
     )
     expect(started.code).toBe(0)
@@ -540,11 +548,42 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       redirectUrl = new URL(response.headers.get('location') ?? '', redirectUrl).toString()
     }
 
-    const completed = await runCli([...httpFlags, 'receive', '--complete', redirectUrl], env)
+    const completed = await runCli([...httpFlags, ownAttester, 'receive', '--complete', redirectUrl], env)
     expect(completed.stderr).toBe(started.stderr)
     expect(completed.code).toBe(0)
     expect((await getSession(session.session_id)).checks).toMatchObject({ proof_attestation_present: true })
     expect(Object.keys((await credentialRequestBody()).proofs ?? {})).toEqual(['attestation'])
+  })
+
+  // A provider on this machine that refuses every request, so the test depends on no external one.
+  it('asks the wallet provider of --wallet-provider, and fails naming it rather than signing itself', async () => {
+    const asked: unknown[] = []
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      asked.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      response.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"closed"}')
+    })
+    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
+    try {
+      const provider = `http://127.0.0.1:${(server.address() as AddressInfo).port}/jwk-set`
+      const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
+
+      const received = await runCli(
+        ['--insecure-http', '--wallet-provider', provider, 'receive', session.deeplink],
+        env,
+      )
+
+      expect(received).toMatchObject({ code: 1, stdout: '' })
+      expect(received.stderr).toContain(
+        `error: IssuanceError: The wallet provider ${provider} gave no usable key attestation: HTTP 503`,
+      )
+      expect(received.stderr).toContain('"error": "closed"')
+      expect(asked).toEqual([{ jwkSet: { keys: [expect.objectContaining({ kty: 'EC', crv: 'P-256' })] } }])
+      expect((await getSession(session.session_id)).status).not.toBe('credential_issued')
+    } finally {
+      await new Promise((closed) => server.close(closed))
+    }
   })
 
   // What capture-wallet received at its credential endpoint, and the token answer medusa logged.

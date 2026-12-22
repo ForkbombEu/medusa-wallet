@@ -8,6 +8,7 @@ import {
   type StrictMode,
   trustAnchorProblem,
   type Wallet,
+  walletProviderUrlProblem,
 } from '@medusa-wallet/core'
 import { nodePlatform } from '@medusa-wallet/node'
 import { type Config, ConfigError, DEFAULT_CONFIG, parseConfig } from './config.js'
@@ -24,6 +25,8 @@ export interface WalletFlags {
   configFile?: string
   /** True with `--strict`, false with `--no-strict`; the config's `strict.enabled` otherwise. */
   strict?: boolean
+  /** `--wallet-provider <url>`, or false with `--no-wallet-provider`; the config's `keyAttestation` otherwise. */
+  walletProvider?: string | false
 }
 
 /** What a command needs of the config besides the wallet: which findings to show the user. */
@@ -44,6 +47,21 @@ export const strictModeFrom = (flags: WalletFlags, config: Config): StrictMode =
   enabled: flags.strict ?? config.strict.enabled,
   areas: config.strict.areas,
 })
+
+/**
+ * The wallet provider that attests the holder keys, by URL, or undefined for medusa's own attester. Flags come first:
+ * `--wallet-provider` names it, in the config or not, and `--no-wallet-provider` chooses medusa's own.
+ */
+export function walletProviderFrom(
+  flags: WalletFlags,
+  { allowInsecureHttp = false, config = DEFAULT_CONFIG }: { allowInsecureHttp?: boolean; config?: Config } = {},
+): string | undefined {
+  if (flags.walletProvider === undefined) return config.keyAttestation.walletProvider ?? undefined
+  if (flags.walletProvider === false) return undefined
+  const problem = walletProviderUrlProblem(flags.walletProvider, { allowInsecureHttp })
+  if (problem) throw new UsageError(`--wallet-provider: ${problem}`)
+  return flags.walletProvider
+}
 
 export class UsageError extends Error {
   override name = 'UsageError'
@@ -172,6 +190,7 @@ export async function withWallet<T>(
   const { config, file } = await loadConfig(io, flags, { allowInsecureHttp })
   if (file !== undefined) io.stderr(configNote(file))
   const federationTrustAnchors = await federationAnchorsFrom(flags, { allowInsecureHttp, config })
+  const walletProviderUrl = walletProviderFrom(flags, { allowInsecureHttp, config })
   const wallet = await openWallet({
     platform: nodePlatform({ path: join(walletDir(io, flags), 'wallet.db') }),
     allowInsecureHttp,
@@ -180,6 +199,7 @@ export async function withWallet<T>(
     verifierTrustAnchors: config.verifier.trustAnchors,
     verifierTrustedClientIds: config.verifier.trustedClientIds,
     verifierAttesters: config.verifier.attesters,
+    ...(walletProviderUrl !== undefined && { walletProviderUrl }),
     strict: strictModeFrom(flags, config),
   })
   try {

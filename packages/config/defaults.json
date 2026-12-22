@@ -28,6 +28,10 @@
     "trustedClientIds": [],
     "attesters": []
   },
+  "keyAttestation": {
+    "walletProviders": ["https://wallet-provider.eudiw.dev/key-attestation/jwk-set"],
+    "walletProvider": "https://wallet-provider.eudiw.dev/key-attestation/jwk-set"
+  },
   "web": {
     "proxyUrl": "https://it.proxy.credimi.io/"
   },

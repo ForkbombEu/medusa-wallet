@@ -13,6 +13,7 @@ import {
   verifierAttesterProblem,
   verifierTrustAnchorProblem,
   verifierTrustedClientIdProblem,
+  walletProviderUrlProblem,
 } from '@medusa-wallet/core'
 
 /**
@@ -27,6 +28,7 @@ import {
  *     "trustedClientIds": ["x509_san_dns:…"],
  *     "attesters": [{ "issuer": "https://…", "jwks": { "keys": [ … ] } }]
  *   },
+ *   "keyAttestation": { "walletProviders": ["https://…/jwk-set"], "walletProvider": "https://…/jwk-set" },
  *   "web": { "proxyUrl": "https://…/" },
  *   "findings": { "level": "warning" },
  *   "strict": { "enabled": false, "areas": ["status"] },
@@ -71,6 +73,15 @@ export interface Config {
      * `issuer`, the attestation's `iss`, and a JWKS of its public keys. Report only.
      */
     attesters: VerifierAttester[]
+  }
+  keyAttestation: {
+    /** The wallet providers to choose from, each by the URL of its key attestation endpoint. */
+    walletProviders: string[]
+    /**
+     * The one of them that attests the holder keys (core `walletProviderUrl`), or null for medusa's own self-signed
+     * test attester. The provider gets each new holder key's public JWK.
+     */
+    walletProvider: string | null
   }
   /** The web app's settings; the CLI reads none of them. */
   web: { proxyUrl: string }
@@ -176,6 +187,31 @@ function verifierSection(value: unknown): Config['verifier'] {
   return { trustAnchors, trustedClientIds, attesters: attesters as VerifierAttester[] }
 }
 
+function keyAttestationSection(
+  value: unknown,
+  { allowInsecureHttp }: { allowInsecureHttp: boolean },
+): Config['keyAttestation'] {
+  if (!isObject(value)) throw new ConfigError('"keyAttestation" must be an object')
+  onlyKeys(value, ['walletProviders', 'walletProvider'], '"keyAttestation"')
+  const { walletProviders = [], walletProvider } = value
+  if (!Array.isArray(walletProviders) || !walletProviders.every((url) => typeof url === 'string')) {
+    throw new ConfigError('"keyAttestation.walletProviders" must be an array of URLs')
+  }
+  for (const [index, url] of walletProviders.entries()) {
+    const problem = walletProviderUrlProblem(url, { allowInsecureHttp })
+    if (problem) throw new ConfigError(`"keyAttestation.walletProviders[${index}]": ${problem}`)
+    if (walletProviders.indexOf(url) !== index) {
+      throw new ConfigError(`"keyAttestation.walletProviders[${index}]": ${url} is listed twice`)
+    }
+  }
+  if (walletProvider !== null && (typeof walletProvider !== 'string' || !walletProviders.includes(walletProvider))) {
+    throw new ConfigError(
+      '"keyAttestation.walletProvider" must be one of "keyAttestation.walletProviders", or null for medusa\'s own attester',
+    )
+  }
+  return { walletProviders, walletProvider }
+}
+
 function webSection(value: unknown): Config['web'] {
   if (!isObject(value)) throw new ConfigError('"web" must be an object')
   onlyKeys(value, ['proxyUrl'], '"web"')
@@ -246,7 +282,11 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
       '"status" is no longer a setting: status enforcement is strict mode for the area "status", e.g. "strict": { "enabled": true, "areas": ["status"] }',
     )
   }
-  onlyKeys(value, ['federation', 'issuer', 'verifier', 'web', 'findings', 'strict', 'presentation'], 'the config')
+  onlyKeys(
+    value,
+    ['federation', 'issuer', 'verifier', 'keyAttestation', 'web', 'findings', 'strict', 'presentation'],
+    'the config',
+  )
   const federation =
     value.federation === undefined ? base?.federation : federationSection(value.federation, { allowInsecureHttp })
   const web = value.web === undefined ? base?.web : webSection(value.web)
@@ -258,6 +298,11 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.verifier === undefined
       ? (base?.verifier ?? { trustAnchors: [], trustedClientIds: [], attesters: [] })
       : verifierSection(value.verifier)
+  // Older config files have no "keyAttestation": medusa's own attester.
+  const keyAttestation =
+    value.keyAttestation === undefined
+      ? (base?.keyAttestation ?? { walletProviders: [], walletProvider: null })
+      : keyAttestationSection(value.keyAttestation, { allowInsecureHttp })
   const findings = value.findings === undefined ? base?.findings : findingsSection(value.findings)
   const strict = value.strict === undefined ? base?.strict : strictSection(value.strict)
   if (!web) throw new ConfigError('the config has no "web"')
@@ -268,7 +313,7 @@ export function parseConfig(value: unknown, base: Config | undefined, { allowIns
     value.presentation === undefined
       ? (base?.presentation ?? presentationSection({}))
       : presentationSection(value.presentation)
-  return { federation, issuer, verifier, web, findings, strict, presentation }
+  return { federation, issuer, verifier, keyAttestation, web, findings, strict, presentation }
 }
 
 /** The defaults, from `@medusa-wallet/config`: the Credimi test federation, checked. */
