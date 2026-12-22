@@ -163,6 +163,34 @@ describe('Verify', () => {
     expect(alert.textContent).toContain('1 more finding is below the level shown (Settings).')
   })
 
+  it('shows a chain the verifier trust anchors do not reach as an error, the verifier not trusted', async () => {
+    const base = presentationRequest()
+    const reason = 'the root CN=Other Root is not a verifier trust anchor'
+    setup(
+      presentationRequest({
+        verifier: {
+          ...base.verifier,
+          trust: { status: 'unknown', reason, checkedAt: base.verifier.trust.checkedAt },
+        },
+        findings: [
+          finding({
+            code: 'trust.verifier.untrusted',
+            severity: 'error',
+            area: 'trust',
+            message: `the x5c of the request: ${reason}`,
+            spec: 'OpenID4VP 1.0 §5.9.3',
+          }),
+        ],
+      }),
+    )
+    await resolve()
+    const trust = screen.getByText('Verifier not trusted').closest('.alert') as HTMLElement
+    expect(trust.textContent).toContain('The root CN=Other Root is not a verifier trust anchor.')
+    const alert = screen.getByText('What the request was found with').closest('.alert') as HTMLElement
+    expect(alert.textContent).toContain(`Error · Trust (issuers and verifiers): the x5c of the request: ${reason}`)
+    expect(alert.textContent).toContain('trust.verifier.untrusted · OpenID4VP 1.0 §5.9.3')
+  })
+
   it('says when the verifier is trusted by its client id', async () => {
     const base = presentationRequest()
     const clientId = 'x509_hash:verifier-hash'

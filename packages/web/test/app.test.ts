@@ -340,6 +340,9 @@ describe('Settings', () => {
 
     expect(await screen.findByText('No verifier trust anchors')).toBeTruthy()
     const section = screen.getByRole('region', { name: 'Verifier trust' })
+    expect(section.textContent?.replace(/\s+/g, ' ')).toContain(
+      "without anchors an x509 request's chain cannot be validated, and with anchors it must reach one of them: an error otherwise (OpenID4VP 1.0 §5.9.3).",
+    )
     const field = within(section).getByLabelText('Certificate') as HTMLTextAreaElement
     await user.type(field, 'not a certificate!')
     expect(within(section).getByText('Paste a certificate, PEM or base64 DER.')).toBeTruthy()
