@@ -19,6 +19,7 @@ import {
   certificateAnchorView,
   DEFAULT_PROXY_URL,
   DEFAULT_SETTINGS,
+  DEPLOYMENT,
   isDefaultFederation,
   loadSettings,
   parseCertificateAnchor,
@@ -248,6 +249,13 @@ describe('settings', () => {
       'https://attester.example is a verifier attester already.',
     )
     expect(verifierAttesterInputProblem(' https://attester.example ', jwks)).toBeUndefined()
+  })
+
+  it("keeps this deployment's attester as the stored choice, with or without providers", () => {
+    for (const walletProviders of [[], ['https://provider.example/keys']]) {
+      const stored = { walletProviders, walletProvider: DEPLOYMENT }
+      expect(loadSettings(memoryStorage({ [SETTINGS_KEY]: JSON.stringify(stored) }))).toMatchObject(stored)
+    }
   })
 
   it('falls back to no verifier attesters when a stored one is unusable or listed twice', () => {

@@ -10,6 +10,7 @@ import {
   type VerifierAttester,
   walletProviderUrlProblem,
 } from '@medusa-wallet/core'
+import type { DeploymentAttester, ReadDeploymentAttester } from '../lib/deployment-attester.js'
 import { AREA_LABELS, SEVERITY_LABELS } from '../lib/findings.js'
 import { formatDateTime } from '../lib/format.js'
 import {
@@ -39,9 +40,11 @@ interface Props {
   onsave: (next: Settings) => boolean
   /** Fetches an anchor's keys through the wallet's fetch, for the user to check before adding them. */
   fetchAnchor: FetchAnchor
+  /** Reads the key attester this deployment serves. */
+  readAttester: ReadDeploymentAttester
 }
 
-let { settings, onsave, fetchAnchor }: Props = $props()
+let { settings, onsave, fetchAnchor, readAttester }: Props = $props()
 
 // The form starts from the saved settings and edits its own copy until saved.
 // svelte-ignore state_referenced_locally
@@ -74,6 +77,12 @@ let strictAreas = $state<StrictArea[]>([...settings.strictAreas])
 let requestUriPost = $state({ ...settings.requestUriPost })
 // svelte-ignore state_referenced_locally
 let scopes = $state(scopesText(settings.scopes))
+let deploymentAttester = $state.raw<DeploymentAttester | undefined>()
+$effect(() => {
+  void readAttester().then((attester) => {
+    deploymentAttester = attester
+  })
+})
 let status = $state<'saved' | 'unsaved' | undefined>()
 
 // The add form: an entity identifier and its JWKS, pasted or fetched.
@@ -538,11 +547,11 @@ function onAnchorIdKey(event: KeyboardEvent) {
           <p>
             Some issuers require proof that a wallet provider vouches for the key a credential is bound to (OpenID4VCI
             1.0 Appendix D). Choose who signs it, to see how an issuer reacts. The key is created in this browser and
-            its private part never leaves it; a provider receives the public key.
+            its private part never leaves it, whoever attests it; a provider receives the public key.
           </p>
         </div>
       </header>
-      <WalletProviders bind:providers={walletProviders} bind:provider={walletProvider} {allowInsecureHttp} onchange={edited} />
+      <WalletProviders bind:providers={walletProviders} bind:provider={walletProvider} {deploymentAttester} {allowInsecureHttp} onchange={edited} />
       {#if providersProblem}
         <Alert variant="warning" title="A wallet provider is not usable">{sentence(providersProblem)} Remove it, or allow insecure http, to save.</Alert>
       {/if}

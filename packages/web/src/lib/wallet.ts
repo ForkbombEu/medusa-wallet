@@ -1,6 +1,7 @@
 import { browserPlatform } from '@medusa-wallet/browser'
 import { type FetchedTrustAnchor, fetchTrustAnchor, openWallet, type Wallet } from '@medusa-wallet/core'
-import { type Settings, strictModeOf } from './settings.js'
+import { fetchDeploymentAttester } from './deployment-attester.js'
+import { DEPLOYMENT, type Settings, strictModeOf } from './settings.js'
 
 /** The part of the core wallet the screens use; tests replace it with a stub. */
 export type WalletLike = Pick<Wallet, 'credentials' | 'issuance' | 'presentation' | 'dcApi' | 'exchanges'>
@@ -21,6 +22,14 @@ export interface WalletSource {
 const platformOptions = (proxyUrl: string) => {
   const trimmed = proxyUrl.trim()
   return trimmed === '' ? {} : { proxyUrl: trimmed }
+}
+
+/** Who attests the holder keys, as core takes it; nothing for medusa's own attester. */
+function attesterOptions({ walletProvider }: Settings) {
+  if (walletProvider === null) return {}
+  return walletProvider === DEPLOYMENT
+    ? { keyAttester: fetchDeploymentAttester }
+    : { walletProviderUrl: walletProvider }
 }
 
 /** Opens the browser wallet lazily with the current settings, and again after `close()`. */
@@ -44,7 +53,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             verifierTrustAnchors: settings.verifierTrustAnchors,
             verifierTrustedClientIds: settings.verifierTrustedClientIds,
             verifierAttesters: settings.verifierAttesters,
-            ...(settings.walletProvider !== null && { walletProviderUrl: settings.walletProvider }),
+            ...attesterOptions(settings),
             strict: strictModeOf(settings),
           }),
         )

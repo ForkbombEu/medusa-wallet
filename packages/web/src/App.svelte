@@ -9,6 +9,7 @@ import Receive from './components/Receive.svelte'
 import SettingsScreen from './components/Settings.svelte'
 import Verify from './components/Verify.svelte'
 import { authorizationResponse } from './lib/authorization.js'
+import { type ReadDeploymentAttester, readDeploymentAttester } from './lib/deployment-attester.js'
 import { links, parseRoute } from './lib/route.js'
 import { loadSettings, type Settings, saveSettings } from './lib/settings.js'
 import {
@@ -24,9 +25,16 @@ interface Props {
   storage?: Storage
   /** Replaced in tests; Settings fetches a federation anchor's keys through the browser platform. */
   fetchAnchor?: FetchAnchor
+  /** Replaced in tests; Settings reads the key attester served beside the app. */
+  readAttester?: ReadDeploymentAttester
 }
 
-let { source = createWalletSource, storage, fetchAnchor = fetchAnchorKeys }: Props = $props()
+let {
+  source = createWalletSource,
+  storage,
+  fetchAnchor = fetchAnchorKeys,
+  readAttester = readDeploymentAttester,
+}: Props = $props()
 
 // `source` and `storage` are injection points read once, at startup.
 // svelte-ignore state_referenced_locally
@@ -99,6 +107,6 @@ $effect(() => {
   {:else if route.name === 'log'}
     <ExchangeLog id={route.id} getWallet={wallet.get} findingsLevel={settings.findingsLevel} />
   {:else}
-    <SettingsScreen {settings} {onsave} {fetchAnchor} />
+    <SettingsScreen {settings} {onsave} {fetchAnchor} {readAttester} />
   {/if}
 </Chrome>

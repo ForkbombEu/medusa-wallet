@@ -124,7 +124,7 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 **Verifier trust**: the certificates verifiers are trusted through, apart from issuers, none by default. Paste a CA certificate (PEM or base64 DER) and press **Add certificate**; remove one with **Remove**. **Trusted client identifiers** trusts a verifier by its client id instead (OpenID4VP 1.0 §5.9.3), none by default: type one, prefix included (`x509_hash:…`, `x509_san_dns:…`), and press **Add client id**. **Save** stores it all in this browser.
 
-**Key attestation**: who signs the key attestations some issuers require, the EUDI reference wallet provider by default, or Medusa's own self-signed test attester. The provider in use is sent each new holder public key. Type the URL of another provider and press **Add provider**, then choose it under **Key attestations signed by**. What is wrong with a provider's attestation (a bad signature, an expired certificate, a level the issuer does not accept) shows as warnings on the issuance.
+**Key attestation**: who signs the key attestations some issuers require, the EUDI reference wallet provider by default, Medusa's own self-signed test attester, or this deployment's attester when the site serves one: a test key shared by everyone, whose certificate you can copy or download there to register with a test issuer. The provider in use is sent each new holder public key. Type the URL of another provider and press **Add provider**, then choose it under **Key attestations signed by**. What is wrong with a provider's attestation (a bad signature, an expired certificate, a level the issuer does not accept) shows as warnings on the issuance.
 
 ## CLI examples
 

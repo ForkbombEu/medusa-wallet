@@ -5,11 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { selfSignedCertificate } from '../../core/test/support/certificate.js'
 import App from '../src/App.svelte'
 import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/authorization.js'
-import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
+import type { DeploymentAttester } from '../src/lib/deployment-attester.js'
+import {
+  DEFAULT_PROXY_URL,
+  DEFAULT_SETTINGS,
+  DEPLOYMENT,
+  DEPLOYMENT_ATTESTER,
+  loadSettings,
+  SETTINGS_KEY,
+  type Settings,
+} from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
 import { credential, exchange, session, stubWallet } from './support.js'
 
 const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors
+
+const summary = { subject: '', issuer: '', notBefore: '2026-12-22T00:00:00Z', notAfter: '2036-12-19T00:00:00Z' }
 
 function fakeSource() {
   const wallet = stubWallet()
@@ -465,6 +476,60 @@ describe('Settings', () => {
 
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(chosen()).toBe(eudi)
+  })
+
+  it("offers this deployment's attester with its certificate, and stores it when chosen", async () => {
+    const user = userEvent.setup()
+    const pem = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'
+    const readAttester = async (): Promise<DeploymentAttester> => ({
+      state: 'available',
+      certificate: { anchor: 'MIIB', summary: { ...summary, subject: 'CN=Shared' } },
+      pem,
+      fingerprint: 'AA:BB',
+    })
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source, readAttester })
+
+    const section = await screen.findByRole('region', { name: 'Key attestation' })
+    const table = await within(section).findByRole('table', { name: "This deployment's attester certificate" })
+    expect(table.textContent).toContain('CN=Shared')
+    expect(table.textContent).toContain('AA:BB')
+    expect(within(section).getByText('Its private key is public')).toBeTruthy()
+    // The default stays the EUDI wallet provider.
+    const choice = within(section).getByLabelText('Key attestations signed by') as HTMLSelectElement
+    expect(choice.value).toBe(DEFAULT_SETTINGS.walletProvider)
+    await user.click(within(section).getByRole('button', { name: 'Copy certificate' }))
+    expect(await within(section).findByText('Copied')).toBeTruthy()
+    expect(await navigator.clipboard.readText()).toBe(pem)
+
+    await user.selectOptions(choice, DEPLOYMENT_ATTESTER)
+    expect(within(section).getByText(/signs with the key this site gives everyone/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(loadSettings().walletProvider).toBe(DEPLOYMENT)
+  })
+
+  it.each<[DeploymentAttester, RegExp]>([
+    [{ state: 'absent' }, /This deployment serves no key attester of its own/],
+    [{ state: 'unusable', problem: 'it has no certificate' }, /cannot be used: it has no certificate/],
+  ])("does not offer this deployment's attester when it is $state, and says why", async (attester, reason) => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source, readAttester: async () => attester })
+
+    const section = await screen.findByRole('region', { name: 'Key attestation' })
+    expect(await within(section).findByText(reason)).toBeTruthy()
+    expect(within(section).queryByRole('option', { name: DEPLOYMENT_ATTESTER })).toBeNull()
+    expect(within(section).queryByText('The chosen attester is not available')).toBeNull()
+  })
+
+  it("keeps showing this deployment's attester as chosen when it is no longer served, with a warning", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ walletProviders: [], walletProvider: DEPLOYMENT }))
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source, readAttester: async () => ({ state: 'absent' }) })
+
+    const section = await screen.findByRole('region', { name: 'Key attestation' })
+    expect(await within(section).findByText('The chosen attester is not available')).toBeTruthy()
+    const choice = within(section).getByLabelText('Key attestations signed by') as HTMLSelectElement
+    expect(choice.selectedOptions[0]?.textContent).toBe(DEPLOYMENT_ATTESTER)
   })
 
   it('does not save a plain-http wallet provider once insecure http is no longer allowed', async () => {

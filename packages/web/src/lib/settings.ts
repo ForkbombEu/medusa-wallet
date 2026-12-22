@@ -18,6 +18,9 @@ import {
 } from '@medusa-wallet/core'
 import { type CertificateSummary, summarizeCertificate } from './x509.js'
 
+/** The `walletProvider` that stands for this deployment's attester: no URL, so no provider can be mistaken for it. */
+export const DEPLOYMENT = 'deployment'
+
 export interface Settings {
   /** CORS proxy every cross-origin request goes through; empty sends requests directly. */
   proxyUrl: string
@@ -52,8 +55,9 @@ export interface Settings {
   /** The wallet providers to choose from, each by the URL of its key attestation endpoint. */
   walletProviders: readonly string[]
   /**
-   * The one of them that attests the holder keys (core `walletProviderUrl`), or null for medusa's own self-signed test
-   * attester. The provider gets each new holder key's public JWK.
+   * The one of them that attests the holder keys (core `walletProviderUrl`), DEPLOYMENT for the attester this deployment
+   * serves (core `keyAttester`), or null for medusa's own self-signed test attester. A provider gets each new holder
+   * key's public JWK.
    */
   walletProvider: string | null
   /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
@@ -222,7 +226,10 @@ function storedAttesters(value: unknown): VerifierAttester[] | undefined {
   return valid && new Set(issuers).size === issuers.length ? (value as VerifierAttester[]) : undefined
 }
 
-/** Stored wallet providers and the one in use, when all are usable and the one in use is listed; else the defaults. */
+/**
+ * Stored wallet providers and the attester in use, when all are usable and the one in use is among them, this
+ * deployment's or medusa's own; else the defaults.
+ */
 function storedWalletProviders(
   providers: unknown,
   provider: unknown,
@@ -232,7 +239,7 @@ function storedWalletProviders(
     Array.isArray(providers) &&
     new Set(providers).size === providers.length &&
     providers.every((url) => typeof url === 'string' && !walletProviderUrlProblem(url, { allowInsecureHttp })) &&
-    (provider === null || providers.includes(provider))
+    (provider === null || provider === DEPLOYMENT || providers.includes(provider))
   return usable
     ? { walletProviders: providers, walletProvider: provider as string | null }
     : { walletProviders: DEFAULT_SETTINGS.walletProviders, walletProvider: DEFAULT_SETTINGS.walletProvider }
@@ -355,7 +362,7 @@ export function isDefaultFederation(anchors: readonly FederationTrustAnchor[]): 
 }
 
 /** The DER of a certificate given as PEM or base64 DER; throws when it is neither. */
-function certificateDer(text: string): Uint8Array {
+export function certificateDer(text: string): Uint8Array {
   const body = text.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '')
   if (!/^[A-Za-z0-9+/]+=*$/.test(body)) throw new Error('Paste a certificate, PEM or base64 DER.')
   return Uint8Array.from(atob(body), (char) => char.charCodeAt(0))

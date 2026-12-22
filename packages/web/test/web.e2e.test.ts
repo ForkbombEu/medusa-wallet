@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
@@ -10,8 +10,9 @@ import {
   getPresentationSession,
   SD_JWT_PID_DCQL,
 } from '../../core/test/support/capture-wallet.js'
+import { generateKeyAttester } from '../../core/test/support/certificate.js'
 import { TestIssuer } from '../../core/test/support/test-issuer.js'
-import { OWN_ATTESTER } from '../src/lib/settings.js'
+import { DEPLOYMENT_ATTESTER, OWN_ATTESTER } from '../src/lib/settings.js'
 
 // Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
 // It needs CAPTURE_WALLET_URL and a Chromium (WEB_E2E_CHROME, or the one Playwright installed).
@@ -373,6 +374,57 @@ describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
     await page.locator('summary', { hasText: /POST .*\/credential/ }).click()
     expect(await page.getByRole('group', { name: 'Request body' }).first().textContent()).toContain('"attestation": [')
   }, 90_000)
+
+  // The Docker image makes the file (image.e2e.test.ts); here it is put beside the built app for the test.
+  it("signs with this deployment's attester once chosen, and fails without it", async () => {
+    const file = join(import.meta.dirname, '../dist/key-attester.json')
+    const attester = generateKeyAttester('Medusa web e2e attester')
+    writeFileSync(file, JSON.stringify(attester))
+    try {
+      // A new document, so Settings reads the file.
+      await page.goto('about:blank')
+      await page.goto(`${appUrl}#/settings`)
+      await page.getByRole('table', { name: "This deployment's attester certificate" }).waitFor()
+      const downloading = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Download certificate' }).click()
+      const pem = readFileSync(await (await downloading).path(), 'utf8')
+      expect(pem.replace(/-----[^-]+-----|\s/g, '')).toBe(attester.certificate)
+      await page.getByLabel('Key attestations signed by').selectOption({ label: DEPLOYMENT_ATTESTER })
+      await page.getByRole('button', { name: 'Save' }).click()
+      await page.getByText('Settings saved').waitFor()
+
+      const session = await createSession('pre_authorized_code', DEVICE_BOUND_SESSION)
+      await page.goto(`${appUrl}#/receive`)
+      await page.getByLabel('Offer deeplink').fill(session.deeplink)
+      await page.getByRole('button', { name: 'Receive', exact: true }).click()
+      const outcome = page.getByText('1 credential received').or(page.getByRole('alert'))
+      await outcome.first().waitFor({ timeout: 60_000 })
+      expect(await page.getByRole('alert').allTextContents()).toEqual([])
+      const issued = (await (await fetch(`${captureWalletUrl}/sessions/${session.session_id}`)).json()) as {
+        checks: Record<string, unknown>
+      }
+      expect(issued.checks).toMatchObject({ key_attestation_verified: true })
+    } finally {
+      rmSync(file, { force: true })
+    }
+
+    const refused = await createSession('pre_authorized_code', DEVICE_BOUND_SESSION)
+    await page.goto(`${appUrl}#/receive`)
+    await page.reload()
+    await page.getByLabel('Offer deeplink').fill(refused.deeplink)
+    await page.getByRole('button', { name: 'Receive', exact: true }).click()
+    await page
+      .getByText(/The supplied key attester cannot sign: this deployment serves none/)
+      .first()
+      .waitFor({
+        timeout: 60_000,
+      })
+    // The tests after this one do not depend on it.
+    await page.goto(`${appUrl}#/settings`)
+    await page.getByLabel('Key attestations signed by').selectOption({ label: OWN_ATTESTER })
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByText('Settings saved').waitFor()
+  }, 120_000)
 
   // capture-wallet issues the session's configuration; the offer is edited to list a second one to leave out.
   it('requests only the credentials chosen from an offer that lists several', async () => {

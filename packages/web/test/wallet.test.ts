@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Settings } from '../src/lib/settings.js'
+import { DEPLOYMENT, type Settings } from '../src/lib/settings.js'
 
 const { openWallet, fetchTrustAnchor, browserPlatform, platformFetch } = vi.hoisted(() => {
   const platformFetch = vi.fn()
@@ -74,6 +74,18 @@ describe('createWalletSource', () => {
     expect(openWallet).toHaveBeenLastCalledWith(expect.objectContaining({ walletProviderUrl: provider }))
     await createWalletSource(() => settings('', { walletProviders: [provider] })).get()
     expect(openWallet.mock.lastCall?.[0]).not.toHaveProperty('walletProviderUrl')
+  })
+
+  it("opens the wallet with this deployment's attester when it is chosen, without reading it yet", async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    const file = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', file)
+    await createWalletSource(() => settings('', { walletProvider: DEPLOYMENT })).get()
+    const options = openWallet.mock.lastCall?.[0] as { keyAttester?: () => Promise<unknown> }
+    expect(options).not.toHaveProperty('walletProviderUrl')
+    expect(file).not.toHaveBeenCalled()
+    await expect(options.keyAttester?.()).rejects.toThrow('this deployment serves none')
+    vi.unstubAllGlobals()
   })
 
   it('opens the wallet with the verifier attesters of the settings', async () => {
