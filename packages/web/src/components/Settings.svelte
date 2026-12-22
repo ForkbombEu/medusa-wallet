@@ -499,8 +499,8 @@ function onAnchorIdKey(event: KeyboardEvent) {
           <p>
             On every presentation request the wallet checks the certificate chain the request, or its verifier
             attestation, is signed with against these anchors, apart from issuers, and reports what it finds; without
-            anchors an x509 request's chain cannot be validated, an error. A verifier attestation from one of the
-            verifier attesters is checked with that attester's keys instead. A verifier in an OpenID Federation is
+            anchors an x509 request's chain cannot be validated, and with anchors it must reach one of them: an error
+            otherwise (OpenID4VP 1.0 §5.9.3). A verifier attestation from one of the verifier attesters is checked with that attester's keys instead. A verifier in an OpenID Federation is
             checked against the federation's anchors above. A verifier whose request authenticates one of the trusted
             client identifiers is trusted by it (OpenID4VP 1.0 §5.9.3); an x509_san_dns or verifier_attestation one
             counts only when an anchor, or an attester's keys, vouch for its certificate or attestation. It refuses a
