@@ -1,6 +1,6 @@
 # Deploying the web wallet on Coolify
 
-The web wallet (`packages/web`, see [web.md](web.md)) is a static site: no backend, no database, no secrets. The root `Dockerfile` builds it and serves it with nginx. These are manual steps for a [Coolify](https://coolify.io) v4 instance; nothing in the repository talks to Coolify.
+The web wallet (`packages/web`, see [web.md](web.md)) is a static site: no backend, no database. The root `Dockerfile` builds it and serves it with nginx. The one thing the server keeps is the deployment's [key attester](#the-deployments-key-attester), a test key whose private part is public on purpose. These are manual steps for a [Coolify](https://coolify.io) v4 instance; nothing in the repository talks to Coolify.
 
 ## The image
 
@@ -9,7 +9,9 @@ The web wallet (`packages/web`, see [web.md](web.md)) is a static site: no backe
 | build   | `node:24.18.0-slim` (pinned by digest)           | installs pnpm 11.1.2 (`packageManager`), `pnpm install --frozen-lockfile` for the web app and core/browser only, `vite build` |
 | runtime | `nginxinc/nginx-unprivileged:1.30.6-alpine-slim` | serves `packages/web/dist` with `packages/web/nginx.conf`, as uid 101 on port 8080                                            |
 
-nginx-unprivileged is the official nginx image rebuilt to run as a non-root user on port 8080, maintained by the nginx team; the alpine-slim variant is about 37 MB with the app and has busybox `wget`, which the health check uses.
+The runtime image also takes the `openssl` command from `alpine/openssl:3.5.9` (pinned by digest), to make the key attester at the first start.
+
+nginx-unprivileged is the official nginx image rebuilt to run as a non-root user on port 8080, maintained by the nginx team; the alpine-slim variant is about 39 MB with the app and has busybox `wget`, which the health check uses.
 
 What the server answers:
 
@@ -19,6 +21,7 @@ What the server answers:
 | `/callback`, `/callback/` | the same page from `callback/index.html`, query kept, no redirect: the OAuth `redirect_uri` (see below) |
 | `/assets/*`               | Vite's fingerprinted files, `Cache-Control: public, max-age=31536000, immutable`                        |
 | `/favicon.svg`            | the Credimi mark, `no-cache`                                                                            |
+| `/key-attester.json`      | the deployment's key attester, private key included, `no-cache`; `404` when it has none                 |
 | `/healthz`                | `200 ok`, not logged                                                                                    |
 | anything else             | `404`: the app's routes are hash routes (`/#/receive`), so no other path exists                         |
 
@@ -34,7 +37,7 @@ The CORS proxy URL and the insecure-http switch are not build settings: each bro
 
 ```sh
 docker build -t medusa-web .
-docker run --rm -p 8080:8080 medusa-web
+docker run --rm -p 8080:8080 -v medusa-attester:/var/lib/medusa medusa-web   # without -v: no key attester
 # open http://localhost:8080
 curl -I http://localhost:8080/callback   # 200, the same page
 docker build --build-arg BASE_PATH=/wallet/ -t medusa-web:wallet .   # served at /wallet/
@@ -57,12 +60,59 @@ Before you start: a server connected to Coolify with its proxy (Traefik) running
 6. **Domains:** `https://wallet.example.com`. With `https://` Coolify's proxy obtains a Let's Encrypt certificate for it; the DNS record must resolve first.
 7. **Environment variables:** none. To serve from a sub-path, set `BASE_PATH` as a build-time variable (see Build argument); otherwise leave it.
 8. **Health check.** The image has its own `HEALTHCHECK` (`wget` on `/healthz`), which Coolify uses while its **Healthcheck** page is disabled. To configure it in Coolify instead, enable it with type HTTP, method `GET`, scheme `http`, host `localhost`, port `8080`, path `/healthz`, expected code `200`. Either way, a rolling update waits for the new container to be healthy before the old one stops.
-9. **Deploy.** The deployment log shows the two Docker stages; then open the domain. The page title is "Medusa wallet" and `https://wallet.example.com/callback` answers 200.
-10. **Redeploy on push.** Under **Advanced**, **Auto deploy**: choose deploy on push (webhooks).
+9. **Persistent storage**, for the deployment's key attester (next section; without it the site works, but has none):
+   1. Open **Configuration**, **Persistent Storage**, then **Add**, **Volume Mount**.
+   2. **Name:** keep the suggested one, or `medusa-attester`. Coolify puts the resource's UUID before it.
+   3. **Destination Path:** `/var/lib/medusa`, exactly.
+   4. Select **Add**. The volume is mounted from the next deployment on: an application already running needs a **Redeploy**.
+
+   Choose a Volume Mount, not a Directory Mount: a new Docker volume belongs to the image's user (uid 101), while a server directory must be made writable first (`chown 101:101 <directory>`).
+10. **Deploy.** The deployment log shows the two Docker stages; then open the domain. The page title is "Medusa wallet" and `https://wallet.example.com/callback` answers 200.
+11. **Redeploy on push.** Under **Advanced**, **Auto deploy**: choose deploy on push (webhooks).
     - With the GitHub App nothing else is needed.
     - With a public repository or a deploy key, open the application's **Webhooks**, copy the GitHub URL under **Manual Git webhooks**, set a long random **Webhook secret** and save; in GitHub (repository **Settings**, **Webhooks**, **Add webhook**) paste that URL as payload URL, content type `application/json`, the same secret, the push event only.
 
     Push to the branch and check **Deployments** for a webhook deployment. **Redeploy** in Coolify rebuilds by hand.
+
+## The deployment's key attester
+
+Some issuers require a key attestation: a signed statement about the key a credential is bound to (`STANDARDS.md`). The wallet's own attester is a key made in each browser, so an issuer would have to register one certificate per browser. This one is a single EC P-256 key and self-signed certificate for the whole deployment, `CN=Medusa PUBLIC TEST Key Attester`, valid ten years: an issuer registers its certificate once.
+
+**Its private key is public.** `https://wallet.example.com/key-attester.json` serves it to anyone, because each browser signs with it itself and there is no signing server. Anyone can download it and sign as this attester, so its signature proves nothing about who signed. **No production issuer may register its certificate**: use it only with test issuers. The file holds nothing else; the holder keys never leave each browser.
+
+How it is made (`packages/web/key-attester.sh`, run before nginx starts):
+
+- At the first start with a volume on `/var/lib/medusa`, it writes `key-attester.json` there in one step. An interrupted start leaves no partial key, at most an empty or unfinished `.key-attester.*` file, which is never served.
+- Later starts and deployments use that file and never change it. A file it cannot read is left as it is.
+- With no volume, or one uid 101 cannot write, the site starts without the attester.
+
+Each start logs one `key-attester:` line that says which of these happened, with the certificate's SHA-256 fingerprint. See it in the application's **Logs**.
+
+### Get the certificate to register
+
+Give the issuer the certificate only, never the file:
+
+```sh
+curl -s https://wallet.example.com/key-attester.json | jq -r .certificate | base64 -d \
+  | openssl x509 -inform DER -out medusa-attester.crt
+```
+
+### Check that it survives a redeploy
+
+```sh
+curl -s https://wallet.example.com/key-attester.json | jq -r .certificate | base64 -d \
+  | openssl x509 -inform DER -noout -fingerprint -sha256
+```
+
+Run it, select **Redeploy**, run it again: the fingerprint must be the same, and the log line must say `using`, not `created`. If it says `no volume is mounted`, check the **Destination Path** above.
+
+### Rotate it
+
+1. Open the application's **Terminal**, choose the running container, and run `rm /var/lib/medusa/key-attester.json`.
+2. Select **Restart**. The log says `created`, with a new fingerprint.
+3. **Register the new certificate with every issuer that had the old one**, and have them remove the old: until then they see an unknown attester. Browsers use the new key from their next issuance.
+
+The key is also lost, and a new one made at the next start, when the volume is deleted, renamed or cleaned up: keep **Delete Unused Volumes** off in the server's Docker cleanup. Deleting the application deletes its volumes by default. Preview deployments get a volume, and so an attester, of their own while **Add suffix for PR deployments** is on.
 
 ## The domain decides the redirect URI
 
@@ -80,4 +130,4 @@ The wallet calls issuers from the browser, through the CORS proxy set in Setting
 
 ## What lives where
 
-Each browser keeps its own wallet (IndexedDB, in clear) and settings (`localStorage`) for the deployed origin. The server stores nothing, so redeploying loses nothing, but a new domain starts every user with an empty wallet.
+Each browser keeps its own wallet (IndexedDB, in clear) and settings (`localStorage`) for the deployed origin. The server stores only the deployment's key attester, on its volume, so redeploying loses nothing, but a new domain starts every user with an empty wallet.

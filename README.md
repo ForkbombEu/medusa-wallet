@@ -28,7 +28,7 @@ Main functionalities:
   - `@medusa-wallet/node`: the Node.js platform, records and keys in one SQLite file through `node:sqlite`, in clear, and keys used through Credo's `node:crypto` key management; no native addon.
   - `@medusa-wallet/browser`: the browser platform, IndexedDB storage and non-extractable WebCrypto keys, with an optional CORS proxy.
   - `@medusa-wallet/cli`: the `medusa-wallet` command, a thin frontend over core.
-  - `@medusa-wallet/web`: the web wallet, a static Svelte 5 + Vite app over core and the browser platform, with no backend.
+  - `@medusa-wallet/web`: the web wallet, a static Svelte 5 + Vite app over core and the browser platform, with no backend; its Docker image makes and serves one public test key, the deployment's key attester (`docs/deploy-coolify.md`).
 - **[Credo-TS](https://github.com/openwallet-foundation/credo-ts)** 0.7.5 provides protocols, credential formats and key management; core also uses **`@openid4vc/openid4vp`** 0.6.0, the library under Credo's OpenID4VP holder, for the Authorization Error Responses Credo does not send. On Node.js, storage is `node:sqlite` and keys go through `@credo-ts/node`'s `node:crypto` key management; IndexedDB and WebCrypto do in browsers.
 - **Svelte 5** and **Vite** for the web wallet, **Shiki** (JSON only, lazy) for its JSON view, **Testing Library** + jsdom for its component tests, **svelte-check** and stylelint for its lint;
 - **commander** for the CLI, **esbuild** and Node.js single executable applications (SEA) to ship it as one file, **vitest** for tests, **Biome** for lint and format, **Task** + **mise** for the developer harness.
