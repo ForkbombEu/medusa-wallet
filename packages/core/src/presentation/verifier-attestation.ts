@@ -95,10 +95,11 @@ async function verifyingKey(
 
 /**
  * For an attestation whose issuer has keys configured, the key material its header carries as well: its `x5c` chain,
- * checked as any (validity, anchors; `anchors_not_configured` is an info, since the configured keys establish trust),
- * and whether the header's key, the `x5c` leaf or the `jwk`, is the configured key that verifies it. RFC 7515 has the
- * header's key be the one the JWS is signed with, so one that does not verify the attestation is an error. The
- * findings add to what the configured keys decide; they never change the trust. Returns the chain, when it reads.
+ * checked as any (validity, anchors; `anchors_not_configured` is an info, and a chain the anchors do not reach a
+ * warning, since the configured keys establish trust), and whether the header's key, the `x5c` leaf or the `jwk`, is
+ * the configured key that verifies it. RFC 7515 has the header's key be the one the JWS is signed with, so one that
+ * does not verify the attestation is an error. The findings add to what the configured keys decide; they never change
+ * the trust. Returns the chain, when it reads.
  */
 async function checkHeaderKey(
   agentContext: AgentContext,
@@ -131,6 +132,7 @@ async function checkHeaderKey(
       now,
       // The keys configured for its issuer establish trust: a chain no anchor checks is a fact, not an error.
       unanchored: 'info',
+      unreached: 'warning',
     })
     findings.push(...checked.findings)
     try {
@@ -332,8 +334,9 @@ async function attestationSignature(
       what: 'the Verifier Attestation',
       anchors,
       now,
-      // The error is issuer_not_checked, below.
+      // The error is issuer_not_checked or issuer_untrusted, below.
       unanchored: 'info',
+      unreached: 'warning',
     })
     findings.push(...checked.findings)
     if (anchors.length === 0) {

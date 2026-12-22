@@ -198,6 +198,37 @@ describe('wallet.dcApi.inspect', () => {
     expect(inspection.findings.map(({ code }) => code)).toEqual(['trust.verifier.anchors_not_configured'])
   })
 
+  it('reports a signed request whose chain the configured anchors do not reach as an error strict mode for trust refuses', async () => {
+    const verifierTrustAnchors = [testIssuer.signerCertificate('issuer').toString('base64')]
+    await wallet.close()
+    wallet = await openWallet({ platform: verifier.platform(join(dir, 'wallet.db')), verifierTrustAnchors })
+    const request = await verifier.dcApiRequest({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, origin: ORIGIN, signed: true })
+
+    const inspection = await wallet.dcApi.inspect(request, { origin: ORIGIN })
+
+    expect(inspection.request.verifier.trust).toMatchObject({
+      status: 'unknown',
+      reason: expect.stringContaining('neither in the x5c nor a verifier trust anchor'),
+    })
+    expect(inspection.findings.filter(({ area }) => area === 'trust')).toEqual([
+      expect.objectContaining({
+        code: 'trust.verifier.x5c_chain_incomplete',
+        severity: 'error',
+        spec: 'OpenID4VP 1.0 §5.9.3',
+      }),
+    ])
+
+    await wallet.close()
+    wallet = await openWallet({
+      platform: verifier.platform(join(dir, 'wallet.db')),
+      verifierTrustAnchors,
+      strict: { enabled: true, areas: ['trust'] },
+    })
+    const { error } = await refused(request)
+    expect(error).toBeInstanceOf(StrictModeError)
+    expect((error as StrictModeError).errorCode).toBe('invalid_request')
+  })
+
   it('reports a signed request whose expected_origins miss the origin, and inspects it bound to the origin', async () => {
     const request = await verifier.dcApiRequest({
       dcqlQuery: FAKE_SD_JWT_PID_QUERY,

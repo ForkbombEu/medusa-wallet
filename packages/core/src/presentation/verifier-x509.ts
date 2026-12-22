@@ -93,6 +93,12 @@ export interface X509ChainCheckOptions {
   anchors: readonly X509Certificate[]
   /** The severity of `anchors_not_configured`, `error` by default: `info` where another finding carries the error. */
   unanchored?: Finding['severity']
+  /**
+   * The severity of `untrusted` and `x5c_chain_incomplete`, a chain the configured anchors do not reach: `error` by
+   * default, since OpenID4VP 1.0 §5.9.3 has the wallet validate the trust chain of an `x509_*` request; `warning` where
+   * another finding carries the error.
+   */
+  unreached?: Finding['severity']
   now?: Date
 }
 
@@ -106,7 +112,7 @@ export interface X509ChainCheckOptions {
 export async function checkX509Chain(
   agentContext: AgentContext,
   x5c: readonly string[],
-  { prefix, what, anchors, unanchored = 'error', now = new Date() }: X509ChainCheckOptions,
+  { prefix, what, anchors, unanchored = 'error', unreached = 'error', now = new Date() }: X509ChainCheckOptions,
 ): Promise<X509ChainCheck> {
   const checkedAt = now.toISOString()
   const findings: Finding[] = []
@@ -213,12 +219,15 @@ export async function checkX509Chain(
     finding('trusted', 'info', `${what} is signed by a chain up to the verifier trust anchor ${anchor.subject}`)
     return { trust: { status: 'trusted', anchor: anchor.subject, checkedAt }, findings }
   }
+  // Not trusted, as with no anchors configured: nothing vouches for the verifier, while `invalid` is for a chain that
+  // breaks. An error by default (§5.9.3), so strict mode for `trust` refuses the request.
+  const unreachedSpec = unreached === 'error' ? 'OpenID4VP 1.0 §5.9.3' : undefined
   if (lastSelfSigned) {
     const reason = `the root ${last.subject} is not a verifier trust anchor`
-    finding('untrusted', 'warning', `the x5c of ${what}: ${reason}`)
+    finding('untrusted', unreached, `the x5c of ${what}: ${reason}`, unreachedSpec)
     return { trust: { status: 'unknown', reason, checkedAt }, findings }
   }
   const reason = `the chain ends at ${last.subject}, issued by ${last.issuer}, which is neither in the x5c nor a verifier trust anchor`
-  finding('x5c_chain_incomplete', 'warning', `the x5c of ${what}: ${reason}`, RFC_5280)
+  finding('x5c_chain_incomplete', unreached, `the x5c of ${what}: ${reason}`, unreachedSpec ?? RFC_5280)
   return { trust: { status: 'unknown', reason, checkedAt }, findings }
 }

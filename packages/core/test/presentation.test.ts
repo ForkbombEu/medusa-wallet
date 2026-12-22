@@ -301,7 +301,7 @@ describe('presentation', () => {
         reason: expect.stringContaining('neither in the x5c nor a verifier trust anchor'),
       })
       expect(untrusted.request.findings).toContainEqual(
-        expect.objectContaining({ code: 'trust.verifier.x5c_chain_incomplete', severity: 'warning' }),
+        expect.objectContaining({ code: 'trust.verifier.x5c_chain_incomplete', severity: 'error' }),
       )
     })
 

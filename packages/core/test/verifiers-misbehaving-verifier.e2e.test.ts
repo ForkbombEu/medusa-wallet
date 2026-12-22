@@ -432,28 +432,35 @@ const POST_BEHAVIORS: Array<{
 /**
  * `certificate_chain`: what medusa reports of a request signed under another chain, by a wallet whose verifier trust
  * anchor is the verifier's own certificate (`verifier-x509.ts`), and the `error` finding strict mode for `trust`
- * refuses it for, if any: HAIP's rules on the x5c are warnings for a verifier that did not declare HAIP.
+ * refuses it for: a chain the configured anchors do not reach is an error (OpenID4VP 1.0 §5.9.3), while HAIP's rules on
+ * the x5c are warnings for a verifier that did not declare HAIP.
  */
 const CHAINS: Array<{
   chain: 'unrelated_self_signed' | 'untrusted_root' | 'incomplete_chain'
   findings: Array<{ code: string; severity: FindingSeverity }>
-  strictFinding?: string
+  strictFinding: string
 }> = [
   {
     chain: 'unrelated_self_signed',
     findings: [
       { code: 'trust.verifier.x5c_self_signed_leaf', severity: 'warning' },
-      { code: 'trust.verifier.untrusted', severity: 'warning' },
+      { code: 'trust.verifier.untrusted', severity: 'error' },
     ],
+    strictFinding: 'trust.verifier.untrusted',
   },
   {
     chain: 'untrusted_root',
     findings: [
       { code: 'trust.verifier.x5c_includes_anchor', severity: 'warning' },
-      { code: 'trust.verifier.untrusted', severity: 'warning' },
+      { code: 'trust.verifier.untrusted', severity: 'error' },
     ],
+    strictFinding: 'trust.verifier.untrusted',
   },
-  { chain: 'incomplete_chain', findings: [{ code: 'trust.verifier.x5c_chain_incomplete', severity: 'warning' }] },
+  {
+    chain: 'incomplete_chain',
+    findings: [{ code: 'trust.verifier.x5c_chain_incomplete', severity: 'error' }],
+    strictFinding: 'trust.verifier.x5c_chain_incomplete',
+  },
 ]
 
 describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
@@ -758,7 +765,6 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
           expect(trustFindings(request)).toEqual(findings)
         })
 
-        if (strictFinding === undefined) continue
         it(`refuses a request signed under a ${chain} chain in strict mode for trust with invalid_request, and tells the verifier`, async (context) => {
           const created = await session(context, { request_behavior: { certificate_chain: chain } })
 

@@ -164,7 +164,43 @@ describe('verifier trust', () => {
         status: 'unknown',
         reason: expect.stringContaining('is not a verifier trust anchor'),
       })
-      expect(trustFindings(untrusted)).toContainEqual({ code: 'trust.verifier.untrusted', severity: 'warning' })
+      expect(trustFindings(untrusted)).toContainEqual({ code: 'trust.verifier.untrusted', severity: 'error' })
+    })
+
+    it('reports a chain the configured anchors do not reach as an error, refused in strict mode for trust', async () => {
+      const otherAnchor = testIssuer.signerCertificate('issuer').toString('base64')
+      await open({ verifierTrustAnchors: [otherAnchor] })
+      const incomplete = await resolve({ clientIdPrefix: 'x509_hash' })
+      expect(incomplete.verifier.trust).toMatchObject({
+        status: 'unknown',
+        reason: expect.stringContaining('neither in the x5c nor a verifier trust anchor'),
+      })
+      expect(trustFindings(incomplete)).toEqual([{ code: 'trust.verifier.x5c_chain_incomplete', severity: 'error' }])
+      expect(incomplete.findings.find(({ code }) => code === 'trust.verifier.x5c_chain_incomplete')).toMatchObject({
+        spec: 'OpenID4VP 1.0 §5.9.3',
+        step: 'request',
+        area: 'trust',
+      })
+      // A self-signed leaf no anchor trusts: the HAIP finding stays a warning, the chain no anchor reaches an error.
+      const selfSigned = await resolve({ chain: 'self_signed' })
+      expect(trustFindings(selfSigned)).toEqual([
+        { code: 'trust.verifier.x5c_self_signed_leaf', severity: 'warning' },
+        { code: 'trust.verifier.untrusted', severity: 'error' },
+      ])
+      expect(selfSigned.findings.find(({ code }) => code === 'trust.verifier.untrusted')).toMatchObject({
+        spec: 'OpenID4VP 1.0 §5.9.3',
+      })
+      // Presented all the same: a finding never stops a flow outside strict mode.
+      await expect((wallet as Wallet).presentation.present(incomplete)).resolves.toMatchObject({ ok: true })
+
+      await open({ verifierTrustAnchors: [otherAnchor], strict: { enabled: true, areas: ['presentation'] } })
+      await expect(resolve({ clientIdPrefix: 'x509_hash' })).resolves.toBeDefined()
+      await open({ verifierTrustAnchors: [otherAnchor], strict: { enabled: true, areas: ['trust'] } })
+      for (const options of [{ clientIdPrefix: 'x509_hash' as const }, { chain: 'self_signed' as const }]) {
+        const refused = await resolve(options).catch((error: unknown) => error)
+        expect(refused).toBeInstanceOf(StrictModeError)
+        expect(refused).toMatchObject({ errorCode: 'invalid_request' })
+      }
     })
 
     it('trusts a pinned leaf with a warning, not as an anchor inside the x5c, and strict mode for trust answers it', async () => {
@@ -596,6 +632,11 @@ describe('verifier trust', () => {
         code: 'trust.verifier_attestation.issuer_untrusted',
         severity: 'error',
       })
+      // issuer_untrusted carries the error: the attestation's own chain findings stay warnings.
+      expect(trustFindings(request)).toContainEqual({
+        code: 'trust.verifier_attestation.x5c_chain_incomplete',
+        severity: 'warning',
+      })
       expect(request.verifier.trust.status).toBe('unknown')
     })
 
@@ -899,6 +940,24 @@ describe('verifier trust', () => {
       expect(trustFindings(broken)).toContainEqual({ code: 'trust.verifier.x5c_chain_broken', severity: 'error' })
       await open({ verifierTrustedClientIds: [clientId], strict: { enabled: true, areas: ['trust'] } })
       await expect(resolve({ clientIdPrefix: 'x509_hash', chain: 'broken' })).rejects.toBeInstanceOf(StrictModeError)
+    })
+
+    it('trusts a listed client id over anchors its chain does not reach, the chain still an error', async () => {
+      const clientId = verifier.clientId('x509_hash')
+      const otherAnchor = testIssuer.signerCertificate('issuer').toString('base64')
+      await open({ verifierTrustAnchors: [otherAnchor], verifierTrustedClientIds: [clientId] })
+      const request = await resolve({ clientIdPrefix: 'x509_hash' })
+      expect(request.verifier.trust).toMatchObject({ status: 'trusted', anchor: clientId, clientId: true })
+      expect(trustFindings(request)).toEqual([
+        { code: 'trust.verifier.x5c_chain_incomplete', severity: 'error' },
+        clientIdTrusted,
+      ])
+      await open({
+        verifierTrustAnchors: [otherAnchor],
+        verifierTrustedClientIds: [clientId],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      await expect(resolve({ clientIdPrefix: 'x509_hash' })).rejects.toBeInstanceOf(StrictModeError)
     })
 
     it('never trusts a listed client id whose Request Object signature does not verify', async () => {
