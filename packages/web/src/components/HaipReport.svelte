@@ -3,7 +3,7 @@ import type { ProfileReport } from '@medusa-wallet/core'
 import { profileSummary, ruleLabel } from '../lib/profiles.js'
 
 interface Props {
-  /** The HAIP 1.0 report core kept on the exchange (`Exchange.profiles.haip`). */
+  /** A HAIP 1.0 report of core's: of a request (`ResolvedPresentationRequest.profiles`, a failure's) or its exchange. */
   report: ProfileReport
 }
 
@@ -16,7 +16,7 @@ const summary = $derived(profileSummary(report))
   <p class="subsection-heading">HAIP 1.0 profile:</p>
   <p>
     <span class="status-chip {summary.met ? 'status-met' : 'status-not-met'}">{summary.label}</span>
-    {summary.count}. A report only: whatever it says, nothing was refused for it.
+    {summary.count}. A report only: the wallet refuses for it only in strict mode, a request sent as haip-vp://.
   </p>
   <div class="test-table-wrap">
     <table class="test-table profile-table">
