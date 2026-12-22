@@ -33,10 +33,11 @@ export interface WalletOptions extends AgentOptions {
   /**
    * The certificates (PEM or base64 DER) verifiers are trusted through, apart from `trust`, the issuer trust
    * anchors: the roots or intermediates a Request Object's `x5c` chain, or a Verifier
-   * Attestation's, must reach. None (the default) reports every chain as not checked against anchors. Report only: an
-   * untrusted verifier can still be presented to, unless strict mode is on for `trust`. An unreadable certificate fails
-   * `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix are resolved to
-   * `federationTrustAnchors`.
+   * Attestation's, must reach. None (the default) reports every chain as not checked against anchors. An `x509_*`
+   * request whose chain was not checked, or does not reach them, carries an `error` finding (OpenID4VP 1.0 §5.9.3).
+   * Report only: an untrusted verifier can still be presented to, unless strict mode is on for `trust`. An unreadable
+   * certificate fails `openWallet` with a TypeError. Verifiers with the `openid_federation` client id prefix are
+   * resolved to `federationTrustAnchors`.
    */
   verifierTrustAnchors?: readonly string[]
   /**

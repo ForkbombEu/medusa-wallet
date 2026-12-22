@@ -57,7 +57,7 @@ describe('HAIP 1.0 report', () => {
   let verifier: FakeVerifier
   let wallet: Wallet
 
-  async function setUp({ certificateAuthority = true, strict = false } = {}) {
+  async function setUp({ certificateAuthority = true, strict = false, verifierTrustAnchors = [] as string[] } = {}) {
     dir = await mkdtemp(join(tmpdir(), 'medusa-haip-test-'))
     const issuer = new FakeIssuer()
     issuePids(issuer, testIssuer)
@@ -65,6 +65,7 @@ describe('HAIP 1.0 report', () => {
     wallet = await openWallet({
       platform: verifier.platform(join(dir, 'wallet.db')),
       ...(strict && { strict: { enabled: true, areas: ['presentation'] } }),
+      verifierTrustAnchors,
     })
     await receivePid(wallet, issuer, 'pid-sd-jwt')
     await receivePid(wallet, issuer, 'pid-mdoc')
@@ -213,6 +214,20 @@ describe('HAIP 1.0 report', () => {
     // No HAIP error: the only one is that no verifier trust anchor is configured to validate the chain against.
     expect(result.findings.filter(({ severity }) => severity === 'error').map(({ code }) => code)).toEqual([
       'trust.verifier.anchors_not_configured',
+    ])
+  })
+
+  it('reports a chain the configured anchors do not reach as a trust error, apart from the HAIP rules it meets', async () => {
+    await setUp({ verifierTrustAnchors: [testIssuer.signerCertificate('issuer').toString('base64')] })
+    const request = await wallet.presentation.resolveRequest((await verifier.request(HAIP_REQUEST)).uri)
+
+    const result = await wallet.presentation.present(request)
+
+    const exchange = await exchangeOf(result.exchangeId)
+    expect(unmet(exchange.profiles?.haip)).toEqual([])
+    // OpenID4VP 1.0 §5.9.3 has the wallet validate the trust chain: no anchor reaching it is an error, HAIP or not.
+    expect(result.findings.filter(({ severity }) => severity === 'error').map(({ code }) => code)).toEqual([
+      'trust.verifier.x5c_chain_incomplete',
     ])
   })
 
