@@ -4,12 +4,14 @@ import {
   type ExchangeLog,
   type Presentation,
   PresentationError,
+  PresentationRequestError,
   type PresentationResult,
   type ProfileReport,
   type ResolvedPresentationRequest,
+  StrictModeError,
 } from '@medusa-wallet/core'
 import { describe, expect, it } from 'vitest'
-import { answerAndProfile, presentAction } from '../src/commands/present.js'
+import { answerAndProfile, inspectRequest, presentAction } from '../src/commands/present.js'
 import type { Io } from '../src/io.js'
 import { exchangeProfiles, profileNote } from '../src/profiles.js'
 
@@ -121,6 +123,34 @@ describe('present profiles', () => {
 
     expect(result).toEqual(presented)
     expect(io.err).not.toContain('profile:')
+  })
+})
+
+describe('present inspect profiles', () => {
+  const inspect = (io: Io, resolveRequest: Presentation['resolveRequest']) =>
+    inspectRequest(io, { ...wallet({}).presentation, resolveRequest }, 'openid4vp://x', false)
+
+  it('prints the line of the request, which nothing answered, last', async () => {
+    const io = capturingIo()
+    const inspected = await inspect(io, async () => ({ ...request, queries: [], profiles: { haip: NOT_MET } }))
+    expect(inspected.profiles).toEqual({ haip: NOT_MET })
+    expect(io.err.split('\n').slice(-2)).toEqual(['profile: HAIP 1.0: not met (1/2): response_mode', ''])
+  })
+
+  it('prints the line of a request that failed to resolve, or that strict mode refused, and fails all the same', async () => {
+    for (const failure of [
+      new PresentationRequestError('transaction_data names no query', 'invalid_transaction_data'),
+      new StrictModeError([]),
+    ]) {
+      failure.profiles = { haip: NOT_MET }
+      const io = capturingIo()
+      await expect(
+        inspect(io, async () => {
+          throw failure
+        }),
+      ).rejects.toBe(failure)
+      expect(io.err).toBe('profile: HAIP 1.0: not met (1/2): response_mode\n')
+    }
   })
 })
 

@@ -21,7 +21,7 @@ import {
 import { type Command, Option } from 'commander'
 import type { Io } from '../io.js'
 import { failureFindings, findingLines, loggedExchange, toJson } from '../output.js'
-import { exchangeProfiles, profileNote } from '../profiles.js'
+import { exchangeProfiles, failureProfiles, profileNote } from '../profiles.js'
 import { UsageError, type WalletFlags, withWallet } from '../wallet.js'
 import { registerDcApi } from './dc-api.js'
 
@@ -366,8 +366,9 @@ export async function answerAndProfile(
 }
 
 /**
- * `present inspect`: resolves the request and reports its verifier and what it lets the user pick (`choiceNote`),
- * without answering it.
+ * `present inspect`: resolves the request and reports its verifier, what it lets the user pick (`choiceNote`) and the
+ * profiles it was checked against (HAIP 1.0: the rules the request alone decides), without answering it. A request that
+ * fails to resolve prints its profiles too, before the error's line.
  */
 export async function inspectRequest(
   io: Io,
@@ -379,8 +380,14 @@ export async function inspectRequest(
   scopes: Record<string, Record<string, unknown>> = {},
 ): Promise<ResolvedPresentationRequest> {
   const options = { notifyVerifier, ...(requestUriPost && { requestUriPost }), ...scopeOption(scopes) }
-  const request = await resolving(io, presentation, uri, options, level)
-  io.stderr(verifierNote(request, level) + choiceNote(request))
+  let request: ResolvedPresentationRequest
+  try {
+    request = await resolving(io, presentation, uri, options, level)
+  } catch (error) {
+    io.stderr(profileNote(failureProfiles(error)))
+    throw error
+  }
+  io.stderr(verifierNote(request, level) + choiceNote(request) + profileNote(request.profiles))
   return request
 }
 

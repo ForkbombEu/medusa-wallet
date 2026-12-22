@@ -23,10 +23,9 @@ const MDOC_NAMESPACE = 'eu.europa.ec.eudi.pid.1'
 const UNANCHORED =
   'error: trust: the x5c of the request was not checked against verifier trust anchors: none configured, so its trust chain cannot be validated [trust.verifier.anchors_not_configured] (OpenID4VP 1.0 §5.9.3)'
 const UNANCHORED_LINE = UNANCHORED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// stderr holds the verifier line and the unanchored chain: no warning, no other error.
-const ONLY_VERIFIER_NOTE = new RegExp(`^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\n${UNANCHORED_LINE}\\n$`)
 // An encrypted answer to capture-wallet: the verifier line and the unanchored chain, then the HAIP 1.0 report, every
-// rule that applies met: 13 for a presentation, 12 for an Error Response, which leaves out holder binding.
+// rule that applies met: 13 for a presentation, 12 for an Error Response, which leaves out holder binding, 11 for the
+// request alone, which leaves out the response's encryption too.
 const verifierNoteHaipMet = (rules: number) =>
   new RegExp(
     `^verifier: x509_hash:\\S+ \\(x509_hash\\): [^\\n]+\\n${UNANCHORED_LINE}\\nprofile: HAIP 1\\.0: met \\(${rules}/${rules}\\)\\n$`,
@@ -85,7 +84,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     // What present would answer, without answering.
     const inspected = await runCli([...httpFlags, 'present', 'inspect', session.deeplink], env)
-    expect(inspected.stderr).toMatch(ONLY_VERIFIER_NOTE)
+    expect(inspected.stderr).toMatch(verifierNoteHaipMet(11))
     expect(inspected.code).toBe(0)
     expect(JSON.parse(inspected.stdout)).toMatchObject({
       responseMode: 'direct_post.jwt',
@@ -339,7 +338,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
     expect(configLine).toBe(`config: ${config}`)
     expect(verifierLine).toMatch(/^verifier: x509_hash:\S+ \(x509_hash\): not trusted: the chain ends at /)
     expect(finding).toMatch(unreached)
-    expect(rest).toEqual([])
+    expect(rest).toEqual(['profile: HAIP 1.0: met (11/11)'])
 
     const strict = await createPresentationSession({ dcql_query: SD_JWT_PID_DCQL })
 
@@ -395,9 +394,11 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet present against capture-wallet
 
     expect(inspected.code).toBe(1)
     expect(inspected.stdout).toBe('')
-    const [found, line] = inspected.stderr.split('\n')
+    const [found, profile, line] = inspected.stderr.split('\n')
     // The unanchored chain was found before transaction_data naming no query failed the resolution.
     expect(found).toBe(UNANCHORED)
+    // The request follows HAIP 1.0's rules, as far as they were checked before it failed: not its key's reuse.
+    expect(profile).toBe('profile: HAIP 1.0: met (10/10)')
     expect(line).toMatch(
       /^error: PresentationRequestError \[invalid_transaction_data\]: .*no-such-query \(exchanges show [\w-]+\)$/,
     )
