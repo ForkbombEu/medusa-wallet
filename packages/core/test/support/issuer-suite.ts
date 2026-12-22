@@ -223,6 +223,16 @@ export async function receivesAndStores(
   const offer = await wallet.issuance.resolveOffer(session.deeplink)
   expect(offer.credentialIssuer).toBe(issuerCase.credentialIssuer)
   expect(offer.credentialConfigurations).toEqual([{ id: issuerCase.configurationId, format, type }])
+  // capture-wallet signs its issuer metadata (x5c) when asked for application/jwt, and serves the same unsigned: medusa
+  // verifies it and hands Credo the signed metadata, which Credo verifies again.
+  expect(
+    offer.findings
+      .filter(({ code }) => /^vci\.issuer_metadata\.(signed|unsigned)/.test(code))
+      .map(({ code, severity }) => ({ code, severity })),
+  ).toEqual([
+    { code: 'vci.issuer_metadata.signed', severity: 'info' },
+    { code: 'vci.issuer_metadata.signed_verified', severity: 'info' },
+  ])
   const [credential, ...rest] = await receive(wallet, offer, issuerCase.flow, receiveOptions)
 
   expect(rest).toEqual([])

@@ -432,14 +432,25 @@ export function offerAgainstMetadataFindings(offer: Json, metadata: Json): Findi
 
 // --- Credential Issuer Metadata (OpenID4VCI 1.0 §12.2) -----------------------------------------------------------
 
+/** Signed Credential Issuer Metadata as served: the compact JWS, its JOSE header and its claims, not verified. */
+export interface SignedMetadataJwt {
+  compact: string
+  header: Json
+  payload: Json
+}
+
+/** The claims a signed metadata JWT carries beside the metadata parameters (§12.2.3). */
+const SIGNED_METADATA_CLAIMS = ['iss', 'sub', 'iat', 'exp']
+
 /**
- * Signed Credential Issuer Metadata (§12.2.3), read without verifying its signature: the JOSE header (`alg`, `typ`) and
- * the claims (`sub`, `iat`). Returns the payload as the metadata to check. Credo verifies the signature itself.
+ * Signed Credential Issuer Metadata (§12.2.3), its JOSE header (`alg`, `typ`) and claims (`iss`, `sub`, `iat`, `exp`)
+ * read before its signature is verified (`signed-metadata.ts`). Returns the decoded JWT, whose payload is the metadata.
  */
 export function signedMetadataFindings(
   text: string,
   identifier: string,
-): { findings: Finding[]; metadata: Json | undefined } {
+  now: Date = new Date(),
+): { findings: Finding[]; jwt: SignedMetadataJwt | undefined } {
   const spec = `${VCI} §12.2.3`
   const jwt = decodeJwt(text)
   if (!jwt) {
@@ -452,24 +463,23 @@ export function signedMetadataFindings(
           `${VCI} §12.2.2`,
         ),
       ],
-      metadata: undefined,
+      jwt: undefined,
     }
   }
   const { header, payload } = jwt
   const found = [
-    assessmentFinding(
-      'vci.issuer_metadata.signed',
-      'info',
-      'the Credential Issuer Metadata is signed: the assessment reads its claims without verifying the signature, which Credo verifies',
-      spec,
-    ),
+    assessmentFinding('vci.issuer_metadata.signed', 'info', 'the Credential Issuer Metadata is signed', spec),
   ]
-  const invalid = (message: string) => assessmentFinding('vci.issuer_metadata.signed_invalid', 'error', message, spec)
+  const invalid = (message: string, at = spec) =>
+    assessmentFinding('vci.issuer_metadata.signed_invalid', 'error', message, at)
   if (typeof header.alg !== 'string' || header.alg === 'none' || /^HS/i.test(header.alg)) {
     found.push(invalid(`the signed metadata's alg is not an asymmetric signature algorithm (${show(header.alg)})`))
   }
   if (header.typ !== 'openidvci-issuer-metadata+jwt') {
     found.push(invalid(`the signed metadata's typ is not openidvci-issuer-metadata+jwt (${show(header.typ)})`))
+  }
+  if (payload.iss !== undefined && typeof payload.iss !== 'string') {
+    found.push(invalid(`the signed metadata's iss is not a string (${show(payload.iss)})`))
   }
   if (payload.sub !== identifier) {
     found.push(
@@ -478,7 +488,80 @@ export function signedMetadataFindings(
   }
   if (!Number.isInteger(payload.iat))
     found.push(invalid(`the signed metadata's iat is not an integer (${show(payload.iat)})`))
-  return { findings: found, metadata: payload }
+  if (payload.exp !== undefined) {
+    if (!Number.isInteger(payload.exp)) {
+      found.push(invalid(`the signed metadata's exp is not an integer (${show(payload.exp)})`))
+    } else if ((payload.exp as number) * 1000 <= now.getTime()) {
+      found.push(
+        invalid(
+          `the signed metadata expired at ${new Date((payload.exp as number) * 1000).toISOString()}`,
+          `${spec}, RFC 7519 §4.1.4`,
+        ),
+      )
+    }
+  }
+  return { findings: found, jwt: { compact: text.trim(), header, payload } }
+}
+
+/** Structural equality of two JSON values, whatever the order of their members. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => sameJson(item, b[i]))
+  }
+  if (isObject(a) || isObject(b)) {
+    if (!isObject(a) || !isObject(b)) return false
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every((key) => key in b && sameJson(a[key], b[key]))
+  }
+  return a === b
+}
+
+/**
+ * The signed metadata against the unsigned metadata the issuer also serves (§12.2.2): a parameter of the unsigned
+ * metadata the signed one lacks breaks §12.2.3 ("All metadata parameters used by the Credential Issuer MUST be added as
+ * top-level claims in the JWS payload"), an `error`; any other difference, one finding per parameter, is a `warning`:
+ * no specification says which of two different values a wallet uses.
+ */
+export function signedAgainstUnsignedFindings(signed: Json, unsigned: Json): Finding[] {
+  const spec = `${VCI} §12.2.3`
+  const found: Finding[] = []
+  for (const [parameter, value] of Object.entries(unsigned)) {
+    if (!(parameter in signed)) {
+      found.push(
+        assessmentFinding(
+          'vci.issuer_metadata.signed_parameter_missing',
+          'error',
+          `the unsigned Credential Issuer Metadata has ${parameter}, which the signed metadata does not carry`,
+          spec,
+        ),
+      )
+    } else if (!sameJson(signed[parameter], value)) {
+      found.push(
+        assessmentFinding(
+          'vci.issuer_metadata.signed_mismatch',
+          'warning',
+          `the signed and the unsigned Credential Issuer Metadata differ in ${parameter}${
+            isObject(value) || Array.isArray(value) || isObject(signed[parameter]) || Array.isArray(signed[parameter])
+              ? ''
+              : `: ${show(signed[parameter])} signed, ${show(value)} unsigned`
+          }`,
+          spec,
+        ),
+      )
+    }
+  }
+  for (const parameter of Object.keys(signed)) {
+    if (parameter in unsigned || SIGNED_METADATA_CLAIMS.includes(parameter)) continue
+    found.push(
+      assessmentFinding(
+        'vci.issuer_metadata.signed_mismatch',
+        'warning',
+        `the signed Credential Issuer Metadata has ${parameter}, which the unsigned metadata does not carry`,
+        spec,
+      ),
+    )
+  }
+  return found
 }
 
 const ISSUER_ENDPOINTS = [

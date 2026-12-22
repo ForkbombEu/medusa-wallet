@@ -12,6 +12,7 @@ import {
   httpsUrlProblem,
   isObject,
   issuerMetadataFindings,
+  JSON_MEDIA_TYPE,
   type Json,
   JWT_MEDIA_TYPE,
   mediaType,
@@ -19,22 +20,27 @@ import {
   offerParameterFindings,
   PRE_AUTHORIZED_GRANT,
   readJsonAnswer,
+  signedAgainstUnsignedFindings,
   signedMetadataFindings,
   unfetchedFinding,
 } from './assessment-checks.js'
+import type { SignedMetadataVerifier } from './signed-metadata.js'
 
 /**
  * The issuer assessment: before Credo resolves an offer, medusa fetches the documents an issuance starts from, the
  * Credential Offer (by reference), the Credential Issuer Metadata and the Authorization Server Metadata, and checks each
  * on its own (`assessment-checks.ts`), so a bad document is a finding rather than the first error Credo's parsing
  * throws. It never throws. What it fetched answers Credo's identical requests (`DocumentReplay`), so the issuer sees
- * each document requested once.
+ * each document requested once. Signed Credential Issuer Metadata is verified here too (`signed-metadata.ts`), and
+ * Credo is handed it only when it verifies; otherwise the unsigned metadata (see `signedIssuerMetadata` below).
  */
 
 /** A document the assessment fetched, or tried to. */
 export interface AssessedDocument {
   kind: DocumentKind
   url: string
+  /** The `Accept` header the request carried, when it carried one. */
+  accept?: string
   /** The credential issuer or authorization server the metadata is about; absent for the offer. */
   identifier?: string
   /** The HTTP status of the answer; absent when there was none. */
@@ -66,6 +72,8 @@ export interface IssuerAssessmentOptions {
   /** The wallet's fetch, which the exchange recorder sees. */
   fetch: typeof globalThis.fetch
   allowInsecureHttp: boolean
+  /** Verifies the signature of signed Credential Issuer Metadata (`createSignedMetadataVerifier`). */
+  verifySignedMetadata: SignedMetadataVerifier
   timeoutMs?: number
 }
 
@@ -75,6 +83,14 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const CREDENTIAL_ISSUER_SUFFIX = '.well-known/openid-credential-issuer'
 const AUTHORIZATION_SERVER_SUFFIX = '.well-known/oauth-authorization-server'
 const OPENID_CONFIGURATION_SUFFIX = '.well-known/openid-configuration'
+
+/**
+ * What the assessment asks the Credential Issuer Metadata for: signed metadata first, since medusa verifies it
+ * (OpenID4VCI 1.0 §12.2.2 recommends the wallet signal that with `Accept`), then, when it is signed, the unsigned form
+ * the issuer must also support. Credo sends no `Accept` header; its request is answered from these.
+ */
+const ACCEPT_SIGNED = `${JWT_MEDIA_TYPE}, ${JSON_MEDIA_TYPE}`
+const ACCEPT_UNSIGNED = JSON_MEDIA_TYPE
 
 /**
  * The well-known URL of `identifier`, the suffix inserted between the host and the path, a terminating `/` removed
@@ -123,8 +139,18 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
   /** GETs `url` (https, or plain http with `allowInsecureHttp`); undefined, with a finding, when there is no answer. */
-  async function get(kind: DocumentKind, url: string, identifier?: string): Promise<DocumentAnswer | undefined> {
-    const document: AssessedDocument = { kind, url, ...(identifier !== undefined && { identifier }) }
+  async function get(
+    kind: DocumentKind,
+    url: string,
+    identifier?: string,
+    accept?: string,
+  ): Promise<DocumentAnswer | undefined> {
+    const document: AssessedDocument = {
+      kind,
+      url,
+      ...(accept !== undefined && { accept }),
+      ...(identifier !== undefined && { identifier }),
+    }
     documents.push(document)
     const protocol = new URL(url).protocol
     if (protocol !== 'https:' && !(protocol === 'http:' && options.allowInsecureHttp)) {
@@ -135,7 +161,10 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
     let response: Response
     let body: Uint8Array
     try {
-      response = await options.fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+      response = await options.fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        ...(accept !== undefined && { headers: { Accept: accept } }),
+      })
       body = new Uint8Array(await response.arrayBuffer())
     } catch (cause) {
       document.error =
@@ -257,10 +286,10 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
   async function issuerMetadata(identifier: string): Promise<Json | undefined> {
     const kind = 'credential_issuer_metadata'
     const url = wellKnownUrl(identifier, CREDENTIAL_ISSUER_SUFFIX)
-    let answer = await get(kind, url, identifier)
+    let answer = await get(kind, url, identifier, ACCEPT_SIGNED)
     const legacy = appendedUrl(identifier, CREDENTIAL_ISSUER_SUFFIX)
     if (answer?.status === 404 && legacy !== url) {
-      const second = await get(kind, legacy, identifier)
+      const second = await get(kind, legacy, identifier, ACCEPT_SIGNED)
       if (second && second.status >= 200 && second.status < 300) {
         findings.push(
           assessmentFinding(
@@ -275,9 +304,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
     }
     if (!answer) return undefined
     if (mediaType(answer.contentType) === JWT_MEDIA_TYPE && answer.status === 200) {
-      const signed = signedMetadataFindings(answer.text, identifier)
-      findings.push(...signed.findings)
-      return signed.metadata
+      return signedIssuerMetadata(answer, identifier)
     }
     const read = readJsonAnswer(kind, answer)
     // A signed answer with a wrong status still says what it is: report the status, then read it as JSON.
@@ -289,6 +316,98 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
       ),
     )
     return read.json
+  }
+
+  /**
+   * Signed Credential Issuer Metadata (§12.2.3): its claims and signature checked, and the unsigned form fetched from the
+   * same URL to compare (§12.2.2: the issuer must support it). The wallet must reject signed metadata whose signer it
+   * cannot establish, so Credo, whose request for this URL is answered from the assessment's, gets the signed metadata
+   * only when it verifies and breaks no rule of §12.2.3; otherwise the unsigned metadata, or, when the issuer serves
+   * none, the signed metadata's claims as JSON, unverified. Either way `vci.issuer_metadata.signed_rejected` says so (a
+   * `warning` for the unverified claims, so the default level shows it) and the error findings stand, so strict mode for `issuance` refuses the flow; without it the flow goes on, instead of
+   * stopping at Credo's verification error. Returns the metadata Credo is handed, which the other checks read.
+   */
+  async function signedIssuerMetadata(answer: DocumentAnswer, identifier: string): Promise<Json | undefined> {
+    const kind = 'credential_issuer_metadata'
+    const signed = signedMetadataFindings(answer.text, identifier)
+    findings.push(...signed.findings)
+    // A body that is no JWT has no signature to verify and no claims to compare; the unsigned form can still be used.
+    const claims = signed.jwt?.payload
+    const verification = signed.jwt ? await options.verifySignedMetadata(signed.jwt) : { findings: [], verified: false }
+    findings.push(...verification.findings)
+
+    let unsigned: Json | undefined
+    const plain = await get(kind, answer.url, identifier, ACCEPT_UNSIGNED)
+    if (plain) {
+      const read =
+        plain.status === 200 && mediaType(plain.contentType) === JSON_MEDIA_TYPE
+          ? readJsonAnswer(kind, plain)
+          : undefined
+      unsigned = read?.json
+      if (!unsigned) {
+        findings.push(
+          assessmentFinding(
+            'vci.issuer_metadata.unsigned_unavailable',
+            'error',
+            `asked for ${ACCEPT_UNSIGNED} only, ${answer.url} answered HTTP ${plain.status} as ${mediaType(plain.contentType) || 'no media type'}${read ? ', not a JSON object' : ''}: the issuer does not serve its metadata unsigned`,
+            'OpenID4VCI 1.0 §12.2.2',
+          ),
+        )
+      }
+    }
+    if (claims && unsigned) findings.push(...signedAgainstUnsignedFindings(claims, unsigned))
+
+    // What makes medusa reject it: a rule of §12.2.3 broken, or a signature not verified with a key it can establish.
+    const problems = [
+      ...signed.findings.filter((finding) => finding.severity === 'error'),
+      ...verification.findings.filter(
+        (finding) => finding.severity === 'error' || (!verification.verified && finding.severity === 'warning'),
+      ),
+    ]
+    // Credo is answered from the last answer for a URL (`DocumentReplay`): keep only the one it is handed.
+    const replayed = (body: ReplayedAnswer | undefined) => {
+      const others = answers.filter((kept) => kept.url !== answer.url)
+      answers.splice(0, answers.length, ...others, ...(body ? [body] : []))
+    }
+    const signedAnswer = answers.find((kept) => kept.url === answer.url)
+    if (problems.length === 0 && verification.verified) {
+      replayed(signedAnswer)
+      return claims
+    }
+    const reasons = problems.map((finding) => finding.code).join(', ')
+    if (unsigned) {
+      replayed([...answers].reverse().find((kept) => kept.url === answer.url))
+      findings.push(
+        assessmentFinding(
+          'vci.issuer_metadata.signed_rejected',
+          'info',
+          `medusa rejects the signed Credential Issuer Metadata (${reasons}) and goes on with the unsigned metadata the issuer also serves, which Credo is handed in its place`,
+          'OpenID4VCI 1.0 §12.2.3',
+        ),
+      )
+      return unsigned
+    }
+    if (!claims) {
+      // Nothing to go on with: Credo gets the answer as served, and fails on it with the findings kept.
+      replayed(signedAnswer)
+      return undefined
+    }
+    replayed({
+      url: answer.url,
+      status: 200,
+      statusText: 'OK',
+      headers: [['content-type', JSON_MEDIA_TYPE]],
+      body: new TextEncoder().encode(JSON.stringify(claims)),
+    })
+    findings.push(
+      assessmentFinding(
+        'vci.issuer_metadata.signed_rejected',
+        'warning',
+        `medusa rejects the signed Credential Issuer Metadata (${reasons}), and the issuer serves no unsigned metadata: Credo is handed the signed metadata's claims as JSON, unverified, so the assessment and the flow go on`,
+        'OpenID4VCI 1.0 §12.2.3',
+      ),
+    )
+    return claims
   }
 
   /**
