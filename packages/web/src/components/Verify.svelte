@@ -12,6 +12,7 @@ import {
   type ProfileReport,
   type RequestUriPostOptions,
   type ResolvedPresentationRequest,
+  StrictModeError,
   type VerifierResponse,
 } from '@medusa-wallet/core'
 import { toJson } from '../lib/errors.js'
@@ -87,6 +88,10 @@ const failedLog = $derived.by(() => {
  * the Request Object, the DCQL query). A resolved request shows its own (`request.findings`).
  */
 const failedFindings = $derived(error instanceof PresentationRequestError ? error.findings : undefined)
+/** What a request that failed to resolve makes of HAIP 1.0, as far as it could be read. */
+const failedHaip = $derived(
+  error instanceof PresentationRequestError || error instanceof StrictModeError ? error.profiles?.haip : undefined,
+)
 /** The exchange of the answer, or of a failure that logged one: its HAIP 1.0 report, once read from the log. */
 const answeredExchange = $derived(
   presented?.exchangeId ?? declined?.exchangeId ?? presentationFailure(error)?.exchangeId,
@@ -350,6 +355,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
         <!-- The failure links to its log above already. -->
         <Findings findings={failedFindings} level={findingsLevel} title="What the request was found with" />
       {/if}
+      {#if failedHaip}<HaipReport report={failedHaip} />{/if}
     {/if}
 
     <DcApiInspect {getWallet} {findingsLevel} />
@@ -428,6 +434,9 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
           </ol>
         </div>
       {/if}
+
+      <!-- Once answered, the exchange's report, the answer's rules included, shows under the result instead. -->
+      {#if request.profiles?.haip && !haip}<HaipReport report={request.profiles.haip} />{/if}
     </div>
   </section>
 

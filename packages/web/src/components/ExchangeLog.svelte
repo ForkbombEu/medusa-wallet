@@ -69,6 +69,15 @@ function findingsOf(current: Exchange, index: number): Finding[] {
   )
 }
 
+/**
+ * The step the HAIP 1.0 report shows with: the first presentation step, its answer's; without one (the request failed to
+ * resolve, or strict mode refused it), the first request step.
+ */
+function haipStep(current: Exchange): number {
+  const first = (name: string) => current.steps.findIndex((step) => step.name === name)
+  return first('presentation') === -1 ? first('request') : first('presentation')
+}
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 function download() {
@@ -173,7 +182,7 @@ function download() {
           <VerifierTrust trust={exchange.verifierTrust} />
         {/if}
         <Findings findings={findingsOf(exchange, index)} level={findingsLevel} />
-        {#if step.name === 'presentation' && exchange.profiles?.haip && index === exchange.steps.findIndex((candidate) => candidate.name === 'presentation')}
+        {#if exchange.profiles?.haip && index === haipStep(exchange)}
           <HaipReport report={exchange.profiles.haip} />
         {/if}
 
