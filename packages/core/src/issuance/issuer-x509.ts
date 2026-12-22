@@ -61,6 +61,22 @@ function chainOf(record: SdJwtVcRecord | MdocRecord): X509Certificate[] | undefi
   return x5c.map((certificate) => X509Certificate.fromEncodedCertificate(certificate))
 }
 
+/** The issuer trust anchor `chain` (leaf first) reaches: one it holds, or one that signed its last certificate. */
+export async function reachedAnchor(
+  webCrypto: CredoWebCrypto,
+  chain: readonly X509Certificate[],
+  anchors: readonly X509Certificate[],
+): Promise<X509Certificate | undefined> {
+  const held = chain.map((certificate) => anchors.find((candidate) => candidate.equal(certificate))).find(Boolean)
+  if (held) return held
+  const last = chain[chain.length - 1]
+  if (!last) return undefined
+  for (const candidate of anchors) {
+    if (await signedBy(webCrypto, last, candidate)) return candidate
+  }
+  return undefined
+}
+
 /**
  * Checks the chain of each received credential against the issuer trust anchors: one finding per credential, `info`
  * when the chain reaches an anchor (it holds one, or its last certificate is signed by one), a `warning` when it
@@ -97,16 +113,7 @@ export async function issuerAnchorFindings(
       continue
     }
     const leaf = chain[0] as X509Certificate
-    const last = chain[chain.length - 1] as X509Certificate
-    let anchor = chain.map((certificate) => anchors.find((candidate) => candidate.equal(certificate))).find(Boolean)
-    if (!anchor) {
-      for (const candidate of anchors) {
-        if (await signedBy(webCrypto, last, candidate)) {
-          anchor = candidate
-          break
-        }
-      }
-    }
+    const anchor = await reachedAnchor(webCrypto, chain, anchors)
     findings.push(
       anchor
         ? finding(

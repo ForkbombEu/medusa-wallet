@@ -591,6 +591,14 @@ describe('federation metadata', () => {
     })
   })
 
+  it('leaves out the claims of signed metadata, which no Entity Configuration repeats', () => {
+    const leaf = statement({ metadata: { openid_credential_issuer: used } })
+    const signed = { ...used, iss: ISSUER, sub: ISSUER, iat: 1_700_000_000, exp: 1_800_000_000 }
+    expect(compareMetadata(signed, [leaf, statement({}, ANCHOR)])).toEqual({
+      metadata: { matches: true, differences: [], policy: 'none' },
+    })
+  })
+
   it('lists the parameters that differ, with the superior’s metadata overriding the leaf’s', () => {
     const leaf = statement({ metadata: { openid_credential_issuer: used } })
     const superior = statement(

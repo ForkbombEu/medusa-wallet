@@ -51,6 +51,8 @@ Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous
 
 With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof-type attestation`, the web wallet's **Advanced** panel) medusa sends the key attestation alone in `proofs.attestation`, its `nonce` the `c_nonce` from the nonce endpoint. capture-wallet's session (`GET /sessions/<id>`) then records `checks.proof_attestation_present: true`, `proof_jwt_present: false`, `key_attestation_verified: true` and `nonce_verified: true`; with `evidence_mode: "full"`, `raw.credential_request_proofs.attestation` holds the attestation as received.
 
+Every issuer serves its Credential Issuer Metadata signed (`application/jwt`, OpenID4VCI 1.0 §12.2.3) when asked with `Accept: application/jwt`, and as JSON otherwise (also to a request with no `Accept`, as Credo sends): ES256, `typ` `openidvci-issuer-metadata+jwt`, an `x5c` holding the issuer's leaf alone (issued by `PID Issuer CA 02`, which is left out), `iss` and `sub` the issuer, `iat`, and the same parameters as the JSON. medusa's issuer assessment asks for the signed form, verifies it, fetches the JSON to compare, and hands Credo the signed metadata (see `STANDARDS.md`, Issuer assessment). capture-wallet has no option to break the signature or the claims, so a bad signature, mismatched claims, missing key material and the other signer methods are covered by unit tests only (`packages/core/test/signed-metadata.test.ts`, a fake issuer signing with `test/support/metadata-signer.ts`).
+
 ## Automatic per-issuer suite
 
 The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, see [File layout](#file-layout)) discovers what to test instead of hardcoding it:
@@ -58,6 +60,7 @@ The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, see [File layo
 1. `GET /issuers` lists the issuers. Each entry carries `credential_configuration_ids` and its metadata URLs.
 2. The issuer metadata gives each configuration's format and proof types. The authorization server's `grant_types_supported` gives the flows (`pre_authorized_code`, `authorization_code`).
 3. Each issuer × configuration × flow becomes its own test. It creates a session with `POST /sessions`, runs the deeplink through medusa core (`receivePreAuthorized`, or `receiveWithAuthorization` for the authorization code flow), then asserts:
+   - the issuer assessment's verdict on the signed metadata: `vci.issuer_metadata.signed` and `vci.issuer_metadata.signed_verified` (info), and no other `vci.issuer_metadata.signed_*` or `unsigned_*` finding: no mismatch with the JSON, nothing rejected
    - what medusa stored: format and type (`vct` / `doctype`)
    - the session status `credential_issued`
    - the last Credo issuer state `Completed`

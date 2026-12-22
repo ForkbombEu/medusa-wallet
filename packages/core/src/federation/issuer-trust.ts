@@ -37,6 +37,12 @@ function canonical(value: unknown): string {
 }
 
 /**
+ * The claims of signed Credential Issuer Metadata (OpenID4VCI 1.0 §12.2.3) beside its parameters: Credo keeps them in
+ * the metadata it resolves, and no Entity Configuration repeats them, so they are not compared.
+ */
+const SIGNED_METADATA_CLAIMS = ['iss', 'sub', 'iat', 'exp']
+
+/**
  * Compares the issuer metadata medusa used with what the chain gives for the issuer, its `metadata_policy` applied
  * (OpenID Federation 1.0 §6.1.4.2). A policy that cannot be resolved, or that the chain's metadata breaks, makes the
  * chain invalid (§6.1.4): `policyError` says why, and the comparison is with the metadata the policy was not applied to.
@@ -50,7 +56,7 @@ export function compareMetadata(
     policy: FederationMetadataCheck['policy'],
   ): FederationMetadataCheck => {
     const differences = Object.keys(used)
-      .filter((key) => used[key] !== undefined)
+      .filter((key) => used[key] !== undefined && !SIGNED_METADATA_CLAIMS.includes(key))
       .filter((key) => metadata === undefined || canonical(used[key]) !== canonical(metadata[key]))
       .sort()
     return { matches: differences.length === 0, differences, policy }

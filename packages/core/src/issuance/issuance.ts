@@ -49,6 +49,7 @@ import { issuerAnchorFindings } from './issuer-x509.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { advertisingGrant, credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 import { keepReport, type ReceiptVerification, toReport } from './receipt.js'
+import { createSignedMetadataVerifier } from './signed-metadata.js'
 
 export interface ReceivePreAuthorizedOptions {
   txCode?: string
@@ -582,6 +583,7 @@ export function createIssuance(
             const assessment = await assessIssuer(offerUri, {
               fetch: agent.config.agentDependencies.fetch,
               allowInsecureHttp: agent.config.allowInsecureHttpUrls,
+              verifySignedMetadata: createSignedMetadataVerifier(agent.context, { anchors: issuerAnchors }),
             })
             const findings = recorder.report(...assessment.findings)
             try {
