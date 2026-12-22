@@ -1,6 +1,6 @@
 # Web wallet
 
-`@medusa-wallet/web` (`packages/web`) is a client-only web frontend for medusa: Svelte 5, Vite and TypeScript, built into a static site. There is no backend. The wallet runs in the page through `@medusa-wallet/core` and `@medusa-wallet/browser`, and keeps its data in the browser's IndexedDB.
+`@medusa-wallet/web` (`packages/web`) is a client-only web frontend for medusa: Svelte 5, Vite and TypeScript, built into a static site. There is no backend; the Docker image also serves one public file it makes itself, the deployment's key attester ([deploy-coolify.md](deploy-coolify.md#the-deployments-key-attester)). The wallet runs in the page through `@medusa-wallet/core` and `@medusa-wallet/browser`, and keeps its data in the browser's IndexedDB.
 
 ## Run and build
 
