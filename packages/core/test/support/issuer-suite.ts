@@ -14,6 +14,7 @@ import {
   type ProofType,
   type ResolvedOffer,
   type Wallet,
+  type WalletOptions,
 } from '../../src/index.js'
 import {
   captureWalletUrl,
@@ -65,7 +66,7 @@ export const attestationCases = cases.filter(
 )
 
 /** Opens a fresh Node.js wallet in its own temporary directory before each test of the enclosing describe. */
-export function useNodeWallet(): () => Wallet {
+export function useNodeWallet(options: Pick<WalletOptions, 'walletProviderUrl'> = {}): () => Wallet {
   let dir: string
   let wallet: Wallet
 
@@ -75,6 +76,7 @@ export function useNodeWallet(): () => Wallet {
       platform: nodePlatform({ path: join(dir, 'wallet.db') }),
       allowInsecureHttp,
       federationTrustAnchors: DEFAULT_FEDERATION_TRUST_ANCHORS,
+      ...options,
     })
   })
   afterEach(async () => {

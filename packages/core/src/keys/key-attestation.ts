@@ -1,5 +1,8 @@
-import { type AgentContext, JwsService, JwtPayload, Kms, X509KeyUsage } from '@credo-ts/core'
+import { type AgentContext, JwsService, JwtPayload, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
+import { decodeJws } from '../federation/jws.js'
+import type { AttestHolderKey, ProofType } from './holder-binding.js'
+import { requestKeyAttestation, type WalletProviderOptions } from './wallet-provider.js'
 
 /**
  * The wallet's test key attester (OpenID4VCI 1.0 key attestations): a P-256 key with a self-signed
@@ -71,4 +74,68 @@ export async function createKeyAttestation(
     }),
     protectedHeaderOptions: { alg: 'ES256', typ: 'key-attestation+jwt', x5c: [attester.certificate] },
   })
+}
+
+/** A key attestation the wallet sent, or was about to send, to an issuer: who signed it and what it claims. */
+export interface KeyAttestationLog {
+  credentialConfigurationId: string
+  /** The proof it goes in: the `key_attestation` header of a `jwt` proof, or the `attestation` proof itself. */
+  proofType: ProofType
+  /** `medusa`, the wallet's own self-signed test attester, or `wallet_provider`, the one at `url`. */
+  attester: { type: 'medusa' } | { type: 'wallet_provider'; url: string }
+  /** The subject of the certificate it is signed with (the `x5c` leaf), when it carries a readable one. */
+  signedBy?: string
+  /** What the attester claims of the key's storage and of the user's authentication (ISO 18045 levels, or others). */
+  keyStorage?: string[]
+  userAuthentication?: string[]
+}
+
+/** `value` when it is an array of strings, as Appendix D.1 has both claims; undefined for anything else. */
+const strings = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? value : undefined
+
+function signerSubject(x5c: unknown): string | undefined {
+  try {
+    return X509Certificate.fromEncodedCertificate(String((x5c as unknown[])[0])).subject
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * What attests the wallet's holder keys: the wallet provider when there is one, else medusa's own attester, never one
+ * in place of the other. `log` hears of each attestation obtained.
+ */
+export function createKeyAttestations(
+  agent: MedusaAgent,
+  walletProvider: WalletProviderOptions | undefined,
+): (log: (attestation: KeyAttestationLog) => void) => AttestHolderKey {
+  // Loaded once per wallet session; the binding runs per credential configuration.
+  let own: Promise<KeyAttester> | undefined
+  const attester = () => {
+    own ??= loadKeyAttester(agent).catch((error: unknown) => {
+      own = undefined
+      throw error
+    })
+    return own
+  }
+  return (log) =>
+    async (agentContext, holderKey, { credentialConfigurationId, proofType, nonce }) => {
+      const attestation = walletProvider
+        ? await requestKeyAttestation(walletProvider, { holderKey, nonce })
+        : await createKeyAttestation(agentContext, await attester(), holderKey, nonce)
+      const { header, payload } = decodeJws(attestation)
+      const signedBy = signerSubject(header.x5c)
+      const keyStorage = strings(payload.key_storage)
+      const userAuthentication = strings(payload.user_authentication)
+      log({
+        credentialConfigurationId,
+        proofType,
+        attester: walletProvider ? { type: 'wallet_provider', url: walletProvider.url } : { type: 'medusa' },
+        ...(signedBy !== undefined && { signedBy }),
+        ...(keyStorage && { keyStorage }),
+        ...(userAuthentication && { userAuthentication }),
+      })
+      return attestation
+    }
 }

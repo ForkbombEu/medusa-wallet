@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAgent, type MedusaAgent } from '../src/agent.js'
 import { IssuanceError } from '../src/index.js'
 import { p256JwkBinding } from '../src/keys/holder-binding.js'
-import { loadKeyAttester } from '../src/keys/key-attestation.js'
+import { createKeyAttestations, loadKeyAttester } from '../src/keys/key-attestation.js'
 
 const decodePart = (part: string | undefined) => JSON.parse(Buffer.from(part ?? '', 'base64url').toString('utf8'))
 
@@ -21,6 +21,9 @@ describe('key attestation', () => {
     await opened.initialize()
     return opened
   }
+
+  // medusa's own attester, as a wallet without a wallet provider uses it.
+  const ownAttester = () => createKeyAttestations(agent, undefined)(() => undefined)
 
   // Just enough of Credo's binding options for medusa's resolver: the jwt proof type alone, unless `proofTypes` says.
   function bindingOptions(
@@ -66,14 +69,14 @@ describe('key attestation', () => {
   })
 
   it('binds a plain jwk when the issuer does not require key attestation', async () => {
-    const binding = await p256JwkBinding(() => loadKeyAttester(agent))(bindingOptions())
+    const binding = await p256JwkBinding(ownAttester())(bindingOptions())
 
     expect(binding).toMatchObject({ method: 'jwk' })
   })
 
   it('attests the holder key when the issuer requires key attestation, even with no level', async () => {
     const attester = await loadKeyAttester(agent)
-    const binding = await p256JwkBinding(async () => attester)(bindingOptions({}))
+    const binding = await p256JwkBinding(ownAttester())(bindingOptions({}))
 
     expect(binding.method).toBe('attestation')
     const jwt = binding.method === 'attestation' ? binding.keyAttestationJwt : ''
@@ -100,16 +103,14 @@ describe('key attestation', () => {
   })
 
   it('leaves the nonce out of the attestation of a jwt proof, so Credo sends the jwt proof type', async () => {
-    const binding = await p256JwkBinding(() => loadKeyAttester(agent))(
-      bindingOptions({}, { jwt: true, attestation: true }),
-    )
+    const binding = await p256JwkBinding(ownAttester())(bindingOptions({}, { jwt: true, attestation: true }))
 
     expect((await attestationClaims(binding)).nonce).toBeUndefined()
   })
 
   it('puts the c_nonce in the attestation when the attestation proof type is asked for', async () => {
     const binding = await p256JwkBinding(
-      () => loadKeyAttester(agent),
+      ownAttester(),
       'attestation',
     )(bindingOptions(undefined, { jwt: true, attestation: true }))
 
@@ -121,7 +122,7 @@ describe('key attestation', () => {
   })
 
   it('sends the attestation proof type to a configuration that offers only that', async () => {
-    const binding = await p256JwkBinding(() => loadKeyAttester(agent))(bindingOptions(undefined, { attestation: true }))
+    const binding = await p256JwkBinding(ownAttester())(bindingOptions(undefined, { attestation: true }))
 
     expect((await attestationClaims(binding)).nonce).toBe('c-nonce-1')
   })
@@ -129,7 +130,7 @@ describe('key attestation', () => {
   it('refuses an attestation proof with no c_nonce to put in it, rather than letting Credo send a jwt proof', async () => {
     const options = { ...bindingOptions(undefined, { jwt: true, attestation: true }), cNonce: undefined }
     const binding = p256JwkBinding(
-      () => loadKeyAttester(agent),
+      ownAttester(),
       'attestation',
     )(options as unknown as OpenId4VciCredentialBindingOptions)
 
@@ -137,7 +138,7 @@ describe('key attestation', () => {
   })
 
   it('refuses a proof type the configuration does not offer', async () => {
-    const binding = p256JwkBinding(() => loadKeyAttester(agent), 'attestation')(bindingOptions())
+    const binding = p256JwkBinding(ownAttester(), 'attestation')(bindingOptions())
 
     await expect(binding).rejects.toThrow(IssuanceError)
     await expect(binding).rejects.toThrow('pid does not offer the attestation proof type')

@@ -47,7 +47,7 @@ curl -s "$CAPTURE_WALLET_URL/sessions/<session_id>/events"   # what medusa sent
 | `eu-pid-device-bound` (default) | `jwt` + key attestation, or `attestation` | Needs key attestation; medusa sends `jwt` + `key_attestation`, or `attestation` when asked |
 | `attestbook-experimental`       | `jwt` + key attestation, or `attestation` | Experimental; the hosted instance lists no configurations for it (2026-11-27)              |
 
-Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous pre-authorized token requests are accepted. The service trusts the last certificate in an attestation's `x5c` chain, so self-signed test attesters work. medusa's key attester is one: a P-256 key with a self-signed certificate, created once per wallet (`packages/core/src/keys/key-attestation.ts`). capture-wallet records `checks.key_attestation_verified: true` for it.
+Wallet attestation client auth (`attest_jwt_client_auth`) is optional; anonymous pre-authorized token requests are accepted. The service trusts the last certificate in an attestation's `x5c` chain, so self-signed test attesters work. medusa's key attester is one: a P-256 key with a self-signed certificate, created once per wallet (`packages/core/src/keys/key-attestation.ts`). capture-wallet records `checks.key_attestation_verified: true` for it, and for the attestations of the EUDI reference wallet provider (`https://wallet-provider.eudiw.dev/key-attestation/jwk-set`, an `x5c` of one leaf, `Wallet Provider PRD 01`), in both proof types. `issuers-wallet-provider.e2e.test.ts` is the one core e2e file that depends on that provider; the others use medusa's own attester.
 
 With the `attestation` proof type (core `proofType: 'attestation'`, CLI `--proof-type attestation`, the web wallet's **Advanced** panel) medusa sends the key attestation alone in `proofs.attestation`, its `nonce` the `c_nonce` from the nonce endpoint. capture-wallet's session (`GET /sessions/<id>`) then records `checks.proof_attestation_present: true`, `proof_jwt_present: false`, `key_attestation_verified: true` and `nonce_verified: true`; with `evidence_mode: "full"`, `raw.credential_request_proofs.attestation` holds the attestation as received.
 
@@ -143,6 +143,7 @@ The suite is split into files so Vitest runs them in parallel, one process each 
 | `issuers-pre-authorized-code.e2e.test.ts`    | per-issuer combinations over `pre_authorized_code`; guards: runnable cases, federation members |
 | `issuers-authorization-code.e2e.test.ts`     | per-issuer combinations over `authorization_code`                                              |
 | `issuers-attestation-proof-type.e2e.test.ts` | attestation proof type                                                                         |
+| `issuers-wallet-provider.e2e.test.ts`        | keys attested by the EUDI wallet provider, `jwt` and `attestation` proofs                      |
 | `issuers-session-options-sd-jwt.e2e.test.ts` | session options on the SD-JWT VC representative                                                |
 | `issuers-session-options-mdoc.e2e.test.ts`   | session options on the mdoc representative                                                     |
 | `issuers-browser-platform.e2e.test.ts`       | browser platform: receive, delete with notification, encrypted                                 |
