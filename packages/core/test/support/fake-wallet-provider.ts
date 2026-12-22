@@ -11,7 +11,7 @@ export interface AttestationRequest {
 
 /**
  * A `key-attestation+jwt` as the EUDI wallet provider answers it, for the keys and nonce it was sent. Its signature is
- * made up: the wallet leaves verifying it to the issuer.
+ * made up, and it has no x5c: the wallet reports both, and sends it all the same.
  */
 export function attest(
   { jwkSet, nonce }: AttestationRequest,

@@ -104,20 +104,35 @@ function publicJwk(jwk: FederationJwk, verifier: Verifier): PublicKeyJwk {
   return { kty: 'RSA', n: String(jwk.n), e: String(jwk.e) }
 }
 
+function verifierOf({ header: { alg } }: DecodedJws): Verifier {
+  const verifier = typeof alg === 'string' ? VERIFIERS[alg] : undefined
+  if (!verifier) throw new Error(`unsupported signature algorithm ${String(alg)}`)
+  return verifier
+}
+
+/**
+ * Whether the signature of `jws` verifies with `jwk`. Throws, with the reason, when that cannot be told: an algorithm
+ * medusa does not support, or a key that does not fit it or cannot be read.
+ */
+export async function verifyWithKey(jws: DecodedJws, jwk: Record<string, unknown>): Promise<boolean> {
+  const verifier = verifierOf(jws)
+  const imported = publicJwk(jwk as FederationJwk, verifier)
+  const key = await crypto.subtle.importKey('jwk', imported, verifier.importParams, false, ['verify'])
+  return crypto.subtle.verify(verifier.verifyParams, key, jws.signature, jws.signingInput)
+}
+
 /**
  * Verifies `jws` with the key of `keys` its header names by `kid`. Throws, with the reason, when the algorithm is not
  * supported, no key has that `kid`, the key does not fit the algorithm, or the signature does not verify.
  */
 export async function verifyJws(jws: DecodedJws, keys: readonly FederationJwk[]): Promise<void> {
   const { alg, kid } = jws.header
-  const verifier = typeof alg === 'string' ? VERIFIERS[alg] : undefined
-  if (!verifier) throw new Error(`unsupported signature algorithm ${String(alg)}`)
+  verifierOf(jws)
   if (typeof kid !== 'string') throw new Error('the statement names no kid')
   const jwk = keys.find((candidate) => candidate.kid === kid)
   if (!jwk) throw new Error(`no key with kid ${kid}`)
   if (typeof jwk.alg === 'string' && jwk.alg !== alg) throw new Error(`key ${kid} is for ${jwk.alg}, not ${alg}`)
-  const key = await crypto.subtle.importKey('jwk', publicJwk(jwk, verifier), verifier.importParams, false, ['verify'])
-  if (!(await crypto.subtle.verify(verifier.verifyParams, key, jws.signature, jws.signingInput))) {
+  if (!(await verifyWithKey(jws, jwk))) {
     throw new Error(`the signature by key ${kid} does not verify`)
   }
 }

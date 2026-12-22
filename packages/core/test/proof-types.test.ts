@@ -47,11 +47,11 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
   let credentialRequests: CredentialRequestBody[]
 
   // An issuer whose configuration offers `proofTypes`, each requiring key attestations, and issues to the proven key.
-  function offering(proofTypes: string[]) {
+  function offering(proofTypes: string[], required: Record<string, string[]> = {}) {
     const supported = Object.fromEntries(
       proofTypes.map((type) => [
         type,
-        { proof_signing_alg_values_supported: ['ES256'], key_attestations_required: {} },
+        { proof_signing_alg_values_supported: ['ES256'], key_attestations_required: required },
       ]),
     )
     const metadataUrl = `${FAKE_ISSUER}/.well-known/openid-credential-issuer`
@@ -263,6 +263,83 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       expect(exchange?.status).toBe('failed')
       expect(exchange?.keyAttestations).toBeUndefined()
     })
+  })
+
+  describe('with a wallet provider whose attestation is wrong', () => {
+    beforeEach(async () => {
+      await wallet.close()
+      await rm(dir, { recursive: true, force: true })
+      // Strict everywhere: what a provider does wrong is no reason to refuse the issuer.
+      wallet = await openWallet({
+        platform: platformFor(issuer, dir),
+        walletProviderUrl: FAKE_WALLET_PROVIDER,
+        strict: { enabled: true, areas: ['issuance'] },
+      })
+    })
+    const codes = async () =>
+      (await wallet.exchanges.list())[0]?.findings
+        .filter(({ code }) => code.startsWith('vci.key_attestation.'))
+        .map(({ code, severity, step }) => `${severity} ${step} ${code.slice('vci.key_attestation.'.length)}`)
+    const x5c = ['bm90IGEgY2VydGlmaWNhdGU=']
+
+    it.each(['jwt', 'attestation'] as const)('sends it in the %s proof and reports it', async (proofType) => {
+      offering(['jwt', 'attestation'], { key_storage: ['iso_18045_basic'] })
+      addWalletProvider(issuer, (request) => Response.json({ keyAttestation: attest(request, { header: { x5c } }) }))
+
+      await wallet.issuance.receivePreAuthorized(await resolve(), { proofType })
+
+      expect(credentialRequests).toHaveLength(1)
+      expect((await wallet.exchanges.list())[0]?.status).toBe('succeeded')
+      expect(await codes()).toEqual([
+        'warning issuance x5c_invalid',
+        'warning issuance signature_unverified',
+        'warning issuance key_storage_not_accepted',
+      ])
+    })
+
+    // The first fails for the wrong key; the rest because the OpenID4VCI library refuses to send them.
+    it.each<[string, Parameters<typeof attest>[1], string, string]>([
+      [
+        'another key',
+        { payload: { attested_keys: [{ kty: 'EC' }] } },
+        'it attests another key',
+        'signature_unverified',
+      ],
+      ['no iat', { payload: { iat: undefined } }, 'it has no iat', 'iat_missing'],
+      ['alg none', { header: { alg: 'none' } }, 'it is not signed', 'alg_invalid'],
+      ['an x5c of numbers', { header: { x5c: [1] } }, 'its x5c is not an array of strings', 'x5c_invalid'],
+      ['jwk and kid', { header: { jwk: { kty: 'EC' }, kid: '1' } }, 'its header has both jwk and kid', 'x5c_missing'],
+      ['no level', { payload: { key_storage: [] } }, 'its key_storage is not a non-empty array', 'claim_malformed'],
+      ['no URL', { payload: { certification: 'x' } }, 'its certification is not a URL', 'claim_malformed'],
+      ['status text', { payload: { status: 'ok' } }, 'its status is not an object', 'claim_malformed'],
+    ])('reports what is wrong with one it cannot send: %s', async (_name, changes, reason, code) => {
+      offering(['jwt'])
+      addWalletProvider(issuer, (request) => Response.json({ keyAttestation: attest(request, changes) }))
+
+      await expect(wallet.issuance.receivePreAuthorized(await resolve())).rejects.toThrow(reason)
+
+      expect(credentialRequests).toEqual([])
+      expect(await codes()).toContain(`warning issuance ${code}`)
+    })
+  })
+
+  it("reports the levels medusa's own attester claims when the issuer accepts others", async () => {
+    offering(['jwt'], { key_storage: ['iso_18045_high'], user_authentication: ['iso_18045_moderate'] })
+
+    await wallet.issuance.receivePreAuthorized(await resolve())
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.findings.filter(({ code }) => code.startsWith('vci.key_attestation.'))).toEqual([
+      {
+        code: 'vci.key_attestation.key_storage_not_accepted',
+        severity: 'warning',
+        message:
+          "medusa's own key attestation claims key_storage iso_18045_moderate, and the issuer accepts only iso_18045_high",
+        spec: 'OpenID4VCI 1.0 §12.2.4',
+        step: 'issuance',
+        area: 'issuance',
+      },
+    ])
   })
 
   it('does not open with a wallet provider that is not https, unless insecure http is allowed', async () => {

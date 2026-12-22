@@ -1,6 +1,8 @@
 import { type AgentContext, JwsService, JwtPayload, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
 import { decodeJws } from '../federation/jws.js'
+import type { Finding } from '../findings.js'
+import { levelFindings, type ProofTypeMetadata, providerAttestationFindings } from './attestation-findings.js'
 import type { AttestHolderKey, ProofType } from './holder-binding.js'
 import { requestKeyAttestation, type WalletProviderOptions } from './wallet-provider.js'
 
@@ -90,6 +92,16 @@ export interface KeyAttestationLog {
   userAuthentication?: string[]
 }
 
+/** What the attestations of one issuance are told to, and what they need to know of the issuer. */
+export interface KeyAttestationListener {
+  /** Hears of each attestation obtained. */
+  log: (attestation: KeyAttestationLog) => void
+  /** Hears of what is wrong with each, one refused included. */
+  report: (...findings: Finding[]) => void
+  /** The issuer's metadata for a proof type of a configuration; undefined when it has none. */
+  metadataOf: (credentialConfigurationId: string, proofType: ProofType) => ProofTypeMetadata | undefined
+}
+
 /** `value` when it is an array of strings, as Appendix D.1 has both claims; undefined for anything else. */
 const strings = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? value : undefined
@@ -104,12 +116,12 @@ function signerSubject(x5c: unknown): string | undefined {
 
 /**
  * What attests the wallet's holder keys: the wallet provider when there is one, else medusa's own attester, never one
- * in place of the other. `log` hears of each attestation obtained.
+ * in place of the other.
  */
 export function createKeyAttestations(
   agent: MedusaAgent,
   walletProvider: WalletProviderOptions | undefined,
-): (log: (attestation: KeyAttestationLog) => void) => AttestHolderKey {
+): (listener: KeyAttestationListener) => AttestHolderKey {
   // Loaded once per wallet session; the binding runs per credential configuration.
   let own: Promise<KeyAttester> | undefined
   const attester = () => {
@@ -119,12 +131,23 @@ export function createKeyAttestations(
     })
     return own
   }
-  return (log) =>
+  return ({ log, report, metadataOf }) =>
     async (agentContext, holderKey, { credentialConfigurationId, proofType, nonce }) => {
+      const metadata = metadataOf(credentialConfigurationId, proofType)
       const attestation = walletProvider
-        ? await requestKeyAttestation(walletProvider, { holderKey, nonce })
+        ? await requestKeyAttestation(walletProvider, {
+            holderKey,
+            nonce,
+            inspect: async (answer) =>
+              report(...(await providerAttestationFindings(agent, walletProvider.url, answer, metadata))),
+          })
         : await createKeyAttestation(agentContext, await attester(), holderKey, nonce)
-      const { header, payload } = decodeJws(attestation)
+      const decoded = decodeJws(attestation)
+      const { header, payload } = decoded
+      // medusa's own is known to be self-signed; only the levels it claims can explain a refusal.
+      if (!walletProvider) {
+        report(...levelFindings("medusa's own key attestation", decoded, metadata?.key_attestations_required))
+      }
       const signedBy = signerSubject(header.x5c)
       const keyStorage = strings(payload.key_storage)
       const userAuthentication = strings(payload.user_authentication)
