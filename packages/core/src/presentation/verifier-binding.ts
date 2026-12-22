@@ -19,7 +19,6 @@ const SIGNATURE_SPEC = 'RFC 9101 §6.2'
 export const UNAUTHENTICATED = new Set([
   `${PREFIX}.signature_invalid`,
   `${PREFIX}.client_id_mismatch`,
-  `${PREFIX}.federation_kid_missing`,
   `${PREFIX}.federation_key_missing`,
   `${PREFIX}.x5c_missing`,
   `${PREFIX}.x5c_leaf_unreadable`,

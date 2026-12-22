@@ -465,6 +465,8 @@ export class FakeVerifier {
     responseMode?: 'dc_api' | 'dc_api.jwt'
     /** Parameters added to, or replacing, the generated ones; `undefined` removes one. */
     parameters?: Record<string, unknown>
+    /** JOSE header parameters added to, or replacing, those of a signed request; `undefined` removes one. */
+    header?: Record<string, unknown>
   }): Promise<{ protocol: string; data: Record<string, unknown>; payload: Record<string, unknown> }> {
     const encrypted = options.responseMode === 'dc_api.jwt'
     const prefix = options.clientIdPrefix ?? 'x509_hash'
@@ -487,11 +489,12 @@ export class FakeVerifier {
       ...options.parameters,
     })
     if (!options.signed) return { protocol: 'openid4vp-v1-unsigned', data: payload, payload }
-    const header = {
+    const header = defined({
       alg: 'ES256',
       typ: 'oauth-authz-req+jwt',
       ...(prefix === 'decentralized_identifier' ? { kid: `${this.did}#0` } : { x5c: [this.certificateBase64] }),
-    }
+      ...options.header,
+    })
     return { protocol: 'openid4vp-v1-signed', data: { request: await this.sign(header, payload) }, payload }
   }
 

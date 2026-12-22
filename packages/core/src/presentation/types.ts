@@ -163,8 +163,8 @@ export interface PresentationRequestSigner {
  *   fetched.
  * - `invalid`: the request does not authenticate its verifier, or the chain is broken: a Request Object signature
  *   that does not verify, or an `x509_*` one without `x5c` or with an unreadable leaf, a client id its signer does not
- *   match, a Verifier Attestation missing, unreadable, without
- *   `cnf` or whose signature does not verify, a federation `kid` missing or not listed, a certificate not signed by
+ *   match, a Verifier Attestation missing, unreadable, without `cnf` or whose signature does not verify, a federation
+ *   `kid` not listed (or no key of the metadata verifying a Request Object without one), a certificate not signed by
  *   the next, one expired or not yet valid, an invalid federation statement.
  */
 export type VerifierTrust =

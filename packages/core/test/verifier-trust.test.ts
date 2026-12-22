@@ -801,6 +801,85 @@ describe('verifier trust', () => {
       expect(refused).toMatchObject({ name: 'StrictModeError', errorCode: 'invalid_request' })
     })
 
+    // Two keys in its metadata, so OpenID Connect Core 1.0 §10.1 requires a kid: medusa tries each key all the same.
+    it('verifies a Request Object that names no kid with the keys of its federation metadata, with an error, refused in strict mode', async () => {
+      await anchored()
+      const request = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: undefined } })
+      expect(request.findings).toContainEqual(
+        expect.objectContaining({
+          code: 'trust.verifier.federation_kid_missing',
+          severity: 'error',
+          area: 'trust',
+          spec: 'OpenID Connect Core 1.0 §10.1, OpenID Federation 1.0 §12.1.1, OpenID4VP 1.0 §5.9.3',
+        }),
+      )
+      expect(request.verifier).toMatchObject({
+        signer: { method: 'federation', entityId: FAKE_VERIFIER, kid: 'verifier-sig', thumbprint: expect.any(String) },
+        trust: { status: 'trusted', anchor: ANCHOR },
+      })
+      expect(request.raw.client_metadata).toEqual(verifier.federationMetadata())
+      await expect((wallet as Wallet).presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      await open({
+        federationTrustAnchors: [{ entityId: ANCHOR, jwks: { keys: [anchor.jwk] } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const refused = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: undefined } }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(refused).toMatchObject({
+        name: 'StrictModeError',
+        errorCode: 'invalid_request',
+        findings: [expect.objectContaining({ code: 'trust.verifier.federation_kid_missing' })],
+      })
+    })
+
+    // One key: no text requires a kid, so a warning, which strict mode answers.
+    it('reports a Request Object without kid as a warning when its federation metadata lists one key', async () => {
+      federation.configuration(entity, [anchor], {
+        metadata: {
+          openid_credential_verifier: {
+            ...verifier.federationMetadata(),
+            jwks: { keys: [verifier.signingPublicJwk] },
+          },
+        },
+      })
+      await open({
+        federationTrustAnchors: [{ entityId: ANCHOR, jwks: { keys: [anchor.jwk] } }],
+        strict: { enabled: true, areas: ['trust'] },
+      })
+      const request = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: undefined } })
+      expect(trustFindings(request)).toContainEqual({
+        code: 'trust.verifier.federation_kid_missing',
+        severity: 'warning',
+      })
+      expect(request.verifier.trust.status).toBe('trusted')
+    })
+
+    it('reports a Request Object without kid that no key of its federation metadata verifies', async () => {
+      federation.configuration(entity, [anchor], {
+        metadata: {
+          openid_credential_verifier: {
+            ...verifier.federationMetadata(),
+            jwks: { keys: [verifier.encryptionPublicJwk] },
+          },
+        },
+      })
+      await anchored()
+      const request = await resolve({ clientIdPrefix: 'openid_federation', header: { kid: undefined } })
+      expect(trustFindings(request)).toEqual(
+        expect.arrayContaining([
+          { code: 'trust.verifier.federation_kid_missing', severity: 'warning' },
+          { code: 'trust.verifier.signature_invalid', severity: 'error' },
+        ]),
+      )
+      expect(request.verifier.trust).toMatchObject({
+        status: 'invalid',
+        reason: expect.stringContaining('signed by none of the 1 key'),
+      })
+      expect(request.verifier.signer?.kid).toBeUndefined()
+    })
+
     it('reports a Request Object the key its kid names does not verify, refused in strict mode as invalid_request_object', async () => {
       // The metadata lists the encryption key under the signing kid: the Request Object does not verify with it.
       const encryption = { ...verifier.encryptionPublicJwk, kid: 'verifier-sig' }

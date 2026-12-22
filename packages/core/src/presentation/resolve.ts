@@ -30,7 +30,11 @@ import {
   x509SanDnsBinding,
 } from './verifier-binding.js'
 import { applyTrustedClientIds } from './verifier-client-id.js'
-import { checkFederatedRequest, type VerifierFederationOptions } from './verifier-federation.js'
+import {
+  checkFederatedRequest,
+  type FederatedRequestCheck,
+  type VerifierFederationOptions,
+} from './verifier-federation.js'
 import { checkX509Chain, trustFinding } from './verifier-x509.js'
 import { verifyWithJwk } from './verify-jws.js'
 
@@ -51,9 +55,10 @@ import { verifyWithJwk } from './verify-jws.js'
  *   `parseTransactionData`), whose failures fail the resolution.
  * - What authenticates the verifier is checked by medusa and reported, never refused: the signature, with the key the
  *   prefix names (an `x5c` leaf, `verifier-x509.ts` checking its chain apart; a Verifier Attestation's `cnf` key,
- *   `verifier-attestation.ts`; the federation key its `kid` names, `verifier-federation.ts`; a DID through Credo's
- *   callback), and the client id binding (`verifier-binding.ts`). Each failure is an `error` finding of area `trust`,
- *   and makes `verifier.trust` `invalid`; a pre-registered verifier, which medusa knows none of, is one too
+ *   `verifier-attestation.ts`; the federation key its `kid` names, `verifier-federation.ts`, or without a `kid`, which
+ *   the library would refuse and medusa reports, the key of the federation's metadata that verifies it; a DID through
+ *   Credo's callback), and the client id binding (`verifier-binding.ts`). Each failure is an `error` finding of area
+ *   `trust`, and makes `verifier.trust` `invalid`; a pre-registered verifier, which medusa knows none of, is one too
  *   (`trust.verifier.pre_registered_unknown`). Strict mode for `trust` refuses them (`presentation.ts`).
  * - What a prefix requires of the request's form is reported too, as a finding of area `trust`, where the request can
  *   still be answered: an `x509_*` request without `x5c` or whose `x5c` leaf cannot be read (`error`s,
@@ -280,6 +285,17 @@ async function headerSigner(
   return { method: 'jwk', alg: String(requestObject.header.alg), thumbprint: thumbprint(jwk) }
 }
 
+/** Who signed an `openid_federation` Request Object, as checkFederatedRequest read it. */
+export function federationSigner(result: FederatedRequestCheck, alg: string): PresentationRequestSigner {
+  return {
+    method: 'federation',
+    alg,
+    entityId: result.entityId,
+    ...(result.kid !== undefined && { kid: result.kid }),
+    ...(result.publicJwk && { thumbprint: thumbprint(result.publicJwk) }),
+  }
+}
+
 interface VerifierCheckOptions {
   prefix: VerifierClientIdPrefix
   /** The client id without its prefix. */
@@ -399,13 +415,7 @@ async function checkVerifier(
     return {
       trust: result.trust,
       findings: result.findings,
-      signer: {
-        method: 'federation',
-        alg,
-        entityId: result.entityId,
-        ...(result.kid !== undefined && { kid: result.kid }),
-        ...(result.publicJwk && { thumbprint: thumbprint(result.publicJwk) }),
-      },
+      signer: federationSigner(result, alg),
       ...(result.clientMetadata && { clientMetadata: result.clientMetadata }),
     }
   }
