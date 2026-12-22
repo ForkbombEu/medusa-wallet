@@ -16,9 +16,11 @@ import {
 import type { MedusaAgent } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
+import { requestParameters } from './request-errors.js'
 import { checkRequestObject, type RequestObject, readRequestObject } from './request-object.js'
 import { signerCertificate } from './trust.js'
 import type { PresentationRequestSigner, VerifierClientIdPrefix, VerifierTrust } from './types.js'
+import { readableParameters, readableUri, responseTypeFindings } from './unsupported.js'
 import { checkAttestedRequest } from './verifier-attestation.js'
 import type { VerifierAttesterJwk } from './verifier-attesters.js'
 import {
@@ -52,7 +54,9 @@ import { verifyWithJwk } from './verify-jws.js'
  *   resolved under the Request Object's own `client_id`.
  * - The payload is parsed and validated by the library (`parseOpenid4vpAuthorizationRequest`,
  *   `validateOpenid4vpAuthorizationRequestPayload`, `parseAuthorizationRequestVersion`, `getOpenid4vpClientId`,
- *   `parseTransactionData`), whose failures fail the resolution.
+ *   `parseTransactionData`), whose failures fail the resolution. A `response_type` other than `vp_token`, which its
+ *   schemas refuse outright, is reported first (`vp.request.response_type_unsupported`) and read as `vp_token`, so the
+ *   rest of the request is still checked; the caller then refuses it (`responseTypeRefusal`).
  * - What authenticates the verifier is checked by medusa and reported, never refused: the signature, with the key the
  *   prefix names (an `x5c` leaf, `verifier-x509.ts` checking its chain apart; a Verifier Attestation's `cnf` key,
  *   `verifier-attestation.ts`; the federation key its `kid` names, `verifier-federation.ts`, or without a `kid`, which
@@ -286,7 +290,7 @@ async function headerSigner(
 }
 
 /** Who signed an `openid_federation` Request Object, as checkFederatedRequest read it. */
-export function federationSigner(result: FederatedRequestCheck, alg: string): PresentationRequestSigner {
+function federationSigner(result: FederatedRequestCheck, alg: string): PresentationRequestSigner {
   return {
     method: 'federation',
     alg,
@@ -309,7 +313,7 @@ interface VerifierCheckOptions {
  * What authenticates the verifier, under its client id prefix: the Request Object's signature, the client id binding,
  * and the trust in its signer. Reports, never refuses, except what the prefix requires of the request's form.
  */
-async function checkVerifier(
+export async function checkVerifier(
   agentContext: AgentContext,
   callbacks: Callbacks,
   { prefix, identifier, payload, requestObject, trust: { anchors, attesters, federation } }: VerifierCheckOptions,
@@ -451,6 +455,13 @@ async function checkVerifier(
   return { trust: chain.trust, findings, signer }
 }
 
+/** `check`, its verifier `invalid` when a signature or a binding fails: it is unauthenticated, whoever vouches for it. */
+export function authenticated(check: VerifierCheck): VerifierCheck {
+  const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
+  if (!failed) return check
+  return { ...check, trust: { status: 'invalid', reason: failed.message, checkedAt: check.trust.checkedAt } }
+}
+
 export async function resolveAuthorizationRequest(
   agentContext: AgentContext,
   uri: string,
@@ -460,19 +471,21 @@ export async function resolveAuthorizationRequest(
 ): Promise<ResolvedAuthorizationRequest> {
   const callbacks = getOid4vcCallbacks(agentContext, { isVerifyOpenId4VpAuthorizationRequest: true })
   const client = new Openid4vpClient({ callbacks })
-  const parameters = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: uri }).params as Record<
-    string,
-    unknown
-  >
+  // Of a request by value or by reference, only the Request Object's response_type counts (RFC 9101 §5).
+  const uriParameters = requestParameters(uri)
+  const plain = !uriParameters.has('request') && !uriParameters.has('request_uri')
+  const parameters = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: plain ? readableUri(uri) : uri })
+    .params as Record<string, unknown>
   const requestObject =
     'request' in parameters || 'request_uri' in parameters
       ? await readRequestObject(agentContext.config.agentDependencies.fetch, parameters)
       : undefined
+  const responseType = requestObject ? requestObject.payload.response_type : uriParameters.get('response_type')
+  const responseTypeFound = responseTypeFindings(responseType)
+  found.push(...responseTypeFound)
   const parsed = requestObject
-    ? (client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: requestObject.payload }).params as Record<
-        string,
-        unknown
-      >)
+    ? (client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: readableParameters(requestObject.payload) })
+        .params as Record<string, unknown>)
     : parameters
   const typed = parsed as Parameters<typeof validateOpenid4vpAuthorizationRequestPayload>[0]['params']
   if (isOpenid4vpAuthorizationRequestDcApi(typed) || isOpenid4vpAuthorizationRequestIae(typed)) {
@@ -511,15 +524,10 @@ export async function resolveAuthorizationRequest(
   found.push(...checked.findings)
   const check: VerifierCheck = {
     ...checked,
-    findings: [...requestObjectFindings, ...originFindings, ...checked.findings],
+    findings: [...responseTypeFound, ...requestObjectFindings, ...originFindings, ...checked.findings],
   }
-  // A signature or a binding that fails leaves the verifier unauthenticated, whatever vouches for its signer.
-  const failed = check.findings.find(({ code }) => UNAUTHENTICATED.has(code))
-  const authenticated: VerifierCheck = failed
-    ? { ...check, trust: { status: 'invalid', reason: failed.message, checkedAt: check.trust.checkedAt } }
-    : check
   const verifier = applyTrustedClientIds(
-    authenticated,
+    authenticated(check),
     clientId.effectiveClientId,
     requestObject !== undefined,
     trustOptions.trustedClientIds,
@@ -554,11 +562,12 @@ export async function resolveAuthorizationRequest(
   }
 
   // §5.9.3: for openid_federation the federation's metadata, never the request's, even when it gives none.
-  const { client_metadata: _ignored, ...withoutMetadata } = parsed
+  const sent: Record<string, unknown> = { ...parsed, response_type: responseType }
+  const { client_metadata: _ignored, ...withoutMetadata } = sent
   const authorizationRequestPayload =
     prefix === 'openid_federation'
       ? { ...withoutMetadata, ...(verifier.clientMetadata && { client_metadata: verifier.clientMetadata }) }
-      : parsed
+      : sent
   const credo = {
     authorizationRequestPayload,
     origin: undefined,

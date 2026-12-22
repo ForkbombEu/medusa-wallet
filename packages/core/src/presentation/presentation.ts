@@ -345,11 +345,12 @@ export function createPresentation(
     post: RequestUriPost | undefined,
   ): Promise<PresentationRequestError> {
     const request = decodeRequestUnverified(uri, exchange)
-    exchange.verification = {
+    // Already logged in full when the request was checked before it was refused.
+    exchange.verification ??= {
       request: { ...requestLog(uri, exchange, request), ...(post && { requestUriPost: post.log }) },
     }
-    // A request medusa refuses by design is named, whatever the libraries made of it.
-    const named = error instanceof PresentationRequestError ? undefined : responseTypeRefusal(request?.response_type)
+    // A request medusa refuses by design is named, whatever else fails it.
+    const named = responseTypeRefusal(request?.response_type)
     // A query Credo refuses outright: say which rule it breaks, rather than the validator's message.
     const shape = refusedByDcql(error) ? dcqlShapeFindings(request) : []
     recorder.report(...shape)
@@ -448,6 +449,7 @@ export function createPresentation(
       if (requestUriParameter !== undefined) transport?.endpoint(requestUriParameter)
       // What the resolution found before a failure, reported with it (a resolved request reports its own findings).
       const found: Finding[] = []
+      let reported = false
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
@@ -491,6 +493,7 @@ export function createPresentation(
             if (isHaipRequestUri(uri)) request.findings.push(...haipRequestFindings(request))
             if (userAgent === 'runtime') request.findings.push(browserHeadersFinding())
             recorder.report(...request.findings)
+            reported = true
             return request
           })
           exchange.counterparty = resolved.verifier.clientId
@@ -501,6 +504,9 @@ export function createPresentation(
               ...(post && { requestUriPost: post.log }),
             },
           }
+          // Checked in full, and refused all the same: medusa answers response_type vp_token only.
+          const unsupported = responseTypeRefusal(resolved.raw.response_type)
+          if (unsupported) throw unsupported
           const refused = strictRefusals(strict, resolved.findings)
           if (refused.length > 0) {
             const failure = await strictFailure(refused, exchange, resolved.raw, options.notifyVerifier === true)
@@ -513,8 +519,7 @@ export function createPresentation(
           return resolved
         } catch (error) {
           if (error instanceof StrictModeError) throw error
-          if (post) recorder.report(...post.findings)
-          recorder.report(...found)
+          if (!reported) recorder.report(...(post?.findings ?? []), ...found)
           const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true, post)
           settle(exchange, failure)
           // The error carries what the request was found with before it failed, as the exchange log keeps it.

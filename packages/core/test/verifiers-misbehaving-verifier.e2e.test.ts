@@ -108,6 +108,14 @@ const REFUSED: Refused[] = [
     code: 'unsupported_response_type',
     told: true,
     feature: 'authorization_code',
+    carries: ['vp.request.response_type_unsupported', 'trust.verifier.anchors_not_configured'],
+  },
+  {
+    name: 'a response_type OpenID4VP leaves the VP Token unspecified for',
+    options: { request_mutation: { request_object: { set: { '/response_type': 'token' } } } },
+    code: 'unsupported_response_type',
+    told: true,
+    carries: ['vp.request.response_type_unsupported', 'trust.verifier.anchors_not_configured'],
   },
   {
     name: 'a request without dcql_query',

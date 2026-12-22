@@ -204,6 +204,7 @@ Plain `redirect_uri` failed until capture-wallet 2463496: the verifier delivered
 | `request_uri_method: PUT` (no FCAF: any string is delivered)                            | `invalid_request_uri_method` | no   |
 | `request_object` without `/response_uri`                                                | `invalid_request`            | no   |
 | `request_object` `/response_type: code`                                                 | `unsupported_response_type`  | yes  |
+| `request_object` `/response_type: token`                                                | `unsupported_response_type`  | yes  |
 | `request_object` without `/dcql_query`                                                  | `invalid_request`            | yes  |
 | `request_object` `/scope` and no `/dcql_query`                                          | `invalid_scope`              | yes  |
 | `request_object` `/transaction_data` not base64url JSON                                 | `invalid_transaction_data`   | yes  |
