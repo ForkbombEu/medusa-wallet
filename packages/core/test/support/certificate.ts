@@ -1,8 +1,9 @@
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto'
+import type { SuppliedKeyAttester } from '../../src/index.js'
 
 /*
  * A self-signed P-256 X.509 certificate built at test time, so no certificate is committed: DER by hand, signed with
- * node:crypto. Enough for code that only reads a certificate (a verifier trust anchor setting).
+ * node:crypto. Enough for a trust anchor setting or a supplied key attester.
  */
 
 const length = (size: number): Buffer => {
@@ -34,7 +35,17 @@ const utcTime = (date: Date) =>
 
 /** A self-signed certificate for `commonName`, base64 DER. */
 export function selfSignedCertificate(commonName = 'medusa web test anchor'): string {
-  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  return certify(commonName, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }))
+}
+
+/** A key attester made for the test: its private JWK and self-signed certificate, as core's `keyAttester` takes it. */
+export function generateKeyAttester(commonName = 'Medusa supplied test attester', namedCurve = 'prime256v1') {
+  const keys = generateKeyPairSync('ec', { namedCurve })
+  const { kty, crv, x, y, d } = keys.privateKey.export({ format: 'jwk' })
+  return { privateJwk: { kty, crv, x, y, d }, certificate: certify(commonName, keys) } as SuppliedKeyAttester
+}
+
+function certify(commonName: string, { publicKey, privateKey }: { publicKey: KeyObject; privateKey: KeyObject }) {
   const name = sequence(tlv(0x31, sequence(oid('2.5.4.3'), tlv(0x0c, Buffer.from(commonName, 'utf8')))))
   const algorithm = sequence(oid('1.2.840.10045.4.3.2'))
   const now = Date.now()

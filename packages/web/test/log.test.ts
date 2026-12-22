@@ -111,14 +111,16 @@ describe('ExchangeLog', () => {
         keyAttestations: [
           { ...claims, proofType: 'jwt', attester: { type: 'wallet_provider', url }, signedBy: 'CN=Provider' },
           { ...claims, proofType: 'attestation', attester: { type: 'medusa' } },
+          { ...claims, proofType: 'jwt', attester: { type: 'supplied' }, signedBy: 'CN=Shared' },
         ],
       }),
     )
-    const [byProvider, own] = await screen.findAllByRole('table', { name: 'Key attestation' })
+    const [byProvider, own, shared] = await screen.findAllByRole('table', { name: 'Key attestation' })
     expect(byProvider?.textContent).toContain(`Attested by${url}`)
     expect(byProvider?.textContent).toContain('Signed byCN=Provider')
     expect(byProvider?.textContent).toContain('Key storage claimediso_18045_high')
     expect(own?.textContent).toContain("Attested byMedusa's own test attester (self-signed)")
+    expect(shared?.textContent).toContain("Attested byThis deployment's attester")
 
     cleanup()
     setup(exchange({ steps: [issuance] }))

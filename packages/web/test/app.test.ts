@@ -2,11 +2,11 @@ import defaults from '@medusa-wallet/config/defaults.json'
 import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { selfSignedCertificate } from '../../core/test/support/certificate.js'
 import App from '../src/App.svelte'
 import { loadPendingAuthorization, savePendingAuthorization } from '../src/lib/authorization.js'
 import { DEFAULT_PROXY_URL, loadSettings, SETTINGS_KEY, type Settings } from '../src/lib/settings.js'
 import type { WalletSource } from '../src/lib/wallet.js'
-import { selfSignedCertificate } from './certificate.js'
 import { credential, exchange, session, stubWallet } from './support.js'
 
 const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors

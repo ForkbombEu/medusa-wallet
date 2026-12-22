@@ -14,7 +14,7 @@ import type {
 } from '@medusa-wallet/core'
 import { parseJson } from './exchanges.js'
 import { deliveryLabel, pathLabel } from './presentation.js'
-import { OWN_ATTESTER } from './settings.js'
+import { DEPLOYMENT_ATTESTER, OWN_ATTESTER } from './settings.js'
 
 export const STEP_TITLES: Record<ExchangeStepName, string> = {
   request: 'Presentation request',
@@ -199,10 +199,15 @@ export function signerChain(log: VerificationRequestLog): SignerCertificate[] {
   return log.resolved?.verifier.signer?.chain ?? log.requestObject?.chain ?? []
 }
 
+function attesterName(attester: KeyAttestationLog['attester']): string {
+  if (attester.type === 'wallet_provider') return attester.url
+  return attester.type === 'supplied' ? DEPLOYMENT_ATTESTER : OWN_ATTESTER
+}
+
 /** Who signed a key attestation the wallet obtained for a proof, and what it claims. */
 export function keyAttestationFacts(attestation: KeyAttestationLog): LogFact[] {
   return facts([
-    ['Attested by', attestation.attester.type === 'medusa' ? OWN_ATTESTER : attestation.attester.url],
+    ['Attested by', attesterName(attestation.attester)],
     ['Signed by', attestation.signedBy],
     ['Credential configuration', attestation.credentialConfigurationId],
     ['Proof type', attestation.proofType],
