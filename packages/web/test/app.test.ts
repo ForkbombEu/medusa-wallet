@@ -200,6 +200,8 @@ describe('Settings', () => {
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
       verifierAttesters: [],
+      walletProviders: ['https://wallet-provider.eudiw.dev/key-attestation/jwk-set'],
+      walletProvider: 'https://wallet-provider.eudiw.dev/key-attestation/jwk-set',
       findingsLevel: 'info',
       strict: true,
       // In the order of core's areas, whatever order they were chosen in.
@@ -415,6 +417,70 @@ describe('Settings', () => {
     expect(loadSettings().verifierTrustedClientIds).toEqual(['x509_hash:Uvo3HtuIxuhC92rShpgqcT3YXwrqRxWEviRiA0OZszk'])
     await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
     expect(screen.getByText('No trusted client identifiers')).toBeTruthy()
+  })
+
+  it('adds a wallet provider in Settings, chooses who signs key attestations, and restores the default', async () => {
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+    const eudi = 'https://wallet-provider.eudiw.dev/key-attestation/jwk-set'
+    const own = "Medusa's own test attester (self-signed)"
+
+    const section = await screen.findByRole('region', { name: 'Key attestation' })
+    const choice = within(section).getByLabelText('Key attestations signed by') as HTMLSelectElement
+    const chosen = () => choice.selectedOptions[0]?.textContent
+    expect(chosen()).toBe(eudi)
+    expect(within(section).getByText(/Each new holder public key is sent to this provider/)).toBeTruthy()
+
+    const field = within(section).getByLabelText('Key attestation URL') as HTMLInputElement
+    const add = within(section).getByRole('button', { name: 'Add provider' }) as HTMLButtonElement
+    await user.type(field, 'http://provider.example/keys')
+    expect(within(section).getByText('http://provider.example/keys is not an https URL.')).toBeTruthy()
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(add.disabled).toBe(true)
+    await user.clear(field)
+    await user.type(field, eudi)
+    expect(within(section).getByText(`${eudi} is a wallet provider already.`)).toBeTruthy()
+    await user.clear(field)
+    // Enter adds the provider without choosing it, and does not save the settings.
+    await user.type(field, 'https://provider.example/keys{Enter}')
+    expect(localStorage.getItem(SETTINGS_KEY)).toBeNull()
+    expect(chosen()).toBe(eudi)
+    await user.selectOptions(choice, 'https://provider.example/keys')
+    await user.click(within(section).getByRole('button', { name: `Remove ${eudi}` }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved')).toBeTruthy()
+    expect(loadSettings()).toMatchObject({
+      walletProviders: ['https://provider.example/keys'],
+      walletProvider: 'https://provider.example/keys',
+    })
+
+    // Removing the provider in use leaves medusa's own attester, which the choice shows.
+    await user.click(within(section).getByRole('button', { name: 'Remove https://provider.example/keys' }))
+    expect(within(section).getByText('No wallet providers')).toBeTruthy()
+    expect(chosen()).toBe(own)
+    expect(within(section).getByText(/no request leaves for a provider/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(loadSettings()).toMatchObject({ walletProviders: [], walletProvider: null })
+
+    await user.click(screen.getByRole('button', { name: 'Restore defaults' }))
+    expect(chosen()).toBe(eudi)
+  })
+
+  it('does not save a plain-http wallet provider once insecure http is no longer allowed', async () => {
+    const plain = 'http://localhost:8080/keys'
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ allowInsecureHttp: true, walletProviders: [plain], walletProvider: plain }),
+    )
+    location.hash = '#/settings'
+    render(App, { source: fakeSource().source })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('switch', { name: 'Allow insecure http' }))
+
+    expect(screen.getByText('A wallet provider is not usable')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('adds and removes verifier attesters in Settings, refusing one it cannot use, and restores none', async () => {

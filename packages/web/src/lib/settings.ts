@@ -14,6 +14,7 @@ import {
   verifierAttesterProblem,
   verifierTrustAnchorProblem,
   verifierTrustedClientIdProblem,
+  walletProviderUrlProblem,
 } from '@medusa-wallet/core'
 import { type CertificateSummary, summarizeCertificate } from './x509.js'
 
@@ -48,6 +49,13 @@ export interface Settings {
    * `issuer`, the attestation's `iss`, and a JWKS of its public keys. Report only.
    */
   verifierAttesters: readonly VerifierAttester[]
+  /** The wallet providers to choose from, each by the URL of its key attestation endpoint. */
+  walletProviders: readonly string[]
+  /**
+   * The one of them that attests the holder keys (core `walletProviderUrl`), or null for medusa's own self-signed test
+   * attester. The provider gets each new holder key's public JWK.
+   */
+  walletProvider: string | null
   /** The least severe finding shown in alerts: `warning` shows warnings and errors. The log keeps them all. */
   findingsLevel: FindingSeverity
   /** Strict mode (core `strict`): refuse a flow for an error finding of one of `strictAreas`. Off, only report. */
@@ -78,6 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
   verifierTrustAnchors: defaults.verifier.trustAnchors as string[],
   verifierTrustedClientIds: defaults.verifier.trustedClientIds as string[],
   verifierAttesters: defaults.verifier.attesters as VerifierAttester[],
+  walletProviders: defaults.keyAttestation.walletProviders,
+  walletProvider: defaults.keyAttestation.walletProvider,
   findingsLevel: defaults.findings.level as FindingSeverity,
   strict: defaults.strict.enabled,
   strictAreas: defaults.strict.areas as StrictArea[],
@@ -212,6 +222,22 @@ function storedAttesters(value: unknown): VerifierAttester[] | undefined {
   return valid && new Set(issuers).size === issuers.length ? (value as VerifierAttester[]) : undefined
 }
 
+/** Stored wallet providers and the one in use, when all are usable and the one in use is listed; else the defaults. */
+function storedWalletProviders(
+  providers: unknown,
+  provider: unknown,
+  allowInsecureHttp: boolean,
+): Pick<Settings, 'walletProviders' | 'walletProvider'> {
+  const usable =
+    Array.isArray(providers) &&
+    new Set(providers).size === providers.length &&
+    providers.every((url) => typeof url === 'string' && !walletProviderUrlProblem(url, { allowInsecureHttp })) &&
+    (provider === null || providers.includes(provider))
+  return usable
+    ? { walletProviders: providers, walletProvider: provider as string | null }
+    : { walletProviders: DEFAULT_SETTINGS.walletProviders, walletProvider: DEFAULT_SETTINGS.walletProvider }
+}
+
 export function loadSettings(storage: Storage | undefined = defaultStorage()): Settings {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')
@@ -225,6 +251,8 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       verifierTrustAnchors,
       verifierTrustedClientIds,
       verifierAttesters,
+      walletProviders,
+      walletProvider,
       findingsLevel,
       requestUriPost,
       scopes,
@@ -240,6 +268,7 @@ export function loadSettings(storage: Storage | undefined = defaultStorage()): S
       verifierTrustedClientIds:
         storedTrustedClientIds(verifierTrustedClientIds) ?? DEFAULT_SETTINGS.verifierTrustedClientIds,
       verifierAttesters: storedAttesters(verifierAttesters) ?? DEFAULT_SETTINGS.verifierAttesters,
+      ...storedWalletProviders(walletProviders, walletProvider, insecure),
       findingsLevel: isFindingSeverity(findingsLevel) ? findingsLevel : DEFAULT_SETTINGS.findingsLevel,
       ...storedStrict(stored as Record<string, unknown>),
       requestUriPost: storedRequestUriPost(requestUriPost),
@@ -450,6 +479,38 @@ export function verifierAttesterInputProblem(
 ): string | undefined {
   try {
     parseVerifierAttester(issuer, jwks, attesters)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** What the Settings and the exchange log call medusa's own key attester. */
+export const OWN_ATTESTER = "Medusa's own test attester (self-signed)"
+
+/**
+ * The wallet provider the Settings add form holds: the URL of its key attestation endpoint, trimmed. Throws with the
+ * reason when medusa cannot use it, or when `providers` already holds it.
+ */
+export function parseWalletProvider(
+  text: string,
+  { allowInsecureHttp = false, providers = [] as readonly string[] } = {},
+): string {
+  const url = text.trim()
+  if (url === '') throw new Error("Enter the URL of the provider's key attestation endpoint.")
+  const problem = walletProviderUrlProblem(url, { allowInsecureHttp })
+  if (problem) throw new Error(sentence(problem))
+  if (providers.includes(url)) throw new Error(`${url} is a wallet provider already.`)
+  return url
+}
+
+/** Why the add form does not hold a new wallet provider, or undefined when it does. */
+export function walletProviderInputProblem(
+  text: string,
+  options: { allowInsecureHttp?: boolean; providers?: readonly string[] } = {},
+): string | undefined {
+  try {
+    parseWalletProvider(text, options)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)

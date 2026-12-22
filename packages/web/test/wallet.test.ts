@@ -29,6 +29,8 @@ const settings = (proxyUrl: string, more: Partial<Settings> = {}): Settings => (
   verifierTrustAnchors: [],
   verifierTrustedClientIds: [],
   verifierAttesters: [],
+  walletProviders: [],
+  walletProvider: null,
   findingsLevel: 'warning',
   strict: false,
   strictAreas: ['status'],
@@ -63,6 +65,15 @@ describe('createWalletSource', () => {
       verifierAttesters: [],
       strict: { enabled: false, areas: ['status'] },
     })
+  })
+
+  it('opens the wallet with the wallet provider in use, and with none for the own attester', async () => {
+    openWallet.mockResolvedValue(fakeWallet())
+    const provider = 'https://provider.example/keys'
+    await createWalletSource(() => settings('', { walletProviders: [provider], walletProvider: provider })).get()
+    expect(openWallet).toHaveBeenLastCalledWith(expect.objectContaining({ walletProviderUrl: provider }))
+    await createWalletSource(() => settings('', { walletProviders: [provider] })).get()
+    expect(openWallet.mock.lastCall?.[0]).not.toHaveProperty('walletProviderUrl')
   })
 
   it('opens the wallet with the verifier attesters of the settings', async () => {

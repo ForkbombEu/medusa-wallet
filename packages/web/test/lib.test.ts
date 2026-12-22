@@ -24,6 +24,7 @@ import {
   parseScopes,
   parseTrustAnchor,
   parseVerifierTrustedClientId,
+  parseWalletProvider,
   proxyUrlProblem,
   SETTINGS_KEY,
   saveSettings,
@@ -32,6 +33,7 @@ import {
   trustAnchorInputProblem,
   verifierAttesterInputProblem,
   verifierTrustedClientIdInputProblem,
+  walletProviderInputProblem,
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
 import { trustView, verifierTrustView } from '../src/lib/trust.js'
@@ -65,6 +67,8 @@ describe('settings', () => {
       verifierTrustAnchors: [],
       verifierTrustedClientIds: [],
       verifierAttesters: [],
+      walletProviders: ['https://wallet-provider.eudiw.dev/key-attestation/jwk-set'],
+      walletProvider: 'https://wallet-provider.eudiw.dev/key-attestation/jwk-set',
       findingsLevel: 'warning',
       strict: false,
       strictAreas: ['status'],
@@ -75,6 +79,8 @@ describe('settings', () => {
     expect(DEFAULT_SETTINGS.verifierTrustAnchors).toEqual(defaults.verifier.trustAnchors)
     expect(DEFAULT_SETTINGS.verifierTrustedClientIds).toEqual(defaults.verifier.trustedClientIds)
     expect(DEFAULT_SETTINGS.verifierAttesters).toEqual(defaults.verifier.attesters)
+    expect(DEFAULT_SETTINGS.walletProviders).toEqual(defaults.keyAttestation.walletProviders)
+    expect(DEFAULT_SETTINGS.walletProvider).toBe(defaults.keyAttestation.walletProvider)
     expect(DEFAULT_SETTINGS.findingsLevel).toBe(defaults.findings.level)
     expect(DEFAULT_SETTINGS.strict).toBe(defaults.strict.enabled)
     expect(DEFAULT_SETTINGS.strictAreas).toEqual(defaults.strict.areas)
@@ -97,6 +103,8 @@ describe('settings', () => {
       verifierTrustAnchors: [selfSignedCertificate()],
       verifierTrustedClientIds: ['x509_san_dns:verifier.example'],
       verifierAttesters: [{ issuer: 'https://attester.example', jwks: { keys: [{ kty: 'EC', kid: 'a1' }] } }],
+      walletProviders: ['http://localhost:8081/keys', 'https://provider.example/keys'],
+      walletProvider: null,
       findingsLevel: 'info' as const,
       strict: true,
       strictAreas: ['trust' as const, 'presentation' as const],
@@ -200,6 +208,17 @@ describe('settings', () => {
     },
   )
 
+  it('reads a wallet provider URL, refusing one medusa cannot use or already there', () => {
+    expect(parseWalletProvider(' https://provider.example/keys \n')).toBe('https://provider.example/keys')
+    expect(walletProviderInputProblem('')).toBe("Enter the URL of the provider's key attestation endpoint.")
+    expect(walletProviderInputProblem('provider')).toBe('Provider is not a URL.')
+    expect(walletProviderInputProblem('http://localhost/')).toBe('http://localhost/ is not an https URL.')
+    expect(walletProviderInputProblem('http://localhost/', { allowInsecureHttp: true })).toBeUndefined()
+    expect(walletProviderInputProblem('https://a.example/', { providers: ['https://a.example/'] })).toBe(
+      'https://a.example/ is a wallet provider already.',
+    )
+  })
+
   it('reads a verifier trusted client id, refusing one medusa cannot trust or already there', () => {
     expect(parseVerifierTrustedClientId('  x509_san_dns:verifier.example \n')).toBe('x509_san_dns:verifier.example')
     expect(verifierTrustedClientIdInputProblem('')).toBe("Enter the verifier's client id, prefix included.")
@@ -240,6 +259,21 @@ describe('settings', () => {
     expect(loadSettings(unusable).verifierAttesters).toEqual([])
   })
 
+  it.each([
+    ['one that is not https', ['http://provider.example/'], null],
+    ['one listed twice', ['https://provider.example/', 'https://provider.example/'], null],
+    ['one in use that is not listed', ['https://provider.example/'], 'https://other.example/'],
+  ])(
+    'falls back to the default wallet provider when the stored ones hold %s',
+    (_name, walletProviders, walletProvider) => {
+      const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ walletProviders, walletProvider }) })
+      expect(loadSettings(storage)).toMatchObject({
+        walletProviders: DEFAULT_SETTINGS.walletProviders,
+        walletProvider: DEFAULT_SETTINGS.walletProvider,
+      })
+    },
+  )
+
   it('falls back to no trusted client ids when a stored one cannot be trusted', () => {
     const verifierTrustedClientIds = ['x509_san_dns:verifier.example', 'redirect_uri:https://verifier.example/cb']
     const storage = memoryStorage({ [SETTINGS_KEY]: JSON.stringify({ verifierTrustedClientIds }) })
@@ -267,6 +301,8 @@ describe('settings', () => {
         verifierTrustAnchors: 'none',
         verifierTrustedClientIds: 'none',
         verifierAttesters: 'none',
+        walletProviders: 'none',
+        walletProvider: 3,
         findingsLevel: 'debug',
         strict: 'on',
         strictAreas: 'status',

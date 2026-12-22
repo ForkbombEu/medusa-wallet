@@ -8,6 +8,7 @@ import {
   type StrictArea,
   trustAnchorProblem,
   type VerifierAttester,
+  walletProviderUrlProblem,
 } from '@medusa-wallet/core'
 import { AREA_LABELS, SEVERITY_LABELS } from '../lib/findings.js'
 import { formatDateTime } from '../lib/format.js'
@@ -31,6 +32,7 @@ import Spinner from './Spinner.svelte'
 import TrustAnchorKeys from './TrustAnchorKeys.svelte'
 import VerifierAttesters from './VerifierAttesters.svelte'
 import VerifierTrustedClientIds from './VerifierTrustedClientIds.svelte'
+import WalletProviders from './WalletProviders.svelte'
 
 interface Props {
   settings: Settings
@@ -59,6 +61,10 @@ let verifierTrustedClientIds = $state.raw<readonly string[]>(settings.verifierTr
 // svelte-ignore state_referenced_locally
 let verifierAttesters = $state.raw<readonly VerifierAttester[]>(settings.verifierAttesters)
 // svelte-ignore state_referenced_locally
+let walletProviders = $state.raw<readonly string[]>(settings.walletProviders)
+// svelte-ignore state_referenced_locally
+let walletProvider = $state<string | null>(settings.walletProvider)
+// svelte-ignore state_referenced_locally
 let findingsLevel = $state<FindingSeverity>(settings.findingsLevel)
 // svelte-ignore state_referenced_locally
 let strict = $state(settings.strict)
@@ -83,6 +89,9 @@ const scopesError = $derived(scopesProblem(scopes))
 const anchorsProblem = $derived(
   trustAnchors.map((anchor) => trustAnchorProblem(anchor, { allowInsecureHttp })).find((reason) => reason),
 )
+const providersProblem = $derived(
+  walletProviders.map((url) => walletProviderUrlProblem(url, { allowInsecureHttp })).find((reason) => reason),
+)
 const inputStarted = $derived(anchorId.trim() !== '' || anchorJwks.trim() !== '')
 const inputProblem = $derived(
   inputStarted
@@ -105,7 +114,7 @@ function edited() {
 
 function save(event: SubmitEvent) {
   event.preventDefault()
-  if (problem || anchorsProblem || scopesError) return
+  if (problem || anchorsProblem || providersProblem || scopesError) return
   status = onsave({
     proxyUrl: proxyUrl.trim(),
     allowInsecureHttp,
@@ -115,6 +124,8 @@ function save(event: SubmitEvent) {
     verifierTrustAnchors,
     verifierTrustedClientIds,
     verifierAttesters,
+    walletProviders,
+    walletProvider,
     findingsLevel,
     strict,
     strictAreas: STRICT_AREAS.filter((area) => strictAreas.includes(area)),
@@ -149,6 +160,8 @@ function restoreDefaults() {
   verifierTrustAnchors = DEFAULT_SETTINGS.verifierTrustAnchors
   verifierTrustedClientIds = DEFAULT_SETTINGS.verifierTrustedClientIds
   verifierAttesters = DEFAULT_SETTINGS.verifierAttesters
+  walletProviders = DEFAULT_SETTINGS.walletProviders
+  walletProvider = DEFAULT_SETTINGS.walletProvider
   restoreFederation()
 }
 
@@ -514,6 +527,28 @@ function onAnchorIdKey(event: KeyboardEvent) {
     </div>
   </section>
 
+  <section class="page-section" aria-labelledby="key-attestation-title">
+    <div class="container stack">
+      <header class="section-intro">
+        <div class="section-intro-heading">
+          <h2 class="section-intro-title" id="key-attestation-title">Key attestation</h2>
+          <span class="count-chip" aria-label="{walletProviders.length} wallet {walletProviders.length === 1 ? 'provider' : 'providers'}">{walletProviders.length}</span>
+        </div>
+        <div class="section-intro-description">
+          <p>
+            Some issuers require proof that a wallet provider vouches for the key a credential is bound to (OpenID4VCI
+            1.0 Appendix D). Choose who signs it, to see how an issuer reacts. The key is created in this browser and
+            its private part never leaves it; a provider receives the public key.
+          </p>
+        </div>
+      </header>
+      <WalletProviders bind:providers={walletProviders} bind:provider={walletProvider} {allowInsecureHttp} onchange={edited} />
+      {#if providersProblem}
+        <Alert variant="warning" title="A wallet provider is not usable">{sentence(providersProblem)} Remove it, or allow insecure http, to save.</Alert>
+      {/if}
+    </div>
+  </section>
+
   <section class="page-section page-section-white" aria-labelledby="presentation-title">
     <div class="container stack">
       <header class="section-intro">
@@ -553,7 +588,7 @@ function onAnchorIdKey(event: KeyboardEvent) {
   <section class="page-section" aria-label="Save the settings">
     <div class="container stack">
       <div class="action-row">
-        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined || anchorsProblem !== undefined || scopesError !== undefined}>Save</button>
+        <button class="btn btn-lg btn-primary" type="submit" disabled={problem !== undefined || anchorsProblem !== undefined || providersProblem !== undefined || scopesError !== undefined}>Save</button>
         <button class="btn btn-lg btn-outline" type="button" onclick={restoreDefaults}>Restore defaults</button>
       </div>
 

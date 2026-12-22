@@ -101,6 +101,31 @@ function trusted() {
 }
 
 describe('ExchangeLog', () => {
+  it('says in the issuance step who signed each key attestation, and nothing when none was needed', async () => {
+    const issuance = { name: 'issuance' as const, startedAt: at(0), finishedAt: at(10), messages: [message()] }
+    const claims = { credentialConfigurationId: 'pid', keyStorage: ['iso_18045_high'] }
+    const url = 'https://provider.example/keys'
+    setup(
+      exchange({
+        steps: [issuance],
+        keyAttestations: [
+          { ...claims, proofType: 'jwt', attester: { type: 'wallet_provider', url }, signedBy: 'CN=Provider' },
+          { ...claims, proofType: 'attestation', attester: { type: 'medusa' } },
+        ],
+      }),
+    )
+    const [byProvider, own] = await screen.findAllByRole('table', { name: 'Key attestation' })
+    expect(byProvider?.textContent).toContain(`Attested by${url}`)
+    expect(byProvider?.textContent).toContain('Signed byCN=Provider')
+    expect(byProvider?.textContent).toContain('Key storage claimediso_18045_high')
+    expect(own?.textContent).toContain("Attested byMedusa's own test attester (self-signed)")
+
+    cleanup()
+    setup(exchange({ steps: [issuance] }))
+    await screen.findByRole('heading', { level: 2, name: 'Issuance' })
+    expect(screen.queryByRole('table', { name: 'Key attestation' })).toBeNull()
+  })
+
   it('shows one section per step in order, with its timing and how many messages it holds', async () => {
     const { stub } = setup()
     expect(await screen.findByRole('heading', { level: 2, name: 'Offer and metadata' })).toBeTruthy()

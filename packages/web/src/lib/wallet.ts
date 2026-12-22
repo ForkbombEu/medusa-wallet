@@ -44,6 +44,7 @@ export function createWalletSource(getSettings: () => Settings): WalletSource {
             verifierTrustAnchors: settings.verifierTrustAnchors,
             verifierTrustedClientIds: settings.verifierTrustedClientIds,
             verifierAttesters: settings.verifierAttesters,
+            ...(settings.walletProvider !== null && { walletProviderUrl: settings.walletProvider }),
             strict: strictModeOf(settings),
           }),
         )
