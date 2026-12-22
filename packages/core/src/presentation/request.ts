@@ -14,7 +14,6 @@ import type {
   ResolvedPresentationRequest,
   VerifierClientIdPrefix,
 } from './types.js'
-import { responseTypeRefusal } from './unsupported.js'
 
 /** What core keeps of a resolved request, out of the frontends' sight. */
 export interface ResolvedRequestState {
@@ -66,8 +65,9 @@ export function requestFinding(code: string, severity: Finding['severity'], mess
 /** What the way the request was delivered says. */
 /**
  * Maps the request resolved and verified (`resolve.ts`, which refuses a client id prefix medusa does not answer) to
- * the domain, with what medusa found about the verifier, refusing what medusa does not answer: a response mode or
- * response type it does not support, or a request without a DCQL query.
+ * the domain, with what medusa found about the verifier, refusing what medusa does not answer: a response mode it
+ * does not support, or a request without a DCQL query. An unsupported response type is refused by the caller, once the
+ * request is checked.
  */
 export function toResolvedRequest(
   check: VerifierCheck,
@@ -78,8 +78,6 @@ export function toResolvedRequest(
 ): ResolvedPresentationRequest {
   const payload = credo.authorizationRequestPayload as Record<string, unknown>
   const prefix = credo.verifier.clientIdPrefix
-  const unsupported = responseTypeRefusal(payload.response_type)
-  if (unsupported) throw unsupported
   const responseMode = payload.response_mode
   if (!(RESPONSE_MODES as readonly unknown[]).includes(responseMode)) {
     throw new PresentationRequestError(

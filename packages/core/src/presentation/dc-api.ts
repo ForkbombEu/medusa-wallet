@@ -1,5 +1,6 @@
 import { MdocRecord, type SdJwtVcRecord } from '@credo-ts/core'
-import type { OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
+import { getOid4vcCallbacks, type OpenId4VpResolvedAuthorizationRequest } from '@credo-ts/openid4vc'
+import { getOpenid4vpClientId } from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import { NoMatchingCredentialError, PresentationError, PresentationRequestError, StrictModeError } from '../errors.js'
 import { type ExchangeRecorder, newExchange, settle } from '../exchanges/recorder.js'
@@ -14,7 +15,13 @@ import { matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { strictErrorCode } from './presentation.js'
 import type { ResolvedRequestState } from './request.js'
 import { describeRequestFailure, joseHeader, requestErrorCode } from './request-errors.js'
-import { federationSigner, uncheckedVerifier, type VerifierTrustOptions } from './resolve.js'
+import {
+  authenticated,
+  checkVerifier,
+  uncheckedVerifier,
+  type VerifierCheck,
+  type VerifierTrustOptions,
+} from './resolve.js'
 import { planPresentation } from './selection.js'
 import { requestSigner } from './trust.js'
 import type {
@@ -29,10 +36,16 @@ import type {
   ResponseEncryptionLog,
   TransactionDataHashLog,
   UnmatchedQuery,
+  VerifierClientIdPrefix,
   VerifierTrust,
 } from './types.js'
-import { multisignedRefusal, responseTypeRefusal, withExchange } from './unsupported.js'
-import { checkFederatedRequest } from './verifier-federation.js'
+import {
+  multisignedRefusal,
+  readableParameters,
+  responseTypeFindings,
+  responseTypeRefusal,
+  withExchange,
+} from './unsupported.js'
 import { checkX509Chain } from './verifier-x509.js'
 
 /*
@@ -455,27 +468,38 @@ export function createDcApiInspector(
   }
 
   /**
-   * A signed request under client id prefix `openid_federation`, which Credo 0.7.5 cannot verify (its callbacks refuse
-   * the `federation` signer, and `@openid4vc/openid4vp` refuses a Request Object without `kid` before them): medusa
-   * checks it as for a request to a `response_uri` (`checkFederatedRequest`: the `kid`, the trust chain, the key of
-   * the federation's metadata, the signature), then hands Credo its parameters as an unsigned request's, with the
-   * federation's metadata as `client_metadata` (OpenID4VP 1.0 §5.9.3), none when it gives none. The response is bound
-   * to the origin either way (Appendix A.4), and nothing is sent: inspect mode.
+   * A signed request Credo 0.7.5 cannot take as such: one under client id prefix `openid_federation` (its callbacks
+   * refuse the `federation` signer, and `@openid4vc/openid4vp` refuses a Request Object without `kid` before them), or
+   * one with a `response_type` other than `vp_token`. medusa checks its verifier as for a request to a `response_uri`
+   * (`checkVerifier`), then hands Credo its parameters as an unsigned request's, for `openid_federation` with the
+   * federation's metadata as `client_metadata` (OpenID4VP 1.0 §5.9.3), none when it gives none. The response is bound to
+   * the origin either way (Appendix A.4), and nothing is sent: inspect mode.
    */
-  async function federatedRequest(jws: string, payload: Record<string, unknown>, entityId: string) {
-    const header = joseHeader(jws) ?? {}
-    const check = await checkFederatedRequest(agent.context, {
-      compact: jws,
-      header,
-      payload,
-      entityId,
-      federation: verifierTrust.federation,
+  async function checkSigned(jws: string, payload: Record<string, unknown>, clientId: string) {
+    const { clientIdPrefix, clientIdIdentifier } = getOpenid4vpClientId({
+      clientId,
+      responseMode: payload.response_mode as never,
     })
-    const { client_metadata: _ignored, ...parameters } = payload
+    const prefix = clientIdPrefix as VerifierClientIdPrefix
+    const check = authenticated(
+      await checkVerifier(
+        agent.context,
+        getOid4vcCallbacks(agent.context, { isVerifyOpenId4VpAuthorizationRequest: true }),
+        {
+          prefix,
+          identifier: clientIdIdentifier,
+          payload,
+          requestObject: { compact: jws, header: joseHeader(jws) ?? {}, payload },
+          trust: verifierTrust,
+        },
+      ),
+    )
+    const { client_metadata: metadata, ...parameters } = payload
+    const clientMetadata = prefix === 'openid_federation' ? check.clientMetadata : metadata
     return {
-      header,
+      prefix,
       check,
-      parameters: { ...parameters, ...(check.clientMetadata && { client_metadata: check.clientMetadata }) },
+      parameters: { ...parameters, ...(clientMetadata !== undefined && { client_metadata: clientMetadata }) },
     }
   }
 
@@ -500,32 +524,33 @@ export function createDcApiInspector(
     if (jws !== undefined) log.requestObject = { jwt: jws, header: joseHeader(jws) ?? {} }
     log.payload = plainJson(unverified)
     const refusal = responseTypeRefusal(unverified.response_type)
-    found.push(...parameterFindings(unverified, signed, origin))
-    if (refusal) {
-      recorder.report(...found)
-      throw refusal
-    }
-
+    found.push(...parameterFindings(unverified, signed, origin), ...responseTypeFindings(unverified.response_type))
     const expected = unverified.expected_origins
     const originExpected = !Array.isArray(expected) || expected.includes(origin)
-    // An openid_federation Request Object, which Credo cannot verify, is checked by medusa (`federatedRequest`).
-    const federated =
-      jws !== undefined && typeof unverified.client_id === 'string' && unverified.client_id.startsWith(FEDERATION)
-        ? await federatedRequest(jws, unverified, unverified.client_id.slice(FEDERATION.length))
-        : undefined
-    found.push(...(federated?.check.findings ?? []))
+    // A Request Object Credo cannot take is checked by medusa (`checkSigned`).
+    const { client_id: signedClientId } = unverified
+    let own: Awaited<ReturnType<typeof checkSigned>> | undefined
+    if (jws !== undefined && typeof signedClientId === 'string' && (refusal || signedClientId.startsWith(FEDERATION))) {
+      try {
+        own = await checkSigned(jws, unverified, signedClientId)
+      } catch (error) {
+        recorder.report(...found)
+        throw refusal ?? error
+      }
+      found.push(...own.check.findings)
+    }
     // A signed request's expected_origins are signed: Credo checks them against the origin it resolves with, so one
     // that misses the origin is resolved with the first it lists, and presented bound to the origin all the same.
-    const resolveOrigin =
-      signed && !federated && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
+    const resolveOrigin = signed && !own && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
     let credo: OpenId4VpResolvedAuthorizationRequest
     try {
-      const given = federated
-        ? credoRequest(federated.parameters, 'unsigned', originExpected)
-        : credoRequest(picked.data, shape, originExpected)
+      const given = own
+        ? credoRequest(readableParameters(own.parameters), 'unsigned', originExpected)
+        : credoRequest(readableParameters(picked.data), shape, originExpected)
       credo = await holder.resolveOpenId4VpAuthorizationRequest(given, { origin: resolveOrigin })
     } catch (error) {
       recorder.report(...found)
+      if (refusal) throw refusal
       throw new PresentationRequestError(
         `Could not resolve the DC API request: ${describeRequestFailure(error)}`,
         requestErrorCode(error, unverified),
@@ -536,7 +561,7 @@ export function createDcApiInspector(
     const queryResult = credo.dcql?.queryResult
     if (!queryResult || payload.dcql_query === undefined) {
       recorder.report(...found)
-      throw invalidRequest('medusa answers DCQL queries only: the request has no dcql_query')
+      throw refusal ?? invalidRequest('medusa answers DCQL queries only: the request has no dcql_query')
     }
     // `dc_api.jwt`, or the draft `w3c_dc_api.jwt` Credo also reads (a `vp.dc_api.response_mode` finding).
     const encrypted = String(payload.response_mode).endsWith('.jwt')
@@ -557,16 +582,16 @@ export function createDcApiInspector(
       }),
     )
     const signedRequest = credo.signedAuthorizationRequest
-    const signer = federated
-      ? federationSigner(federated.check, String(federated.header.alg))
+    const signer = own
+      ? own.check.signer
       : signedRequest
         ? requestSigner(signedRequest.signer, String(signedRequest.signer.alg ?? signedRequest.header.alg))
         : undefined
     const x5c = signedRequest?.signer.method === 'x5c' ? signedRequest.signer.x5c : undefined
     // Credo verified the signature, and the chain against its own root (`agent.ts`); medusa checks it as for a request
-    // to a response_uri. A federated request was checked by medusa before Credo saw it.
-    const checked = federated
-      ? { trust: federated.check.trust, findings: [] }
+    // to a response_uri. What `checkSigned` checked is reported already.
+    const checked: VerifierCheck = own
+      ? { trust: own.check.trust, findings: [] }
       : x5c
         ? await checkX509Chain(agent.context, x5c, {
             prefix: 'trust.verifier',
@@ -576,8 +601,8 @@ export function createDcApiInspector(
         : uncheckedVerifier(signedRequest)
     found.push(...checked.findings)
     const verifierTrustResult = checked.trust
-    const clientIdPrefix = federated ? 'openid_federation' : credo.verifier.clientIdPrefix
-    const clientId = federated
+    const clientIdPrefix = own ? own.prefix : credo.verifier.clientIdPrefix
+    const clientId = own
       ? String(unverified.client_id)
       : credo.verifier.clientIdPrefix === 'origin'
         ? `origin:${origin}`
@@ -601,12 +626,14 @@ export function createDcApiInspector(
       unmatched: matching.unmatched,
       ...(transactionData && { transactionData }),
       findings: recorder.report(...found),
-      raw: plainJson(payload),
+      raw: plainJson({ ...payload, response_type: unverified.response_type }),
     }
     exchange.counterparty = clientId
     exchange.verifierTrust = verifierTrustResult
     const { raw: _raw, ...resolved } = request
     Object.assign(log, { payload: request.raw, resolved: plainJson(resolved), matching: plainJson(matching.report) })
+    // Checked in full, and refused all the same: medusa answers response_type vp_token only.
+    if (refusal) throw refusal
     return { request, state: { credo, candidates: matching.candidates, report: matching.report } }
   }
 

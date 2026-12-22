@@ -432,6 +432,34 @@ describe('wallet.dcApi.inspect', () => {
     expect(error).toMatchObject({ feature: 'siopv2', errorCode: 'unsupported_response_type' })
   })
 
+  it('checks the rest of a signed request with response_type token before refusing it, naming the value', async () => {
+    const request = await verifier.dcApiRequest({
+      dcqlQuery: FAKE_SD_JWT_PID_QUERY,
+      origin: ORIGIN,
+      signed: true,
+      parameters: { response_type: 'token' },
+    })
+
+    const { error, exchange } = await refused(request)
+
+    expect(error).toMatchObject({
+      name: 'PresentationRequestError',
+      errorCode: 'unsupported_response_type',
+      message: 'medusa answers response_type vp_token only, not "token"',
+    })
+    const codes = (error as PresentationRequestError).findings.map(({ code }) => code)
+    // The signature verifies: medusa checked it, since Credo refuses the Request Object.
+    expect(codes).toEqual(
+      expect.arrayContaining(['vp.request.response_type_unsupported', 'trust.verifier.anchors_not_configured']),
+    )
+    expect(codes).not.toContain('trust.verifier.signature_invalid')
+    expect(exchange?.verification?.request).toMatchObject({
+      payload: { response_type: 'token' },
+      resolved: { verifier: { clientIdPrefix: 'x509_hash', signer: { method: 'x5c' } } },
+      matching: [expect.anything()],
+    })
+  })
+
   it('fails as present does when nothing matches, keeping access_denied as the would-be response', async () => {
     const request = await verifier.dcApiRequest({
       dcqlQuery: { credentials: [{ id: 'other', format: 'dc+sd-jwt', meta: { vct_values: ['urn:other'] } }] },
