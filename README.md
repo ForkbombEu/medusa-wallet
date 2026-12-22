@@ -128,39 +128,39 @@ Every request the wallet sent and every answer, in steps (offer and metadata, fe
 
 There is no wallet key: the store is in clear, since this is a test wallet. The wallet lives in `~/.medusa-wallet/wallet.db` unless `MEDUSA_WALLET_DIR` or `--wallet-dir` says otherwise. Full reference: [docs/cli.md](docs/cli.md).
 
-| Function                                          | Example                                                                                                                                  |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Show help                                         | `task run -- --help`                                                                                                                     |
-| Inspect an offer, assess its issuer               | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`                                                              |
-| Receive credentials (pre-authorized)              | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                                                                     |
-| Receive after logging in                          | `task run -- receive 'openid-credential-offer://…' --manual-login`                                                                       |
-| Receive encrypted (JWE)                           | `task run -- receive 'openid-credential-offer://…' --encrypt`                                                                            |
-| Request by credential identifier                  | `task run -- receive 'openid-credential-offer://…' --authorization-details`                                                              |
-| Log in between two commands                       | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'`                                                |
-| Send the attestation proof type                   | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`                                                             |
-| Attest keys with another wallet provider          | `task run -- --wallet-provider <url> receive '…'`, or `--no-wallet-provider` for medusa's own                                            |
-| Inspect a presentation request                    | `task run -- present inspect 'openid4vp://?client_id=…&request_uri=…'`                                                                   |
-| Present credentials (OpenID4VP)                   | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`                                                    |
-| Pick a credential set option and claim set        | `task run -- present 'openid4vp://…' --credential-set 0=1 --claim-set pid=1`                                                             |
-| Present several credentials for a query           | `task run -- present 'openid4vp://…' --credential pid=<id-1> --credential pid=<id-2>`                                                    |
-| Decline a presentation request                    | `task run -- present 'openid4vp://…' --decline --error access_denied`                                                                    |
-| Inspect a DC API request (not sent)               | `task run -- present dc-api request.json --origin https://verifier.example`                                                              |
-| See the HAIP 1.0 report of a request or an answer | `task run -- present inspect 'openid4vp://…'`, `task run -- present 'openid4vp://…'` (stderr `profile: HAIP 1.0: …`, stdout `profiles`)  |
-| Trust verifiers through a CA                      | config `"verifier": { "trustAnchors": ["<PEM>"] }`, then `present inspect …`                                                             |
-| Trust a verifier by its client id                 | config `"verifier": { …, "trustedClientIds": ["x509_hash:…"] }`                                                                          |
-| Fetch a federation anchor's keys                  | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                                                               |
-| Use another federation                            | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`                                                         |
-| Skip the issuer trust check                       | `task run -- --no-federation receive '…'`                                                                                                |
-| Use a config file                                 | `~/.medusa-wallet/config.json`, or `MEDUSA_WALLET_CONFIG` / `--config-file` to name one                                                  |
-| See the issuer's federation trust                 | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)                                                  |
-| List credentials                                  | `task run -- credentials list`                                                                                                           |
-| Show claims and the issuance logs                 | `task run -- credentials show <id>`                                                                                                      |
-| Check a credential's status                       | `task run -- credentials status <id>`                                                                                                    |
-| List the issuer's status lists                    | `task run -- credentials status <id> --aggregation`                                                                                      |
-| Strict mode (refuse on error findings)            | `task run -- --strict receive "$OFFER"`                                                                                                  |
-| Import a credential (verified, kept)              | `task run -- credentials import < pid.sdjwt`                                                                                             |
-| Delete a credential and its logs                  | `task run -- credentials delete <id>`, or every one with `credentials delete --all`                                                      |
-| Read the exchange log                             | `task run -- exchanges list`, then `task run -- exchanges show <id>`                                                                     |
+| Function                                          | Example                                                                                                                                 |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Show help                                         | `task run -- --help`                                                                                                                    |
+| Inspect an offer, assess its issuer               | `task run -- offer inspect 'openid-credential-offer://?credential_offer=…'`                                                             |
+| Receive credentials (pre-authorized)              | `task run -- receive 'openid-credential-offer://…' --tx-code 123456`                                                                    |
+| Receive after logging in                          | `task run -- receive 'openid-credential-offer://…' --manual-login`                                                                      |
+| Receive encrypted (JWE)                           | `task run -- receive 'openid-credential-offer://…' --encrypt`                                                                           |
+| Request by credential identifier                  | `task run -- receive 'openid-credential-offer://…' --authorization-details`                                                             |
+| Log in between two commands                       | `task run -- receive '…' --start`, then `task run -- receive --complete '<redirect URL>'`                                               |
+| Send the attestation proof type                   | `task run -- receive 'openid-credential-offer://…' --proof-type attestation`                                                            |
+| Attest keys with another wallet provider          | `task run -- --wallet-provider <url> receive '…'`, or `--no-wallet-provider` for medusa's own                                           |
+| Inspect a presentation request                    | `task run -- present inspect 'openid4vp://?client_id=…&request_uri=…'`                                                                  |
+| Present credentials (OpenID4VP)                   | `task run -- present 'openid4vp://…' --credential pid=<id> --disclose pid=given_name`                                                   |
+| Pick a credential set option and claim set        | `task run -- present 'openid4vp://…' --credential-set 0=1 --claim-set pid=1`                                                            |
+| Present several credentials for a query           | `task run -- present 'openid4vp://…' --credential pid=<id-1> --credential pid=<id-2>`                                                   |
+| Decline a presentation request                    | `task run -- present 'openid4vp://…' --decline --error access_denied`                                                                   |
+| Inspect a DC API request (not sent)               | `task run -- present dc-api request.json --origin https://verifier.example`                                                             |
+| See the HAIP 1.0 report of a request or an answer | `task run -- present inspect 'openid4vp://…'`, `task run -- present 'openid4vp://…'` (stderr `profile: HAIP 1.0: …`, stdout `profiles`) |
+| Trust verifiers through a CA                      | config `"verifier": { "trustAnchors": ["<PEM>"] }`, then `present inspect …`                                                            |
+| Trust a verifier by its client id                 | config `"verifier": { …, "trustedClientIds": ["x509_hash:…"] }`                                                                         |
+| Fetch a federation anchor's keys                  | `task run -- trust-anchor fetch https://anchor.example > anchor-jwks.json`                                                              |
+| Use another federation                            | `task run -- --trust-anchor https://anchor.example=anchor-jwks.json receive '…'`                                                        |
+| Skip the issuer trust check                       | `task run -- --no-federation receive '…'`                                                                                               |
+| Use a config file                                 | `~/.medusa-wallet/config.json`, or `MEDUSA_WALLET_CONFIG` / `--config-file` to name one                                                 |
+| See the issuer's federation trust                 | `task run -- exchanges show <id>` (`issuerTrust`; `receive` prints a `trust:` line too)                                                 |
+| List credentials                                  | `task run -- credentials list`                                                                                                          |
+| Show claims and the issuance logs                 | `task run -- credentials show <id>`                                                                                                     |
+| Check a credential's status                       | `task run -- credentials status <id>`                                                                                                   |
+| List the issuer's status lists                    | `task run -- credentials status <id> --aggregation`                                                                                     |
+| Strict mode (refuse on error findings)            | `task run -- --strict receive "$OFFER"`                                                                                                 |
+| Import a credential (verified, kept)              | `task run -- credentials import < pid.sdjwt`                                                                                            |
+| Delete a credential and its logs                  | `task run -- credentials delete <id>`, or every one with `credentials delete --all`                                                     |
+| Read the exchange log                             | `task run -- exchanges list`, then `task run -- exchanges show <id>`                                                                    |
 
 Try it against capture-wallet:
 
