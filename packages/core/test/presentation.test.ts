@@ -116,11 +116,12 @@ function mdocElements(presentation: unknown): string[] {
 }
 
 /**
- * The HAIP 1.0 report findings of an answer to the FakeVerifier's default request (`x509_san_dns`, a certificate its
- * root CA issued, `direct_post`): its summary, then a warning per rule it does not meet; the encryption rules are left
- * out of a `direct_post` answer, which already breaks response_mode.
+ * The HAIP 1.0 rules the FakeVerifier's default request (`x509_san_dns`, a certificate its root CA issued,
+ * `direct_post`) does not meet, a warning each when it is resolved; the encryption rules are left out of a
+ * `direct_post` request, which already breaks response_mode. An answer adds the report's summary, HAIP_SUMMARY.
  */
-const HAIP_UNMET_BY_DEFAULT = ['haip.not_met', 'haip.response_mode', 'haip.client_id_prefix']
+const HAIP_UNMET_BY_DEFAULT = ['haip.response_mode', 'haip.client_id_prefix']
+const HAIP_SUMMARY = 'haip.not_met'
 
 /** What every X.509-signed request reports when the wallet has no verifier trust anchors configured. */
 const UNCHECKED = 'trust.verifier.anchors_not_configured'
@@ -242,6 +243,9 @@ describe('presentation', () => {
         findings: [
           expect.objectContaining({ code: UNCHECKED, severity: 'error', area: 'trust', step: 'request' }),
           expect.objectContaining({ code: 'vp.response.unencrypted', severity: 'info' }),
+          ...HAIP_UNMET_BY_DEFAULT.map((code) =>
+            expect.objectContaining({ code, severity: 'warning', area: 'presentation', step: 'request' }),
+          ),
         ],
         raw: { client_id: `x509_san_dns:${FAKE_VERIFIER_HOST}`, nonce: payload.nonce },
       })
@@ -352,6 +356,7 @@ describe('presentation', () => {
         expect.objectContaining({ code: 'vp.request_object.not_encrypted', severity: 'info' }),
         expect.objectContaining({ code: UNCHECKED }),
         expect.objectContaining({ code: 'vp.response.unencrypted' }),
+        ...HAIP_UNMET_BY_DEFAULT.map((code) => expect.objectContaining({ code })),
       ])
     })
 
@@ -1142,8 +1147,9 @@ describe('presentation', () => {
           'vp.request_object.not_encrypted',
           UNCHECKED,
           'vp.response.unencrypted',
-          ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
           ...HAIP_UNMET_BY_DEFAULT,
+          ...(exchange.id === first.exchangeId ? ['vp.response.no_redirect_uri'] : []),
+          HAIP_SUMMARY,
         ])
       }
     })
@@ -1682,14 +1688,15 @@ describe('presentation', () => {
 
     it('reports a response encryption key without alg (§8.3), and one an earlier request used', async () => {
       const first = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
-      expect(codes(first.request)).toEqual([UNCHECKED])
+      expect(codes(first.request)).toEqual([UNCHECKED, 'haip.client_id_prefix'])
       // The same request resolved again (inspect, then present) is not a reuse.
-      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([UNCHECKED])
+      expect(codes(await wallet.presentation.resolveRequest(first.uri))).toEqual([UNCHECKED, 'haip.client_id_prefix'])
       const second = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, responseMode: 'direct_post.jwt' })
       expect(found(second.request, 'vp.client_metadata.key_reused')).toMatchObject({
         severity: 'warning',
         message: expect.stringContaining('was used in another request'),
       })
+      expect(found(second.request, 'haip.ephemeral_key')).toMatchObject({ severity: 'warning', step: 'request' })
 
       const metadata = first.payload.client_metadata as { jwks: { keys: Array<Record<string, unknown>> } }
       const { alg: _, ...withoutAlg } = metadata.jwks.keys[0] ?? {}
@@ -1736,7 +1743,8 @@ describe('presentation', () => {
           area: 'presentation',
         },
         expect.objectContaining({ code: 'vp.response.no_redirect_uri', severity: 'info' }),
-        ...HAIP_UNMET_BY_DEFAULT.map((code) => expect.objectContaining({ code, step: 'presentation' })),
+        // The rules the request breaks were reported when it was resolved.
+        expect.objectContaining({ code: HAIP_SUMMARY, severity: 'info' }),
       ])
       const [exchange] = await verifications()
       expect(exchange?.findings).toEqual(result.findings)
@@ -1749,6 +1757,7 @@ describe('presentation', () => {
         UNCHECKED,
         'vp.response.unencrypted',
         ...HAIP_UNMET_BY_DEFAULT,
+        HAIP_SUMMARY,
       ])
     })
 
@@ -1804,7 +1813,12 @@ describe('presentation', () => {
 
       it('answers a request with warnings and info only', async () => {
         const { request } = await resolve({ dcqlQuery: FAKE_SD_JWT_PID_QUERY, parameters: { aud: undefined } })
-        expect(codes(request)).toEqual([UNCHECKED, 'vp.request_object.aud_missing', 'vp.response.unencrypted'])
+        expect(codes(request)).toEqual([
+          UNCHECKED,
+          'vp.request_object.aud_missing',
+          'vp.response.unencrypted',
+          ...HAIP_UNMET_BY_DEFAULT,
+        ])
         await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
       })
     })

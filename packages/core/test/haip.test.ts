@@ -7,6 +7,7 @@ import {
   type Exchange,
   formatProfileSummary,
   openWallet,
+  PresentationRequestError,
   type ProfileReport,
   type ResolvedPresentationRequest,
   StrictModeError,
@@ -111,13 +112,13 @@ describe('HAIP 1.0 report', () => {
         expect.objectContaining({ rule: 'x5c_no_trust_anchor', met: true }),
         expect.objectContaining({ rule: 'signing_alg', met: true, spec: 'OpenID4VC HAIP 1.0 §7' }),
         expect.objectContaining({ rule: 'credential_formats', met: true }),
+        expect.objectContaining({ rule: 'encryption_enc_values', met: true }),
+        expect.objectContaining({ rule: 'ephemeral_key', met: true }),
         expect.objectContaining({
           rule: 'response_encryption',
           met: true,
           detail: expect.stringMatching(/^encrypted with ECDH-ES on P-256 and A(128|256)GCM$/),
         }),
-        expect.objectContaining({ rule: 'encryption_enc_values', met: true }),
-        expect.objectContaining({ rule: 'ephemeral_key', met: true }),
         expect.objectContaining({
           rule: 'holder_binding',
           met: true,
@@ -164,19 +165,14 @@ describe('HAIP 1.0 report', () => {
       'x5c_leaf_not_self_signed',
       'x5c_no_trust_anchor',
     ])
+    // Each rule once, when the request was resolved; the answer adds the summary.
     expect(result.findings.filter(({ code }) => code.startsWith('haip.'))).toEqual([
-      expect.objectContaining({
-        code: 'haip.not_met',
-        severity: 'info',
-        message:
-          'the exchange met 5 of 10 OpenID4VP rules of HAIP 1.0 checked; not request_uri_signed, response_mode, client_id_prefix, x5c_leaf_not_self_signed, x5c_no_trust_anchor',
-      }),
       {
         code: 'haip.request_uri_signed',
         severity: 'warning',
         message: 'HAIP 1.0: a signed Request Object passed by value, not by request_uri',
         spec: 'OpenID4VC HAIP 1.0 §5.1, OpenID4VP 1.0 §5.10',
-        step: 'presentation',
+        step: 'request',
         area: 'presentation',
       },
       expect.objectContaining({ code: 'haip.response_mode', severity: 'warning' }),
@@ -186,6 +182,12 @@ describe('HAIP 1.0 report', () => {
       }),
       expect.objectContaining({ code: 'haip.x5c_leaf_not_self_signed', severity: 'warning' }),
       expect.objectContaining({ code: 'haip.x5c_no_trust_anchor', severity: 'warning' }),
+      expect.objectContaining({
+        code: 'haip.not_met',
+        severity: 'info',
+        message:
+          'the exchange met 5 of 10 OpenID4VP rules of HAIP 1.0 checked; not request_uri_signed, response_mode, client_id_prefix, x5c_leaf_not_self_signed, x5c_no_trust_anchor',
+      }),
     ])
     // direct_post: response_mode is not met, so the encryption rules are left out, not counted twice.
     expect(exchange.profiles?.haip?.items.map(({ rule }) => rule)).not.toContain('response_encryption')
@@ -282,6 +284,7 @@ describe('HAIP 1.0 report', () => {
 
       expect(error).toBeInstanceOf(StrictModeError)
       expect((error as StrictModeError).findings.map(({ code }) => code)).toEqual(['haip.x5c_no_trust_anchor'])
+      expect(unmet((error as StrictModeError).profiles?.haip)).toEqual(['x5c_no_trust_anchor'])
       expect(verifier.responses).toHaveLength(0)
     })
 
@@ -311,7 +314,7 @@ describe('HAIP 1.0 report', () => {
     expect(exchange.findings.map(({ code }) => code)).toContain('haip.met')
   })
 
-  it('profiles a presentation the verifier refused, and leaves the resolved request itself unprofiled', async () => {
+  it('profiles a presentation the verifier refused, and leaves the resolved request its own report', async () => {
     await setUp()
     verifier.refuse()
     const request = await wallet.presentation.resolveRequest((await verifier.request(HAIP_REQUEST)).uri)
@@ -322,6 +325,110 @@ describe('HAIP 1.0 report', () => {
     expect(exchange.status).toBe('failed')
     expect(exchange.profiles?.haip?.met).toBe(true)
     expect(request.findings.map(({ code }) => code).filter((code) => code.startsWith('haip.'))).toEqual([])
+    const rules = (report: ProfileReport | undefined) => report?.items.map(({ rule }) => rule)
+    expect(rules(request.profiles?.haip)).not.toContain('response_encryption')
+    expect(rules(exchange.profiles?.haip)).toContain('response_encryption')
+  })
+
+  it('checks the rules a request decides alone when it is resolved, answered or not', async () => {
+    await setUp()
+    const { uri } = await verifier.request({
+      ...HAIP_REQUEST,
+      clientIdPrefix: 'x509_san_dns',
+      parameters: {
+        client_metadata: { ...verifier.federationMetadata(), encrypted_response_enc_values_supported: ['A128GCM'] },
+      },
+    })
+    const request = await wallet.presentation.resolveRequest(uri)
+
+    expect(unmet(request.profiles?.haip)).toEqual(['client_id_prefix', 'encryption_enc_values'])
+    expect(
+      request.findings
+        .filter(({ code }) => code.startsWith('haip.'))
+        .map(({ code, severity, step }) => [code, severity, step]),
+    ).toEqual([
+      ['haip.client_id_prefix', 'warning', 'request'],
+      ['haip.encryption_enc_values', 'warning', 'request'],
+    ])
+  })
+
+  it('keeps the request report on an exchange that fails before anything is sent', async () => {
+    await setUp()
+    const { uri } = await verifier.request({
+      ...HAIP_REQUEST,
+      dcqlQuery: { credentials: [{ id: 'other', format: 'dc+sd-jwt', meta: { vct_values: ['urn:other'] } }] },
+    })
+    const request = await wallet.presentation.resolveRequest(uri)
+    const error = await wallet.presentation.present(request).catch((caught: { exchangeId?: string }) => caught)
+    const exchange = await exchangeOf(error.exchangeId ?? '')
+    expect(verifier.responses).toHaveLength(0)
+    expect(exchange.profiles).toEqual(request.profiles)
+    expect(exchange.findings.map(({ code }) => code)).not.toContain('haip.met')
+  })
+
+  describe('a request that fails to resolve', () => {
+    async function failure(options: FakeRequestOptions, scheme = 'openid4vp:', strict = false) {
+      await setUp({ strict })
+      const { uri } = await verifier.request(options)
+      const error = await wallet.presentation
+        .resolveRequest(uri.replace(/^openid4vp:/, scheme))
+        .catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(PresentationRequestError)
+      const failed = error as PresentationRequestError
+      return { failed, exchange: await exchangeOf(failed.exchangeId ?? '') }
+    }
+    const haipOf = (findings: readonly { code: string; severity: string; step?: string }[]) =>
+      findings.filter(({ code }) => code.startsWith('haip.')).map(({ code, severity, step }) => [code, severity, step])
+
+    it.each([
+      ['openid4vp:', 'warning'],
+      ['haip-vp:', 'error'],
+    ])('carries the rules it breaks on the error and in the log (%s, %s)', async (scheme, severity) => {
+      const { failed, exchange } = await failure(
+        {
+          ...HAIP_REQUEST,
+          clientIdPrefix: 'x509_san_dns',
+          delivery: 'by_value',
+          parameters: { transaction_data: ['not transaction data'] },
+        },
+        scheme,
+      )
+
+      expect(failed.errorCode).toBe('invalid_transaction_data')
+      expect(haipOf(failed.findings)).toEqual([
+        ['haip.request_uri_signed', severity, 'request'],
+        ['haip.client_id_prefix', severity, 'request'],
+      ])
+      expect(exchange.findings).toEqual(failed.findings)
+      expect(exchange.profiles).toEqual(failed.profiles)
+      // Its encryption keys were compared with no earlier request's: nothing says they are new.
+      expect(failed.profiles?.haip?.items.map(({ rule }) => rule)).toEqual([
+        'response_type',
+        'dcql_query',
+        'request_uri_signed',
+        'response_mode',
+        'client_id_prefix',
+        'x5c_leaf_not_self_signed',
+        'x5c_no_trust_anchor',
+        'signing_alg',
+        'credential_formats',
+        'encryption_enc_values',
+      ])
+    })
+
+    it('has the response_type of a request refused for it, each rule once', async () => {
+      const { failed } = await failure({ ...HAIP_REQUEST, parameters: { response_type: 'token' } })
+      expect(failed.errorCode).toBe('unsupported_response_type')
+      expect(haipOf(failed.findings)).toEqual([['haip.response_type', 'warning', 'request']])
+      expect(unmet(failed.profiles?.haip)).toEqual(['response_type'])
+    })
+
+    it('has no report when nothing could be read of the request', async () => {
+      await setUp()
+      const error = await wallet.presentation.resolveRequest('openid4vp://?foo=bar').catch((caught: unknown) => caught)
+      expect((error as PresentationRequestError).profiles).toBeUndefined()
+      expect(haipOf((error as PresentationRequestError).findings)).toEqual([])
+    })
   })
 })
 

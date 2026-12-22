@@ -45,6 +45,8 @@ describe('request_uri_method=post', () => {
   }
 
   const codes = (findings: readonly { code: string }[]) => findings.map(({ code }) => code)
+  /** The HAIP 1.0 rules the FakeVerifier's default request does not meet: x509_san_dns, direct_post. */
+  const HAIP_UNMET = ['haip.response_mode', 'haip.client_id_prefix']
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'medusa-request-uri-post-test-'))
@@ -105,7 +107,12 @@ describe('request_uri_method=post', () => {
         },
       },
     })
-    expect(codes(request.findings)).toEqual(['vp.request_object.not_encrypted', UNCHECKED, 'vp.response.unencrypted'])
+    expect(codes(request.findings)).toEqual([
+      'vp.request_object.not_encrypted',
+      UNCHECKED,
+      'vp.response.unencrypted',
+      ...HAIP_UNMET,
+    ])
   })
 
   it('sends a new wallet_nonce for every request', async () => {
@@ -124,7 +131,7 @@ describe('request_uri_method=post', () => {
         walletNonce: { check: 'match' },
       },
     })
-    expect(codes(request.findings)).toEqual([UNCHECKED, 'vp.response.unencrypted'])
+    expect(codes(request.findings)).toEqual([UNCHECKED, 'vp.response.unencrypted', ...HAIP_UNMET])
     expect(request.verifier.clientId).toBe(`x509_san_dns:${FAKE_VERIFIER_HOST}`)
 
     const [exchange] = await wallet.exchanges.list({ kind: 'verification' })

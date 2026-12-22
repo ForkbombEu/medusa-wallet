@@ -1,5 +1,6 @@
 import type { CredentialFormat } from '../credentials/types.js'
 import type { Finding } from '../findings.js'
+import type { ExchangeProfiles } from './haip.js'
 import type { RequestUriPostLog } from './request-uri-post.js'
 
 /*
@@ -373,6 +374,11 @@ export interface ResolvedPresentationRequest {
    * With strict mode on for `presentation`, an `error` among them refuses the request instead (StrictModeError).
    */
   findings: Finding[]
+  /**
+   * The interoperability profiles the request was checked against (`haip`, OpenID4VC HAIP 1.0): the rules it decides
+   * alone, each one not met also among `findings`. The answer's rules are in its exchange's `profiles`.
+   */
+  profiles?: ExchangeProfiles
   /**
    * The authorization request as resolved: the Request Object's claims for a signed request, the URI's parameters for
    * a plain one (`dcql_query`, `client_metadata`, every parameter as sent).
