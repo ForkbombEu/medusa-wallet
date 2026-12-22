@@ -16,6 +16,7 @@ import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { readIssuerTrustAnchors } from './issuance/issuer-x509.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 import { createReceiptVerification } from './issuance/receipt.js'
+import type { ExternalAttester, SupplyKeyAttester } from './keys/key-attestation.js'
 import { walletProviderUrlProblem } from './keys/wallet-provider.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
@@ -68,6 +69,16 @@ export interface WalletOptions extends AgentOptions {
    * not https (http too with `allowInsecureHttp`) fails `openWallet` with a TypeError.
    */
   walletProviderUrl?: string
+  /**
+   * Gives the attester that signs the key attestations in place of medusa's own: a P-256 private JWK and its
+   * certificate, e.g. one every wallet of a deployment shares, so an issuer registers one certificate for them all. It
+   * is asked for each time an attestation is needed, never before, so a rotated key signs at once and a missing one
+   * keeps no wallet from opening. When it rejects, or gives a key that is not P-256 or not its certificate's, the
+   * issuance fails (IssuanceError): medusa never signs in its place. The key signs through WebCrypto and is not stored;
+   * medusa's own attester, kept in the wallet store, is left as it is. Not with `walletProviderUrl`: both fail
+   * `openWallet` with a TypeError.
+   */
+  keyAttester?: SupplyKeyAttester
   /**
    * Strict mode (see `STANDARDS.md`, Findings and strict mode). Off (the default), every finding is reported and kept
    * in the exchange log, and no flow is refused for one: medusa is a test and reporting tool. On, an `error` finding of
@@ -122,6 +133,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       allowInsecureHttp: options.allowInsecureHttp ?? false,
     })
     if (problem) throw new TypeError(`Invalid wallet provider: ${problem}`)
+    if (options.keyAttester) throw new TypeError('Give a walletProviderUrl or a keyAttester, not both')
   }
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
@@ -143,6 +155,12 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const store = createExchangeStore(agent)
   const anchors = options.federationTrustAnchors ?? []
   const strict = options.strict ?? STRICT_OFF
+  let attester: ExternalAttester | undefined
+  if (options.keyAttester) attester = { type: 'supplied', supply: options.keyAttester }
+  if (walletProviderUrl !== undefined) {
+    const provider = { url: walletProviderUrl, fetch: agent.config.agentDependencies.fetch }
+    attester = { type: 'wallet_provider', provider }
+  }
   const status = createStatusChecker(agent, { recorder, store, strict })
   // One for the wallet: it wraps the agent's verification, which receipt and import share.
   const receipt = createReceiptVerification(agent)
@@ -172,9 +190,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       receipt,
       checkStatusOnReceipt: status.checkOnReceipt,
       issuerAnchors,
-      ...(walletProviderUrl !== undefined && {
-        walletProvider: { url: walletProviderUrl, fetch: agent.config.agentDependencies.fetch },
-      }),
+      ...(attester && { attester }),
       strict,
       ...(anchors.length > 0 && {
         issuerTrust: createIssuerTrustCheck({

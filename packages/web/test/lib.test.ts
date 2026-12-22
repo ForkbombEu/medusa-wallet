@@ -1,6 +1,7 @@
 import defaults from '@medusa-wallet/config/defaults.json'
 import { IssuanceError, OfferResolutionError } from '@medusa-wallet/core'
 import { describe, expect, it, vi } from 'vitest'
+import { selfSignedCertificate } from '../../core/test/support/certificate.js'
 import {
   authorizationResponse,
   callbackUri,
@@ -37,7 +38,6 @@ import {
 } from '../src/lib/settings.js'
 import { printSignature } from '../src/lib/signature.js'
 import { trustView, verifierTrustView } from '../src/lib/trust.js'
-import { selfSignedCertificate } from './certificate.js'
 import { offer, session } from './support.js'
 
 const DEFAULT_FEDERATION_TRUST_ANCHORS = defaults.federation.trustAnchors

@@ -1,9 +1,12 @@
 import { type AgentContext, JwsService, JwtPayload, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import type { MedusaAgent } from '../agent.js'
-import { decodeJws } from '../federation/jws.js'
+import { IssuanceError } from '../errors.js'
+import { fetchErrorMessage } from '../exchanges/http.js'
+import { base64UrlEncode, decodeJws } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
 import { levelFindings, type ProofTypeMetadata, providerAttestationFindings } from './attestation-findings.js'
 import type { AttestHolderKey, ProofType } from './holder-binding.js'
+import { readKeyAttester, type SuppliedKeyAttester } from './supplied-attester.js'
 import { requestKeyAttestation, type WalletProviderOptions } from './wallet-provider.js'
 
 /**
@@ -50,6 +53,25 @@ export async function loadKeyAttester(agent: MedusaAgent): Promise<KeyAttester> 
   return attester
 }
 
+// What medusa's own attester and a supplied one alike claim of `attestedKey`.
+function attestationClaims(attestedKey: Kms.PublicJwk, nonce: string | undefined) {
+  const iat = Math.floor(Date.now() / 1000)
+  return {
+    iat,
+    exp: iat + ATTESTATION_LIFETIME_SECONDS,
+    attested_keys: [attestedKey.toJson({ includeKid: true })],
+    key_storage: CLAIMED_RESISTANCE,
+    user_authentication: CLAIMED_RESISTANCE,
+    ...(nonce !== undefined && { nonce }),
+  }
+}
+
+const attestationHeader = (certificate: string) => ({
+  alg: 'ES256' as const,
+  typ: 'key-attestation+jwt',
+  x5c: [certificate],
+})
+
 /**
  * Signs a `key-attestation+jwt` listing `attestedKey`. The key's `kid` must be its KMS key id:
  * Credo signs the proof with the first attested key and looks it up by `kid`. `nonce`, the issuer's
@@ -61,21 +83,35 @@ export async function createKeyAttestation(
   attestedKey: Kms.PublicJwk,
   nonce?: string,
 ): Promise<string> {
-  const now = Math.floor(Date.now() / 1000)
+  const { iat, exp, ...additionalClaims } = attestationClaims(attestedKey, nonce)
   return agentContext.resolve(JwsService).createJwsCompact(agentContext, {
     keyId: attester.keyId,
-    payload: new JwtPayload({
-      iat: now,
-      exp: now + ATTESTATION_LIFETIME_SECONDS,
-      additionalClaims: {
-        attested_keys: [attestedKey.toJson({ includeKid: true })],
-        key_storage: CLAIMED_RESISTANCE,
-        user_authentication: CLAIMED_RESISTANCE,
-        ...(nonce !== undefined && { nonce }),
-      },
-    }),
-    protectedHeaderOptions: { alg: 'ES256', typ: 'key-attestation+jwt', x5c: [attester.certificate] },
+    payload: new JwtPayload({ iat, exp, additionalClaims }),
+    protectedHeaderOptions: attestationHeader(attester.certificate),
   })
+}
+
+/** Gives the wallet its supplied attester; whatever it resolves to is checked before it signs. */
+export type SupplyKeyAttester = () => Promise<SuppliedKeyAttester>
+
+/**
+ * The same attestation, signed by the attester `supply` gives, outside the KMS: its key is not the wallet's, so it is
+ * never stored. Throws IssuanceError when there is none or it cannot sign.
+ */
+async function createSuppliedKeyAttestation(
+  supply: SupplyKeyAttester,
+  attestedKey: Kms.PublicJwk,
+  nonce: string | undefined,
+): Promise<string> {
+  let signer: Awaited<ReturnType<typeof readKeyAttester>>
+  try {
+    signer = await readKeyAttester(await supply())
+  } catch (cause) {
+    throw new IssuanceError(`The supplied key attester cannot sign: ${fetchErrorMessage(cause)}`, undefined, { cause })
+  }
+  const encode = (part: object) => base64UrlEncode(new TextEncoder().encode(JSON.stringify(part)))
+  const input = `${encode(attestationHeader(signer.certificate))}.${encode(attestationClaims(attestedKey, nonce))}`
+  return `${input}.${base64UrlEncode(await signer.sign(new TextEncoder().encode(input)))}`
 }
 
 /** A key attestation the wallet sent, or was about to send, to an issuer: who signed it and what it claims. */
@@ -83,8 +119,11 @@ export interface KeyAttestationLog {
   credentialConfigurationId: string
   /** The proof it goes in: the `key_attestation` header of a `jwt` proof, or the `attestation` proof itself. */
   proofType: ProofType
-  /** `medusa`, the wallet's own self-signed test attester, or `wallet_provider`, the one at `url`. */
-  attester: { type: 'medusa' } | { type: 'wallet_provider'; url: string }
+  /**
+   * `medusa`, the wallet's own self-signed test attester, `supplied`, the one the caller gave the wallet
+   * (`keyAttester`), or `wallet_provider`, the one at `url`.
+   */
+  attester: { type: 'medusa' } | { type: 'supplied' } | { type: 'wallet_provider'; url: string }
   /** The subject of the certificate it is signed with (the `x5c` leaf), when it carries a readable one. */
   signedBy?: string
   /** What the attester claims of the key's storage and of the user's authentication (ISO 18045 levels, or others). */
@@ -114,13 +153,18 @@ function signerSubject(x5c: unknown): string | undefined {
   }
 }
 
+/** Who attests the holder keys instead of medusa's own attester. */
+export type ExternalAttester =
+  | { type: 'wallet_provider'; provider: WalletProviderOptions }
+  | { type: 'supplied'; supply: SupplyKeyAttester }
+
 /**
- * What attests the wallet's holder keys: the wallet provider when there is one, else medusa's own attester, never one
- * in place of the other.
+ * What attests the wallet's holder keys: `external` when there is one, else medusa's own attester, never one in place
+ * of the other.
  */
 export function createKeyAttestations(
   agent: MedusaAgent,
-  walletProvider: WalletProviderOptions | undefined,
+  external: ExternalAttester | undefined,
 ): (listener: KeyAttestationListener) => AttestHolderKey {
   // Loaded once per wallet session; the binding runs per credential configuration.
   let own: Promise<KeyAttester> | undefined
@@ -134,19 +178,31 @@ export function createKeyAttestations(
   return ({ log, report, metadataOf }) =>
     async (agentContext, holderKey, { credentialConfigurationId, proofType, nonce }) => {
       const metadata = metadataOf(credentialConfigurationId, proofType)
-      const attestation = walletProvider
-        ? await requestKeyAttestation(walletProvider, {
-            holderKey,
-            nonce,
-            inspect: async (answer) =>
-              report(...(await providerAttestationFindings(agent, walletProvider.url, answer, metadata))),
-          })
-        : await createKeyAttestation(agentContext, await attester(), holderKey, nonce)
+      let attestation: string
+      let signer: KeyAttestationLog['attester']
+      if (external?.type === 'wallet_provider') {
+        const { provider } = external
+        attestation = await requestKeyAttestation(provider, {
+          holderKey,
+          nonce,
+          inspect: async (answer) =>
+            report(...(await providerAttestationFindings(agent, provider.url, answer, metadata))),
+        })
+        signer = { type: 'wallet_provider', url: provider.url }
+      } else if (external?.type === 'supplied') {
+        attestation = await createSuppliedKeyAttestation(external.supply, holderKey, nonce)
+        signer = { type: 'supplied' }
+      } else {
+        attestation = await createKeyAttestation(agentContext, await attester(), holderKey, nonce)
+        signer = { type: 'medusa' }
+      }
       const decoded = decodeJws(attestation)
       const { header, payload } = decoded
-      // medusa's own is known to be self-signed; only the levels it claims can explain a refusal.
-      if (!walletProvider) {
-        report(...levelFindings("medusa's own key attestation", decoded, metadata?.key_attestations_required))
+      // medusa signed these itself; of what they say, only the levels they claim can explain a refusal.
+      if (signer.type !== 'wallet_provider') {
+        const what =
+          signer.type === 'medusa' ? "medusa's own key attestation" : "the supplied attester's key attestation"
+        report(...levelFindings(what, decoded, metadata?.key_attestations_required))
       }
       const signedBy = signerSubject(header.x5c)
       const keyStorage = strings(payload.key_storage)
@@ -154,7 +210,7 @@ export function createKeyAttestations(
       log({
         credentialConfigurationId,
         proofType,
-        attester: walletProvider ? { type: 'wallet_provider', url: walletProvider.url } : { type: 'medusa' },
+        attester: signer,
         ...(signedBy !== undefined && { signedBy }),
         ...(keyStorage && { keyStorage }),
         ...(userAuthentication && { userAuthentication }),

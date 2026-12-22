@@ -488,6 +488,9 @@ export function verifierAttesterInputProblem(
 /** What the Settings and the exchange log call medusa's own key attester. */
 export const OWN_ATTESTER = "Medusa's own test attester (self-signed)"
 
+/** What they call the attester the web app supplies the wallet with (core `keyAttester`). */
+export const DEPLOYMENT_ATTESTER = "This deployment's attester (shared test key)"
+
 /**
  * The wallet provider the Settings add form holds: the URL of its key attestation endpoint, trimmed. Throws with the
  * reason when medusa cannot use it, or when `providers` already holds it.

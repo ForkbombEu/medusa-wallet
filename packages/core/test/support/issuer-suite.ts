@@ -66,7 +66,7 @@ export const attestationCases = cases.filter(
 )
 
 /** Opens a fresh Node.js wallet in its own temporary directory before each test of the enclosing describe. */
-export function useNodeWallet(options: Pick<WalletOptions, 'walletProviderUrl'> = {}): () => Wallet {
+export function useNodeWallet(options: Pick<WalletOptions, 'walletProviderUrl' | 'keyAttester'> = {}): () => Wallet {
   let dir: string
   let wallet: Wallet
 

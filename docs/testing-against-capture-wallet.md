@@ -144,6 +144,7 @@ The suite is split into files so Vitest runs them in parallel, one process each 
 | `issuers-authorization-code.e2e.test.ts`     | per-issuer combinations over `authorization_code`                                              |
 | `issuers-attestation-proof-type.e2e.test.ts` | attestation proof type                                                                         |
 | `issuers-wallet-provider.e2e.test.ts`        | keys attested by the EUDI wallet provider, `jwt` and `attestation` proofs                      |
+| `issuers-supplied-attester.e2e.test.ts`      | keys attested by a supplied attester made for the run, `jwt` and `attestation` proofs          |
 | `issuers-session-options-sd-jwt.e2e.test.ts` | session options on the SD-JWT VC representative                                                |
 | `issuers-session-options-mdoc.e2e.test.ts`   | session options on the mdoc representative                                                     |
 | `issuers-browser-platform.e2e.test.ts`       | browser platform: receive, delete with notification, encrypted                                 |

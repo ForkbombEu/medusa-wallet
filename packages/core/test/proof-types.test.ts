@@ -1,3 +1,4 @@
+import { verify, X509Certificate } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,7 +6,16 @@ import { Kms } from '@credo-ts/core'
 import { browserPlatform } from '@medusa-wallet/browser'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_REDIRECT_URI, IssuanceError, openWallet, type Wallet, type WalletPlatform } from '../src/index.js'
+import {
+  DEFAULT_REDIRECT_URI,
+  IssuanceError,
+  openWallet,
+  type SuppliedKeyAttester,
+  type Wallet,
+  type WalletOptions,
+  type WalletPlatform,
+} from '../src/index.js'
+import { generateKeyAttester } from './support/certificate.js'
 import { FAKE_CONFIGURATION, FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { addWalletProvider, attest, FAKE_WALLET_PROVIDER } from './support/fake-wallet-provider.js'
 import { TestIssuer } from './support/test-issuer.js'
@@ -340,6 +350,149 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
         area: 'issuance',
       },
     ])
+  })
+
+  // Up to three issuances a test, each written to disk by the Node.js platform.
+  describe('with a supplied attester', { timeout: 20_000 }, () => {
+    const attester = generateKeyAttester()
+    let supply: () => Promise<SuppliedKeyAttester>
+    let asked: number
+
+    const reopen = async (options: Partial<WalletOptions> = {}) => {
+      await wallet.close()
+      wallet = await openWallet({ platform, ...options })
+    }
+    const keyAttester = () => {
+      asked += 1
+      return supply()
+    }
+    let platform: WalletPlatform
+
+    beforeEach(async () => {
+      supply = async () => attester
+      asked = 0
+      platform = platformFor(issuer, join(dir, 'supplied'))
+      await reopen({ keyAttester })
+    })
+
+    const verified = (attestation: string) => {
+      const [header, payload, signature] = attestation.split('.')
+      const { x5c } = decodePart(header) as { x5c: string[] }
+      const { publicKey } = new X509Certificate(Buffer.from(x5c[0] ?? '', 'base64'))
+      const key = { key: publicKey, dsaEncoding: 'ieee-p1363' as const }
+      const input = Buffer.from(`${header}.${payload}`)
+      return { x5c, valid: verify('sha256', input, key, Buffer.from(signature ?? '', 'base64url')) }
+    }
+
+    it('signs the attestation proof with it, and logs who signed', async () => {
+      offering(['attestation'])
+
+      await wallet.issuance.receivePreAuthorized(await resolve())
+
+      const attestation = credentialRequests[0]?.proofs?.attestation?.[0] ?? ''
+      expect(verified(attestation)).toEqual({ x5c: [attester.certificate], valid: true })
+      expect(decodePart(attestation.split('.')[0])).toMatchObject({ alg: 'ES256', typ: 'key-attestation+jwt' })
+      expect(decodePart(attestation.split('.')[1])).toMatchObject({ nonce: 'nonce-1' })
+      const [exchange] = await wallet.exchanges.list()
+      expect(exchange?.keyAttestations).toEqual([
+        {
+          credentialConfigurationId: FAKE_CONFIGURATION,
+          proofType: 'attestation',
+          attester: { type: 'supplied' },
+          signedBy: 'CN=Medusa supplied test attester',
+          keyStorage: ['iso_18045_moderate'],
+          userAuthentication: ['iso_18045_moderate'],
+        },
+      ])
+      expect(JSON.stringify(exchange)).not.toContain(attester.privateJwk.d)
+    })
+
+    it('goes in the header of a jwt proof the holder key signs, without a nonce', async () => {
+      offering(['jwt', 'attestation'])
+
+      await wallet.issuance.receivePreAuthorized(await resolve())
+
+      const header = decodePart(credentialRequests[0]?.proofs?.jwt?.[0]?.split('.')[0])
+      expect(verified(String(header.key_attestation)).valid).toBe(true)
+      const claims = decodePart(String(header.key_attestation).split('.')[1])
+      expect(claims.nonce).toBeUndefined()
+      expect(claims.attested_keys).toMatchObject([{ x: (header.jwk as { x: string }).x }])
+    })
+
+    it('has the levels it claims reported when the issuer accepts others', async () => {
+      offering(['jwt'], { key_storage: ['iso_18045_high'], user_authentication: ['iso_18045_moderate'] })
+
+      await wallet.issuance.receivePreAuthorized(await resolve())
+
+      const [exchange] = await wallet.exchanges.list()
+      expect(exchange?.findings.filter(({ code }) => code.startsWith('vci.key_attestation.'))).toEqual([
+        expect.objectContaining({
+          code: 'vci.key_attestation.key_storage_not_accepted',
+          severity: 'warning',
+          message:
+            "the supplied attester's key attestation claims key_storage iso_18045_moderate, and the issuer accepts only iso_18045_high",
+        }),
+      ])
+    })
+
+    it('is asked for only when an attestation is needed, each time, so a rotated key signs at once', async () => {
+      offering(['attestation'])
+      const offer = await resolve()
+      expect(asked).toBe(0)
+      await wallet.issuance.receivePreAuthorized(offer)
+      const rotated = generateKeyAttester()
+      supply = async () => rotated
+      await wallet.issuance.receivePreAuthorized(await resolve())
+
+      expect(asked).toBe(2)
+      expect(verified(credentialRequests[1]?.proofs?.attestation?.[0] ?? '').x5c).toEqual([rotated.certificate])
+    })
+
+    it('leaves the attester of the wallet as it was', async () => {
+      offering(['attestation'])
+      const signerOf = (request: CredentialRequestBody | undefined) =>
+        verified(request?.proofs?.attestation?.[0] ?? '').x5c
+      await reopen()
+      await wallet.issuance.receivePreAuthorized(await resolve())
+      await reopen({ keyAttester })
+      await wallet.issuance.receivePreAuthorized(await resolve())
+      await reopen()
+      await wallet.issuance.receivePreAuthorized(await resolve())
+
+      const [before, supplied, after] = credentialRequests.map(signerOf)
+      expect(supplied).toEqual([attester.certificate])
+      expect(before).not.toEqual(supplied)
+      expect(after).toEqual(before)
+    })
+
+    it.each<[string, () => Promise<SuppliedKeyAttester>, string]>([
+      ['is missing', () => Promise.reject(new Error('no file')), 'no file'],
+      [
+        'has the certificate of another key',
+        async () => ({ ...attester, certificate: generateKeyAttester().certificate }),
+        'its certificate is for another key',
+      ],
+    ])('fails the issuance when it %s, never signing in its place', async (_name, broken, reason) => {
+      offering(['jwt'])
+      supply = broken
+
+      const attempt = wallet.issuance.receivePreAuthorized(await resolve())
+
+      await expect(attempt).rejects.toBeInstanceOf(IssuanceError)
+      await expect(attempt).rejects.toThrow(`The supplied key attester cannot sign: ${reason}`)
+      expect(credentialRequests).toEqual([])
+      const [exchange] = await wallet.exchanges.list()
+      expect(exchange?.status).toBe('failed')
+      expect(exchange?.keyAttestations).toBeUndefined()
+    })
+
+    it('does not open with a wallet provider too', async () => {
+      const both = { platform: platformFor(issuer, join(dir, 'both')), walletProviderUrl: FAKE_WALLET_PROVIDER }
+
+      await expect(openWallet({ ...both, keyAttester })).rejects.toThrow(
+        new TypeError('Give a walletProviderUrl or a keyAttester, not both'),
+      )
+    })
   })
 
   it('does not open with a wallet provider that is not https, unless insecure http is allowed', async () => {
