@@ -22,7 +22,8 @@ import { issuerTrustFindings } from '../federation/findings.js'
 import type { IssuerTrustCheck } from '../federation/issuer-trust.js'
 import { type StrictMode, strictRefusals } from '../findings.js'
 import { assertProofTypeOffered, type ProofType, p256JwkBinding } from '../keys/holder-binding.js'
-import { type KeyAttester, loadKeyAttester } from '../keys/key-attestation.js'
+import { createKeyAttestations } from '../keys/key-attestation.js'
+import type { WalletProviderOptions } from '../keys/wallet-provider.js'
 import { assessIssuer, type DocumentReplay } from './assessment.js'
 import { AUTHORIZATION_CODE_GRANT, PRE_AUTHORIZED_GRANT } from './assessment-checks.js'
 import {
@@ -139,6 +140,8 @@ export interface IssuanceExchanges {
   checkStatusOnReceipt: StatusChecker['checkOnReceipt']
   /** The issuer trust anchors (`trust: { certificates }`) each received credential's chain is checked against. */
   issuerAnchors?: readonly X509Certificate[]
+  /** The wallet provider that attests the holder keys; absent, medusa's own self-signed attester does. */
+  walletProvider?: WalletProviderOptions
   /**
    * Strict mode: an `error` finding of an area it is on for refuses the issuance (StrictModeError); for the issuer
    * assessment (`issuance`) and federation trust (`trust`), before any request that changes state on the issuer.
@@ -163,19 +166,12 @@ export function createIssuance(
     issuerTrust,
     checkStatusOnReceipt,
     issuerAnchors = [],
+    walletProvider,
     strict,
   }: IssuanceExchanges,
 ): Issuance {
   const holder = agent.openid4vc.holder
-  // Loaded once per wallet session; the resolver runs per credential configuration.
-  let keyAttester: Promise<KeyAttester> | undefined
-  const attester = () => {
-    keyAttester ??= loadKeyAttester(agent).catch((error: unknown) => {
-      keyAttester = undefined
-      throw error
-    })
-    return keyAttester
-  }
+  const attestKeys = createKeyAttestations(agent, walletProvider)
   /**
    * What each flow call does before any request that changes state on the issuer (a PAR or token request): resolves
    * the issuer's federation trust (when the wallet has anchors and `exchange` has none yet) and reports it as findings
@@ -328,6 +324,9 @@ export function createIssuance(
     },
   ): Promise<Credential[]> {
     const verification = receipt.session()
+    const attest = attestKeys((attestation) => {
+      exchange.keyAttestations = [...(exchange.keyAttestations ?? []), attestation]
+    })
     const response = await recorder.step('issuance', async (): Promise<Issued> => {
       const { metadata, offeredCredentialConfigurations } = resolvedCredentialOffer
       const plan = planEncryption(metadata.credentialIssuer, options.encrypt === true)
@@ -360,7 +359,7 @@ export function createIssuance(
                   ...(options.clientId !== undefined && { clientId: options.clientId }),
                   ...(credentialConfigurationIds && { credentialConfigurationIds }),
                   allowedProofOfPossessionSignatureAlgorithms: ['ES256'],
-                  credentialBindingResolver: p256JwkBinding(attester, options.proofType),
+                  credentialBindingResolver: p256JwkBinding(attest, options.proofType),
                 }),
               ),
             ),
@@ -368,6 +367,8 @@ export function createIssuance(
         } catch (cause) {
           // A credential Credo could not decode still has its problems reported, beside the failure.
           recorder.report(...(await verification.unstorable()))
+          // medusa's own reason not to send the request, e.g. the wallet provider's failure: nothing failed at the issuer.
+          if (cause instanceof IssuanceError) throw cause
           throw new IssuanceError(`Credential request failed: ${errorMessage(cause)}`, issuerResponse(cause), {
             cause,
           })

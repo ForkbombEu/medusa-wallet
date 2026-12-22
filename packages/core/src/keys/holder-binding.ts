@@ -1,14 +1,30 @@
-import { Kms } from '@credo-ts/core'
+import { type AgentContext, Kms } from '@credo-ts/core'
 import type { OpenId4VciCredentialBindingResolver, OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
 import { IssuanceError } from '../errors.js'
 import { rememberHolderKey } from './holder-keys.js'
-import { createKeyAttestation, type KeyAttester } from './key-attestation.js'
 
 /**
  * OpenID4VCI 1.0 proof types medusa can send: `jwt` (Appendix F.1), signed by the holder key, or `attestation`
  * (Appendix F.3), a key attestation carrying the issuer's `c_nonce`, which the holder key does not sign.
  */
 export type ProofType = 'jwt' | 'attestation'
+
+/** What a key attestation is asked for: the proof it goes in, and the `c_nonce` it carries, for an `attestation` proof. */
+export interface KeyAttestationPurpose {
+  credentialConfigurationId: string
+  proofType: ProofType
+  nonce?: string | undefined
+}
+
+/**
+ * Gets a `key-attestation+jwt` listing `holderKey` alone, under its `kid`, the KMS key id: from medusa's own attester
+ * or a wallet provider.
+ */
+export type AttestHolderKey = (
+  agentContext: AgentContext,
+  holderKey: Kms.PublicJwk,
+  purpose: KeyAttestationPurpose,
+) => Promise<string>
 
 export const PROOF_TYPES: readonly ProofType[] = ['jwt', 'attestation']
 
@@ -41,14 +57,11 @@ export function assertProofTypeOffered(
  * `attestation` when it offers only that.
  *
  * When the `jwt` proof type requires key attestations (`key_attestations_required`, even an empty object), the key
- * is attested by `attester` and Credo puts the attestation in the proof's `key_attestation` header. The
+ * is attested through `attest` and Credo puts the attestation in the proof's `key_attestation` header. The
  * `attestation` proof is that key attestation with the `c_nonce` as its `nonce`: Credo sends `proofs.attestation`
  * for an attestation with a nonce, so the attestation in a `jwt` proof has none.
  */
-export function p256JwkBinding(
-  attester: () => Promise<KeyAttester>,
-  proofType?: ProofType,
-): OpenId4VciCredentialBindingResolver {
+export function p256JwkBinding(attest: AttestHolderKey, proofType?: ProofType): OpenId4VciCredentialBindingResolver {
   return async ({ agentContext, proofTypes, cNonce, credentialConfigurationId }) => {
     const sent = proofType ?? (proofTypes.jwt ? 'jwt' : 'attestation')
     if (!proofTypes[sent]) {
@@ -75,7 +88,11 @@ export function p256JwkBinding(
 
     holderKey.keyId = keyId
     const nonce = sent === 'attestation' ? cNonce : undefined
-    const keyAttestationJwt = await createKeyAttestation(agentContext, await attester(), holderKey, nonce)
+    const keyAttestationJwt = await attest(agentContext, holderKey, {
+      credentialConfigurationId,
+      proofType: sent,
+      nonce,
+    })
     return { method: 'attestation', keyAttestationJwt }
   }
 }

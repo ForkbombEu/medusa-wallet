@@ -51,9 +51,9 @@ export class TxCodeRequiredError extends MedusaError {
 }
 
 /**
- * A token or credential request was rejected; `response` holds what the issuer sent, when known. Once the flow call
- * fails, `exchangeId` names the issuance exchange that logged it and `findings` are every finding of that exchange, the
- * issuer assessment's included.
+ * A token or credential request was rejected, or the wallet provider gave no usable key attestation for it; `response`
+ * holds what the issuer, or the provider, sent, when known. Once the flow call fails, `exchangeId` names the issuance
+ * exchange that logged it and `findings` are every finding of that exchange, the issuer assessment's included.
  */
 export class IssuanceError extends MedusaError {
   override name = 'IssuanceError'

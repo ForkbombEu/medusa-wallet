@@ -7,6 +7,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_REDIRECT_URI, IssuanceError, openWallet, type Wallet, type WalletPlatform } from '../src/index.js'
 import { FAKE_CONFIGURATION, FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
+import { addWalletProvider, attest, FAKE_WALLET_PROVIDER } from './support/fake-wallet-provider.js'
 import { TestIssuer } from './support/test-issuer.js'
 
 const CALLBACK = `${DEFAULT_REDIRECT_URI}?code=the-code&iss=${encodeURIComponent(FAKE_ISSUER)}`
@@ -165,5 +166,113 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       /does not offer the attestation proof type/,
     )
     expect(issuer.requests.map((request) => request.url)).not.toContain(`${FAKE_ISSUER}/par`)
+  })
+
+  it('logs that medusa attested the key when no wallet provider is configured', async () => {
+    offering(['jwt'])
+
+    await wallet.issuance.receivePreAuthorized(await resolve())
+
+    const [exchange] = await wallet.exchanges.list()
+    expect(exchange?.keyAttestations).toEqual([
+      {
+        credentialConfigurationId: FAKE_CONFIGURATION,
+        proofType: 'jwt',
+        attester: { type: 'medusa' },
+        signedBy: expect.stringContaining('CN=Medusa Test Key Attester'),
+        keyStorage: ['iso_18045_moderate'],
+        userAuthentication: ['iso_18045_moderate'],
+      },
+    ])
+  })
+
+  describe('with a wallet provider', () => {
+    beforeEach(async () => {
+      await wallet.close()
+      await rm(dir, { recursive: true, force: true })
+      wallet = await openWallet({ platform: platformFor(issuer, dir), walletProviderUrl: FAKE_WALLET_PROVIDER })
+    })
+
+    it('puts the attestation it gets in the jwt proof, signed by the attested key, and logs who signed it', async () => {
+      offering(['jwt', 'attestation'])
+      const asked = addWalletProvider(issuer)
+
+      const [credential] = await wallet.issuance.receivePreAuthorized(await resolve())
+
+      expect(await wallet.credentials.list()).toEqual([credential])
+      // Only the public key, under its KMS key id; the nonce would turn the proof into an attestation proof.
+      expect(asked).toEqual([
+        {
+          jwkSet: {
+            keys: [{ kty: 'EC', crv: 'P-256', x: expect.any(String), y: expect.any(String), kid: expect.any(String) }],
+          },
+        },
+      ])
+      expect(Object.keys(credentialRequests[0]?.proofs ?? {})).toEqual(['jwt'])
+      const header = decodePart(credentialRequests[0]?.proofs?.jwt?.[0]?.split('.')[0])
+      expect(decodePart(String(header.key_attestation).split('.')[1])).toMatchObject({
+        attested_keys: asked[0]?.jwkSet.keys,
+        key_storage: ['iso_18045_high'],
+      })
+      expect(header.jwk).toMatchObject({ x: asked[0]?.jwkSet.keys[0]?.x })
+      const [exchange] = await wallet.exchanges.list()
+      expect(exchange?.keyAttestations).toEqual([
+        {
+          credentialConfigurationId: FAKE_CONFIGURATION,
+          proofType: 'jwt',
+          attester: { type: 'wallet_provider', url: FAKE_WALLET_PROVIDER },
+          keyStorage: ['iso_18045_high'],
+          userAuthentication: ['iso_18045_high'],
+        },
+      ])
+      const step = exchange?.steps.find(({ name }) => name === 'issuance')
+      expect(step?.messages.map(({ request }) => request.url)).toContain(FAKE_WALLET_PROVIDER)
+    })
+
+    it('sends it the c_nonce for an attestation proof', async () => {
+      offering(['jwt', 'attestation'])
+      const asked = addWalletProvider(issuer)
+
+      await wallet.issuance.receivePreAuthorized(await resolve(), { proofType: 'attestation' })
+
+      expect(asked).toMatchObject([{ nonce: 'nonce-1' }])
+      expect(Object.keys(credentialRequests[0]?.proofs ?? {})).toEqual(['attestation'])
+      expect((await wallet.exchanges.list())[0]?.keyAttestations).toMatchObject([{ proofType: 'attestation' }])
+    })
+
+    it.each<[string, Parameters<typeof addWalletProvider>[1], string]>([
+      ['fails', () => new Response('down', { status: 502 }), 'HTTP 502'],
+      [
+        'attests another key',
+        (request) =>
+          Response.json({ keyAttestation: attest(request, { payload: { attested_keys: [{ kty: 'EC' }] } }) }),
+        'it attests another key',
+      ],
+    ])('fails the issuance when the provider %s, never signing in its place', async (_name, answer, reason) => {
+      offering(['jwt'])
+      addWalletProvider(issuer, answer)
+
+      const attempt = wallet.issuance.receivePreAuthorized(await resolve())
+
+      await expect(attempt).rejects.toBeInstanceOf(IssuanceError)
+      await expect(attempt).rejects.toThrow(
+        `The wallet provider ${FAKE_WALLET_PROVIDER} gave no usable key attestation: ${reason}`,
+      )
+      expect(credentialRequests).toEqual([])
+      const [exchange] = await wallet.exchanges.list()
+      expect(exchange?.status).toBe('failed')
+      expect(exchange?.keyAttestations).toBeUndefined()
+    })
+  })
+
+  it('does not open with a wallet provider that is not https, unless insecure http is allowed', async () => {
+    const walletProviderUrl = 'http://localhost:8080/jwk-set'
+    const platform = () => platformFor(issuer, join(dir, 'other'))
+
+    await expect(openWallet({ platform: platform(), walletProviderUrl })).rejects.toThrow(
+      new TypeError(`Invalid wallet provider: ${walletProviderUrl} is not an https URL`),
+    )
+    const opened = await openWallet({ platform: platform(), walletProviderUrl, allowInsecureHttp: true })
+    await opened.close()
   })
 })

@@ -1,5 +1,6 @@
 import type { IssuerTrust } from '../federation/types.js'
 import type { Finding } from '../findings.js'
+import type { KeyAttestationLog } from '../keys/key-attestation.js'
 import type { ExchangeProfiles } from '../presentation/haip.js'
 import type { VerificationLog, VerifierTrust } from '../presentation/types.js'
 
@@ -28,7 +29,8 @@ export type ExchangeStatus = 'pending' | 'succeeded' | 'failed'
  * - `federation`: resolving the issuer's OpenID Federation trust chain (entity statements). Report only: whatever it
  *   finds, kept in `Exchange.issuerTrust`, the flow goes on.
  * - `authorization`: pushed authorization request, authorization redirects, token request (DPoP nonce retries included).
- * - `issuance`: nonce and credential requests, and what Credo fetches to verify the credentials.
+ * - `issuance`: nonce and credential requests, the wallet provider's key attestation for them, and what Credo fetches
+ *   to verify the credentials.
  * - `storage`: storing the received credentials.
  * - `notification`: telling the issuer which credentials were stored (OpenID4VCI notification endpoint). Its error
  *   does not fail the exchange: the credentials are stored already.
@@ -144,6 +146,11 @@ export interface Exchange {
   error?: ExchangeError
   /** For an issuance: what the issuer's OpenID Federation trust chain says of it, once the `federation` step ran. */
   issuerTrust?: IssuerTrust
+  /**
+   * For an issuance: the key attestations obtained for its proofs, in order, each with the attester that signed it.
+   * Absent when no proof needed one.
+   */
+  keyAttestations?: KeyAttestationLog[]
   /** For a `verification`: whether the wallet's trust policy trusts the request's signer, once it is resolved. */
   verifierTrust?: VerifierTrust
   /**

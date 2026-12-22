@@ -16,6 +16,7 @@ import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { readIssuerTrustAnchors } from './issuance/issuer-x509.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 import { createReceiptVerification } from './issuance/receipt.js'
+import { walletProviderUrlProblem } from './keys/wallet-provider.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
 import { createPresentation, type Presentation } from './presentation/presentation.js'
 import { createVerifierTransport } from './presentation/transport.js'
@@ -58,6 +59,15 @@ export interface WalletOptions extends AgentOptions {
    * anchors. An unusable entry, or an issuer listed twice, fails `openWallet` with a TypeError.
    */
   verifierAttesters?: readonly VerifierAttester[]
+  /**
+   * The key attestation endpoint of the wallet provider that attests the holder keys (OpenID4VCI 1.0 Appendix D), when
+   * an issuer requires key attestations or the `attestation` proof type is sent: the provider gets the new holder key's
+   * public JWK, and the issuer's `c_nonce` for an `attestation` proof, and answers with the attestation. A provider that
+   * fails, or answers anything else, fails the issuance (IssuanceError): medusa never signs in its place. Without it
+   * (the default), medusa's own self-signed test attester signs, and core knows no provider of its own. A URL that is
+   * not https (http too with `allowInsecureHttp`) fails `openWallet` with a TypeError.
+   */
+  walletProviderUrl?: string
   /**
    * Strict mode (see `STANDARDS.md`, Findings and strict mode). Off (the default), every finding is reported and kept
    * in the exchange log, and no flow is refused for one: medusa is a test and reporting tool. On, an `error` finding of
@@ -106,6 +116,13 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   )
   const trustedClientIds = readVerifierTrustedClientIds(options.verifierTrustedClientIds ?? [])
   const attesters = readVerifierAttesters(options.verifierAttesters ?? [])
+  const { walletProviderUrl } = options
+  if (walletProviderUrl !== undefined) {
+    const problem = walletProviderUrlProblem(walletProviderUrl, {
+      allowInsecureHttp: options.allowInsecureHttp ?? false,
+    })
+    if (problem) throw new TypeError(`Invalid wallet provider: ${problem}`)
+  }
   await options.platform.prepare?.()
   // Outside the platform's fetch, so the log shows the counterparty's URLs, not a proxy's.
   const recorder = createExchangeRecorder(options.platform.dependencies.fetch)
@@ -155,6 +172,9 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       receipt,
       checkStatusOnReceipt: status.checkOnReceipt,
       issuerAnchors,
+      ...(walletProviderUrl !== undefined && {
+        walletProvider: { url: walletProviderUrl, fetch: agent.config.agentDependencies.fetch },
+      }),
       strict,
       ...(anchors.length > 0 && {
         issuerTrust: createIssuerTrustCheck({
