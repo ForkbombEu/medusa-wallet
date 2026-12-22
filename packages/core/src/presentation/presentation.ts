@@ -17,13 +17,22 @@ import {
 import { defaultPresentationChoice } from './choice.js'
 import { answeredPayload, dcqlShapeFindings, requestDcql, valuesFindings } from './dcql.js'
 import { asErrorDescription, responseEncryptionJwk, sendErrorResponse } from './error-response.js'
-import { haipRequestFindings, isHaipRequestUri, profileExchange } from './haip.js'
+import {
+  haipRequestFindings,
+  haipRequestReport,
+  isHaipRequestUri,
+  profileExchange,
+  resolvedHaipRequest,
+  unresolvedHaipRequest,
+} from './haip.js'
 import { decodeVpToken, encryptionLog, requestLog, transactionDataHashes, verificationOf } from './log.js'
 import { requestFinding, stateFor, toResolvedRequest } from './request.js'
 import {
   decodeRequestUnverified,
   describeRequestFailure,
+  joseHeader,
   requestErrorCode,
+  requestObjectJwt,
   requestUriErrorBody,
 } from './request-errors.js'
 import {
@@ -219,10 +228,24 @@ export function createPresentation(
     return issuances.find((exchange) => exchange.credentialIds.includes(credentialId))?.counterparty
   }
 
-  /** The HAIP 1.0 report of what was sent for `request`, kept on the exchange and reported; report only. */
+  /** The HAIP 1.0 report of what was sent for `request`, kept on the exchange and reported once; report only. */
   function profile(exchange: Exchange, request: ResolvedPresentationRequest): void {
-    if (exchange.profiles?.haip) return
+    if (exchange.findings.some(({ code }) => code === 'haip.met' || code === 'haip.not_met')) return
     recorder.report(...profileExchange(exchange, request))
+  }
+
+  /** The HAIP 1.0 report of a request that failed to resolve, from what can be read of it, kept and reported. */
+  function profileUnresolved(exchange: Exchange, uri: string): void {
+    const jwt = requestObjectJwt(uri, exchange)
+    const request = unresolvedHaipRequest(
+      uri,
+      decodeRequestUnverified(uri, exchange),
+      jwt === undefined ? undefined : joseHeader(jwt),
+    )
+    if (!request) return
+    const haip = haipRequestReport(request)
+    exchange.profiles = { ...exchange.profiles, haip }
+    recorder.report(...haipRequestFindings(haip, isHaipRequestUri(uri)))
   }
 
   /** Marks what is sent to `request`'s `response_uri` minimal, and its `trusted_authorities` URLs never fetched. */
@@ -260,6 +283,7 @@ export function createPresentation(
       counterparty: request.verifier.clientId,
       verifierTrust: request.verifier.trust,
       findings: [...request.findings],
+      ...(request.profiles && { profiles: request.profiles }),
     })
   }
 
@@ -449,7 +473,8 @@ export function createPresentation(
       if (requestUriParameter !== undefined) transport?.endpoint(requestUriParameter)
       // What the resolution found before a failure, reported with it (a resolved request reports its own findings).
       const found: Finding[] = []
-      let reported = false
+      // The request once checked in full, its findings reported.
+      let checked: ResolvedPresentationRequest | undefined
       return recorder.record(exchange, async () => {
         try {
           const resolved = await recorder.step('request', async () => {
@@ -490,14 +515,17 @@ export function createPresentation(
               ...valuesFindings(request.queries),
               ...(await checkRequest(request, credo, exchange)),
             )
-            if (isHaipRequestUri(uri)) request.findings.push(...haipRequestFindings(request))
+            const haip = haipRequestReport(resolvedHaipRequest(request))
+            request.profiles = { haip }
+            request.findings.push(...haipRequestFindings(haip, isHaipRequestUri(uri)))
             if (userAgent === 'runtime') request.findings.push(browserHeadersFinding())
             recorder.report(...request.findings)
-            reported = true
+            checked = request
             return request
           })
           exchange.counterparty = resolved.verifier.clientId
           exchange.verifierTrust = resolved.verifier.trust
+          exchange.profiles = { ...resolved.profiles }
           exchange.verification = {
             request: {
               ...requestLog(uri, exchange, resolved.raw, { request: resolved, state: stateFor(resolved) }),
@@ -511,6 +539,7 @@ export function createPresentation(
           if (refused.length > 0) {
             const failure = await strictFailure(refused, exchange, resolved.raw, options.notifyVerifier === true)
             profile(exchange, resolved)
+            failure.profiles = exchange.profiles
             settle(exchange, failure)
             await persist(exchange)
             throw failure
@@ -519,11 +548,16 @@ export function createPresentation(
           return resolved
         } catch (error) {
           if (error instanceof StrictModeError) throw error
-          if (!reported) recorder.report(...(post?.findings ?? []), ...found)
+          if (!checked) {
+            recorder.report(...(post?.findings ?? []), ...found)
+            profileUnresolved(exchange, uri)
+          }
           const failure = await requestFailure(error, uri, exchange, options.notifyVerifier === true, post)
+          if (checked) profile(exchange, checked)
           settle(exchange, failure)
           // The error carries what the request was found with before it failed, as the exchange log keeps it.
           failure.findings = [...exchange.findings]
+          failure.profiles = exchange.profiles
           await persist(exchange)
           throw failure
         } finally {

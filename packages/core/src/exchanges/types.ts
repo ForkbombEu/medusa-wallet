@@ -157,8 +157,8 @@ export interface Exchange {
    */
   findings: Finding[]
   /**
-   * For a `verification` that sent the verifier something: the interoperability profiles it was checked against
-   * (`haip`, OpenID4VC HAIP 1.0), report only.
+   * For a `verification`: the interoperability profiles it was checked against (`haip`, OpenID4VC HAIP 1.0), report
+   * only. Of a request that was not answered, or failed to resolve, the rules the request decides alone.
    */
   profiles?: ExchangeProfiles
   steps: ExchangeStep[]

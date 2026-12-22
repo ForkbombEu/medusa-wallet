@@ -1,8 +1,13 @@
 import { X509Certificate } from '@credo-ts/core'
 import type { Exchange } from '../exchanges/types.js'
 import type { Finding } from '../findings.js'
+import { requestDelivery } from './request.js'
+import { signerCertificate } from './trust.js'
 import type {
   DecodedPresentation,
+  PresentationQuery,
+  PresentationRequestDelivery,
+  PresentationRequestSigner,
   ResolvedPresentationRequest,
   ResponseEncryptionLog,
   SignerCertificate,
@@ -11,10 +16,11 @@ import type {
 /*
  * The OpenID4VC High Assurance Interoperability Profile (HAIP) 1.0 report of a verification exchange: whether what
  * the verifier asked for, and what medusa sent it, follow HAIP's rules for OpenID4VP (redirect flows). A rule not met
- * is an `error` when the verifier declared the profile, by sending its request as `haip-vp://` (§5.1): the request's
- * own rules are then also checked when it is resolved, so strict mode for `presentation` refuses it before anything is
- * sent. Otherwise it is a `warning`, since breaking a profile the verifier never claimed breaks no MUST of OpenID4VP
- * 1.0 itself. A rule that does not apply to the exchange (an unsigned request has no
+ * is an `error` when the verifier declared the profile, by sending its request as `haip-vp://` (§5.1), a `warning`
+ * otherwise, since breaking a profile the verifier never claimed breaks no MUST of OpenID4VP 1.0 itself. The rules the
+ * request decides alone are checked when it is resolved, whether or not it is then answered, and when its resolution
+ * fails, from what can be read of it; strict mode for `presentation` so refuses a `haip-vp://` request before anything
+ * is sent. The others are added once it is answered. A rule that does not apply to the exchange (an unsigned request has no
  * signer to judge, an Error Response no key binding) or that it says nothing about (no `trusted_authorities`, no
  * `redirect_uri` answered) is left out, not counted as met.
  */
@@ -41,7 +47,10 @@ export interface ProfileReport {
 
 /** The interoperability profiles an exchange was checked against. */
 export interface ExchangeProfiles {
-  /** OpenID4VC HAIP 1.0, for a `verification` that sent the verifier a response or an Error Response. */
+  /**
+   * OpenID4VC HAIP 1.0, for a `verification`: the rules the request decides alone, and once medusa sent the verifier a
+   * response or an Error Response, those of the answer too. Absent when the request could not be read.
+   */
   haip?: ProfileReport
 }
 
@@ -121,9 +130,79 @@ export function isSelfSigned(certificate: SignerCertificate): boolean {
   }
 }
 
-function requestItems(request: ResolvedPresentationRequest): ProfileItem[] {
-  const { signer } = request.verifier
-  const delivery = request.requestDelivery
+/** What the rules a request decides alone are checked on: a resolved request, or one that failed to resolve. */
+export interface HaipRequest {
+  raw: Record<string, unknown>
+  responseMode: string
+  delivery: PresentationRequestDelivery
+  clientIdPrefix: string
+  /** Who signed it; absent for an unsigned request. */
+  signer?: Pick<PresentationRequestSigner, 'alg' | 'chain'> | undefined
+  queries: readonly Pick<PresentationQuery, 'id' | 'format' | 'trustedAuthorities'>[]
+  /** The findings the request was checked with, a reused encryption key among them; absent when it was not checked. */
+  findings?: readonly Finding[] | undefined
+}
+
+/** A resolved request, as the request rules read it. */
+export function resolvedHaipRequest(
+  request: ResolvedPresentationRequest,
+  findings: readonly Finding[] = request.findings,
+): HaipRequest {
+  return {
+    raw: request.raw,
+    responseMode: request.responseMode,
+    delivery: request.requestDelivery,
+    clientIdPrefix: request.verifier.clientIdPrefix,
+    signer: request.verifier.signer,
+    queries: request.queries,
+    findings,
+  }
+}
+
+/**
+ * A request that failed to resolve, as the request rules read it: from its parameters (`raw`) and the header of its
+ * Request Object, neither verified. Undefined when `raw` is no authorization request.
+ */
+export function unresolvedHaipRequest(
+  uri: string,
+  raw: Record<string, unknown> | undefined,
+  header: Record<string, unknown> | undefined,
+): HaipRequest | undefined {
+  if (!raw || (raw.client_id === undefined && raw.response_type === undefined)) return undefined
+  const clientId = typeof raw.client_id === 'string' ? raw.client_id : ''
+  const credentials =
+    isObject(raw.dcql_query) && Array.isArray(raw.dcql_query.credentials) ? raw.dcql_query.credentials : []
+  return {
+    raw,
+    responseMode: typeof raw.response_mode === 'string' ? raw.response_mode : 'missing',
+    delivery: requestDelivery(uri),
+    clientIdPrefix: clientId.includes(':') ? (clientId.split(':')[0] as string) : 'pre-registered',
+    ...(header && { signer: { alg: String(header.alg), chain: readableChain(header.x5c) } }),
+    queries: credentials.filter(isObject).map((query) => ({
+      id: String(query.id),
+      format: String(query.format),
+      trustedAuthorities: (Array.isArray(query.trusted_authorities) ? query.trusted_authorities : [])
+        .filter(isObject)
+        .map((authority) => ({ type: String(authority.type), values: [] })),
+    })),
+  }
+}
+
+/** The certificates of an `x5c` that can be read, leaf first; none when the leaf cannot, so no other passes for it. */
+function readableChain(x5c: unknown): SignerCertificate[] {
+  const chain = (Array.isArray(x5c) ? x5c : []).map((encoded) => {
+    try {
+      return signerCertificate(String(encoded))
+    } catch {
+      return undefined
+    }
+  })
+  return chain[0] === undefined ? [] : chain.filter((certificate) => certificate !== undefined)
+}
+
+/** The rules the request alone decides. */
+function requestItems(request: HaipRequest): ProfileItem[] {
+  const { signer, delivery } = request
   const byReference = delivery.type === 'by_reference'
   const responseType = request.raw.response_type
   const items = [
@@ -153,11 +232,11 @@ function requestItems(request: ResolvedPresentationRequest): ProfileItem[] {
     ),
     item(
       'client_id_prefix',
-      HAIP_CLIENT_ID_PREFIXES.includes(request.verifier.clientIdPrefix),
-      `client id prefix ${request.verifier.clientIdPrefix}${HAIP_CLIENT_ID_PREFIXES.includes(request.verifier.clientIdPrefix) ? '' : `, not ${HAIP_CLIENT_ID_PREFIXES.join(' or ')}`}`,
+      HAIP_CLIENT_ID_PREFIXES.includes(request.clientIdPrefix),
+      `client id prefix ${request.clientIdPrefix}${HAIP_CLIENT_ID_PREFIXES.includes(request.clientIdPrefix) ? '' : `, not ${HAIP_CLIENT_ID_PREFIXES.join(' or ')}`}`,
     ),
   ]
-  const chain = signer?.method === 'x5c' ? (signer.chain ?? []) : []
+  const chain = signer?.chain ?? []
   const leaf = chain[0]
   // No x5c certificate to judge: an unsigned request or a key not in a certificate, already not request_uri_signed or
   // client_id_prefix.
@@ -194,15 +273,17 @@ function requestItems(request: ResolvedPresentationRequest): ProfileItem[] {
     )
   }
   const foreign = request.queries.filter((query) => !HAIP_FORMATS.includes(query.format))
-  items.push(
-    item(
-      'credential_formats',
-      foreign.length === 0,
-      foreign.length === 0
-        ? `the queries ask for ${[...new Set(request.queries.map((query) => query.format))].join(', ') || 'no credential'}`
-        : `${foreign.map((query) => `the query ${query.id} asks for ${query.format}`).join('; ')}: HAIP profiles dc+sd-jwt and mso_mdoc only`,
-    ),
-  )
+  if (request.queries.length > 0) {
+    items.push(
+      item(
+        'credential_formats',
+        foreign.length === 0,
+        foreign.length === 0
+          ? `the queries ask for ${[...new Set(request.queries.map((query) => query.format))].join(', ')}`
+          : `${foreign.map((query) => `the query ${query.id} asks for ${query.format}`).join('; ')}: HAIP profiles dc+sd-jwt and mso_mdoc only`,
+      ),
+    )
+  }
   // HAIP has wallets support aki (§5): a query naming trusted_authorities should offer it among its authorities.
   const naming = request.queries.filter((query) => (query.trustedAuthorities ?? []).length > 0)
   const withoutAki = naming.filter((query) => !(query.trustedAuthorities ?? []).some(({ type }) => type === 'aki'))
@@ -217,19 +298,16 @@ function requestItems(request: ResolvedPresentationRequest): ProfileItem[] {
       ),
     )
   }
-  return items
+  return [...items, ...requestEncryptionItems(request)]
 }
 
-/** The response encryption of a `direct_post.jwt` request; nothing for another response mode, already response_mode. */
-function encryptionItems(input: HaipInput): ProfileItem[] {
-  const { request } = input
-  if (request.responseMode !== 'direct_post.jwt') return []
-  const metadata = request.raw.client_metadata
+/** What a `direct_post.jwt` request offers to encrypt to; nothing for another response mode, already response_mode. */
+function requestEncryptionItems({ raw, responseMode, findings }: HaipRequest): ProfileItem[] {
+  if (responseMode !== 'direct_post.jwt') return []
+  const metadata = raw.client_metadata
   const listed = isObject(metadata) ? metadata.encrypted_response_enc_values_supported : undefined
   const missing = HAIP_VERIFIER_ENC_VALUES.filter((value) => !(Array.isArray(listed) && listed.includes(value)))
-  const reused = (input.findings ?? []).some(({ code }) => code === 'vp.client_metadata.key_reused')
-  return [
-    responseEncryptionItem(input),
+  const items = [
     item(
       'encryption_enc_values',
       missing.length === 0,
@@ -237,14 +315,21 @@ function encryptionItems(input: HaipInput): ProfileItem[] {
         ? `encrypted_response_enc_values_supported lists ${HAIP_VERIFIER_ENC_VALUES.join(' and ')}`
         : `encrypted_response_enc_values_supported ${listed === undefined ? 'is absent (A128GCM by default)' : `is ${JSON.stringify(listed)}`}, without ${missing.join(' and ')}`,
     ),
-    item(
-      'ephemeral_key',
-      !reused,
-      reused
-        ? 'the response encryption key was used in another request (vp.client_metadata.key_reused)'
-        : 'the response encryption key was seen in no other request',
-    ),
   ]
+  // A request that failed before its keys were compared with those of earlier ones: nothing says they are new.
+  if (findings !== undefined) {
+    const reused = findings.some(({ code }) => code === 'vp.client_metadata.key_reused')
+    items.push(
+      item(
+        'ephemeral_key',
+        !reused,
+        reused
+          ? 'the response encryption key was used in another request (vp.client_metadata.key_reused)'
+          : 'the response encryption key was seen in no other request',
+      ),
+    )
+  }
+  return items
 }
 
 function responseEncryptionItem({ encryption }: HaipInput): ProfileItem {
@@ -321,11 +406,17 @@ function redirectItems({ redirectUri }: HaipInput): ProfileItem[] {
   ]
 }
 
-/** The HAIP 1.0 report of one answered request. */
+/** The HAIP 1.0 report of a request, answered or not: the rules it decides alone. */
+export function haipRequestReport(request: HaipRequest): ProfileReport {
+  const items = requestItems(request)
+  return { met: items.every((entry) => entry.met), items }
+}
+
+/** The HAIP 1.0 report of one answered request: the rules it decides alone, then those of the answer. */
 export function haipReport(input: HaipInput): ProfileReport {
   const items = [
-    ...requestItems(input.request),
-    ...encryptionItems(input),
+    ...requestItems(resolvedHaipRequest(input.request, input.findings ?? [])),
+    ...(input.request.responseMode === 'direct_post.jwt' ? [responseEncryptionItem(input)] : []),
     ...holderBindingItems(input),
     ...redirectItems(input),
   ]
@@ -364,18 +455,17 @@ export function haipFindings(report: ProfileReport, declared = false): Finding[]
 }
 
 /**
- * The rules of a `haip-vp://` request that the request alone decides (`response_type`, `dcql_query`, the signed
- * `request_uri`, the response mode, the client identifier prefix, `x5c`, the signing algorithm, the formats and
- * `trusted_authorities`), each one not met as an `error` of step `request`, found when the request is resolved.
+ * A request report (`haipRequestReport`) as findings: each rule not met, of step `request`, an `error` when the request
+ * declared HAIP (`declared`, see isHaipRequestUri), a `warning` otherwise. No summary: the report has it.
  */
-export function haipRequestFindings(request: ResolvedPresentationRequest): Finding[] {
-  return requestItems(request)
+export function haipRequestFindings(report: ProfileReport, declared: boolean): Finding[] {
+  return report.items
     .filter((entry) => !entry.met)
     .map(
       (entry): Finding => ({
         code: `haip.${entry.rule}`,
-        severity: 'error',
-        message: `HAIP 1.0, declared by haip-vp://: ${entry.detail}`,
+        severity: declared ? 'error' : 'warning',
+        message: `HAIP 1.0${declared ? ', declared by haip-vp://' : ''}: ${entry.detail}`,
         spec: entry.spec,
         step: 'request',
         area: 'presentation',
@@ -392,8 +482,9 @@ export function formatProfileSummary(name: string, report: ProfileReport): strin
 }
 
 /**
- * Computes the HAIP report of `exchange` from what it logged, keeps it in `exchange.profiles.haip`, and returns its
- * findings for the caller to report. Nothing when medusa sent the verifier nothing.
+ * Computes the HAIP report of `exchange` from what it logged, keeps it in `exchange.profiles.haip` in place of the
+ * request's own, and returns its findings for the caller to report, without the rules already reported when the request
+ * was resolved. Nothing when medusa sent the verifier nothing: the request's own report stays.
  */
 export function profileExchange(exchange: Exchange, request: ResolvedPresentationRequest): Finding[] {
   const log = exchange.verification
@@ -409,8 +500,6 @@ export function profileExchange(exchange: Exchange, request: ResolvedPresentatio
     findings: exchange.findings,
   })
   exchange.profiles = { ...exchange.profiles, haip: report }
-  const declared = isHaipRequestUri(exchange.request)
-  // A haip-vp:// request's own rules were already reported when it was resolved (haipRequestFindings).
   const reported = new Set(exchange.findings.filter(({ step }) => step === 'request').map(({ code }) => code))
-  return haipFindings(report, declared).filter(({ code }) => !(declared && reported.has(code)))
+  return haipFindings(report, isHaipRequestUri(exchange.request)).filter(({ code }) => !reported.has(code))
 }

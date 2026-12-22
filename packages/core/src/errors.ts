@@ -1,5 +1,6 @@
 import type { CredentialStatus } from './credentials/status.js'
 import type { Finding } from './findings.js'
+import type { ExchangeProfiles } from './presentation/haip.js'
 import type { PresentationErrorCode, SentErrorResponse, VerifierResponse } from './presentation/types.js'
 
 /** Base class for every error core throws, so frontends can tell expected failures from bugs. */
@@ -105,10 +106,12 @@ export class StatusCheckError extends MedusaError {
  * fails; a presentation request is not answered, and the verifier hears an Error Response only with
  * `notifyVerifier`. `findings` are those it was refused for (every finding stays in the exchange log); `exchangeId`
  * names the exchange that logged it; `status` is the result of a refused on-demand check, established or not;
- * `errorCode` is the OpenID4VP 1.0 §8.5 code a refused presentation request maps to.
+ * `errorCode` is the OpenID4VP 1.0 §8.5 code a refused presentation request maps to, and `profiles` what that request
+ * makes of HAIP 1.0.
  */
 export class StrictModeError extends MedusaError {
   override name = 'StrictModeError'
+  profiles: ExchangeProfiles | undefined = undefined
   readonly exchangeId: string | undefined
   readonly status: CredentialStatus | undefined
   readonly errorCode: PresentationErrorCode | undefined
@@ -151,11 +154,13 @@ export interface PresentationFailureOptions extends ErrorOptions {
  * `exchangeId` names the failed `verification` exchange; `response` holds the body of an error answer to the
  * `request_uri` fetch; `sentErrorResponse` says how telling the verifier went, with `notifyVerifier`. Once the
  * resolution fails, `findings` are every finding of that exchange: what the request was found with before it failed
- * (the verifier's trust, the Request Object, the DCQL query), as the exchange log keeps them.
+ * (the verifier's trust, the Request Object, the DCQL query), as the exchange log keeps them, and `profiles` what the
+ * request, as far as it could be read, makes of HAIP 1.0.
  */
 export class PresentationRequestError extends MedusaError {
   override name = 'PresentationRequestError'
   findings: Finding[] = []
+  profiles: ExchangeProfiles | undefined = undefined
   readonly exchangeId: string | undefined
   readonly response: unknown
   readonly sentErrorResponse: SentErrorResponse | undefined
