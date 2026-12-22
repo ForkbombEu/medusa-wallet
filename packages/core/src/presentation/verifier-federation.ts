@@ -26,6 +26,30 @@ const FEDERATION = 'OpenID Federation 1.0'
 const PREFIX = 'trust.verifier'
 const SPEC = 'OpenID4VP 1.0 §5.9.3'
 
+/**
+ * A Request Object under `openid_federation` that names no `kid`. OpenID4VP 1.0 §5.9.3 has OpenID Federation's
+ * processing rules followed, and OpenID Federation 1.0 §12.1.1 passes a Request Object as OpenID Connect Core 1.0 does,
+ * whose §10.1 requires a `kid` when the signer's JWK Set lists several keys: an `error` then. With one key, or when the
+ * federation gives no metadata to count them in, no text requires it: a `warning`, since `@openid4vc/openid4vp` 0.6.0
+ * (`verifyJarRequestObject`), and so the wallets built on it, refuse it all the same.
+ */
+function federationKidMissing(entityId: string, keys: number | undefined): Finding {
+  const refused = '@openid4vc/openid4vp and the wallets built on it refuse it all the same'
+  const why =
+    keys === undefined
+      ? `its federation gives no keys to tell whether one is required; ${refused}`
+      : keys > 1
+        ? `the metadata of ${entityId} lists ${keys} keys, so it must name the one that signs; medusa tries each`
+        : `the metadata of ${entityId} lists ${keys === 1 ? 'one key' : 'no key'}, so none is required; ${refused}`
+  return trustFinding(
+    PREFIX,
+    'federation_kid_missing',
+    keys !== undefined && keys > 1 ? 'error' : 'warning',
+    `the openid_federation Request Object names no kid: ${why}`,
+    `OpenID Connect Core 1.0 §10.1, ${FEDERATION} §12.1.1, ${SPEC}`,
+  )
+}
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -91,9 +115,13 @@ function resolutionReport(
 }
 
 export interface FederatedRequestCheck {
-  /** The key `kid` names, the Request Object verified with it or not; absent when there is none. */
+  /**
+   * The key `kid` names, the Request Object verified with it or not; without a `kid`, the key of the metadata that
+   * verifies it. Absent when there is none.
+   */
   publicJwk?: Record<string, unknown>
   entityId: string
+  /** The header's `kid`; without one, the `kid` of the key that verifies the Request Object, when it has one. */
   kid?: string
   /**
    * The `openid_credential_verifier` metadata the federation gives the verifier, used instead of `client_metadata`;
@@ -110,10 +138,11 @@ export interface FederatedRequestCheck {
  * Entity Configuration when no chain reaches an anchor, reported as such), and verifies the Request Object with the
  * key of that metadata's `jwks` its `kid` names. A metadata policy that cannot be resolved or applied makes the chain
  * invalid (OpenID Federation 1.0 §6.1.4): that is an `error` finding, and medusa goes on with the metadata the policy
- * was not applied to, so the request can still be reported on. Throws nothing: no `kid`
- * (`trust.verifier.federation_kid_missing`), no metadata (`.federation_metadata_missing`), no key with that `kid`
- * (`.federation_key_missing`) or a signature that does not verify with it (`.signature_invalid`) are errors, and
- * leave the request unauthenticated.
+ * was not applied to, so the request can still be reported on. A Request Object that names no `kid` is reported
+ * (`trust.verifier.federation_kid_missing`, see federationKidMissing) and verified with each key of that metadata.
+ * Throws nothing: no metadata (`.federation_metadata_missing`), no key with that `kid` or no key at all
+ * (`.federation_key_missing`) or a signature that verifies with no key it may be signed by (`.signature_invalid`) are
+ * errors, and leave the request unauthenticated.
  */
 export async function checkFederatedRequest(
   agentContext: AgentContext,
@@ -142,13 +171,6 @@ export async function checkFederatedRequest(
     )
   }
   const kid = typeof header.kid === 'string' ? header.kid : undefined
-  if (kid === undefined) {
-    // Nothing names the key to verify it with: the federation is not even asked.
-    const reason = 'the openid_federation Request Object names no kid'
-    findings.push(trustFinding(PREFIX, 'federation_kid_missing', 'error', reason, SPEC))
-    clientMetadataIgnored()
-    return { entityId, trust: { status: 'invalid', reason, checkedAt }, findings }
-  }
 
   let trust: VerifierTrust
   let statements: EntityStatement[]
@@ -168,12 +190,13 @@ export async function checkFederatedRequest(
   }
   // Without metadata, nothing says which key signs its requests: the request cannot be authenticated.
   const noMetadata = (reason: string): FederatedRequestCheck => {
+    if (kid === undefined) findings.push(federationKidMissing(entityId, undefined))
     findings.push(trustFinding(PREFIX, 'federation_metadata_missing', 'error', reason, SPEC))
     clientMetadataIgnored()
     const unreachable = trust.status === 'unknown' && trust.unreachable
     return {
       entityId,
-      kid,
+      ...(kid !== undefined && { kid }),
       trust: { status: 'unknown', reason, ...(unreachable && { unreachable: true }), checkedAt },
       findings,
     }
@@ -222,21 +245,42 @@ export async function checkFederatedRequest(
   if (!metadata) {
     return noMetadata(`${entityId} publishes no ${VERIFIER_METADATA} metadata in its federation`)
   }
-  const keys = isObject(metadata.jwks) && Array.isArray(metadata.jwks.keys) ? metadata.jwks.keys : []
-  const publicJwk = keys.find((key): key is Record<string, unknown> => isObject(key) && key.kid === kid)
+  const keys = (isObject(metadata.jwks) && Array.isArray(metadata.jwks.keys) ? metadata.jwks.keys : []).filter(isObject)
+  let publicJwk: Record<string, unknown> | undefined
   let failure: string | undefined
-  if (!publicJwk) {
-    failure = `the ${VERIFIER_METADATA} metadata of ${entityId} has no key with kid ${kid}`
-    findings.push(trustFinding(PREFIX, 'federation_key_missing', 'error', failure, SPEC))
-  } else if (!(await verifyWithJwk(agentContext, compact, publicJwk))) {
-    failure = `the Request Object is not signed by the key ${kid} of ${entityId}`
-    findings.push(signatureInvalid(failure))
+  if (kid === undefined) {
+    findings.push(federationKidMissing(entityId, keys.length))
+    // OpenID Federation 1.0 §12.1.1.1.2: the key material the verifier published in its metadata.
+    for (const key of keys) {
+      if (await verifyWithJwk(agentContext, compact, key)) {
+        publicJwk = key
+        break
+      }
+    }
+    if (keys.length === 0) {
+      failure = `the ${VERIFIER_METADATA} metadata of ${entityId} lists no key to verify the Request Object with`
+      findings.push(trustFinding(PREFIX, 'federation_key_missing', 'error', failure, SPEC))
+    } else if (!publicJwk) {
+      failure = `the Request Object is signed by none of the ${keys.length} key${keys.length === 1 ? '' : 's'} of ${entityId}'s ${VERIFIER_METADATA} metadata`
+      findings.push(signatureInvalid(failure))
+    }
+  } else {
+    publicJwk = keys.find((key) => key.kid === kid)
+    if (!publicJwk) {
+      failure = `the ${VERIFIER_METADATA} metadata of ${entityId} has no key with kid ${kid}`
+      findings.push(trustFinding(PREFIX, 'federation_key_missing', 'error', failure, SPEC))
+    } else if (!(await verifyWithJwk(agentContext, compact, publicJwk))) {
+      failure = `the Request Object is not signed by the key ${kid} of ${entityId}`
+      findings.push(signatureInvalid(failure))
+    }
   }
   clientMetadataIgnored()
+  // Without a kid, the kid of the key that verified it, if it has one.
+  const signedBy = kid ?? (typeof publicJwk?.kid === 'string' ? publicJwk.kid : undefined)
   return {
     ...(publicJwk && { publicJwk }),
     entityId,
-    kid,
+    ...(signedBy !== undefined && { kid: signedBy }),
     clientMetadata: metadata,
     trust: failure ? { status: 'invalid', reason: failure, checkedAt } : trust,
     findings,

@@ -14,7 +14,7 @@ import { matchDcqlQuery, type RawDcqlQuery } from './matching.js'
 import { strictErrorCode } from './presentation.js'
 import type { ResolvedRequestState } from './request.js'
 import { describeRequestFailure, joseHeader, requestErrorCode } from './request-errors.js'
-import { uncheckedVerifier, type VerifierTrustOptions } from './resolve.js'
+import { federationSigner, uncheckedVerifier, type VerifierTrustOptions } from './resolve.js'
 import { planPresentation } from './selection.js'
 import { requestSigner } from './trust.js'
 import type {
@@ -32,6 +32,7 @@ import type {
   VerifierTrust,
 } from './types.js'
 import { multisignedRefusal, responseTypeRefusal, withExchange } from './unsupported.js'
+import { checkFederatedRequest } from './verifier-federation.js'
 import { checkX509Chain } from './verifier-x509.js'
 
 /*
@@ -141,6 +142,8 @@ export interface DcApiExchanges {
 }
 
 const VP = 'OpenID4VP 1.0'
+/** The client id prefix of a verifier known by its OpenID Federation Entity Identifier (OpenID4VP 1.0 §5.9.3). */
+const FEDERATION = 'openid_federation:'
 const ANNEX_A = `${VP} Appendix A`
 const RESPONSE_MODES: readonly string[] = ['dc_api', 'dc_api.jwt']
 /** Parameters a DC API request has no use for: the response goes back through the browser, not to a URL. */
@@ -451,6 +454,31 @@ export function createDcApiInspector(
     }
   }
 
+  /**
+   * A signed request under client id prefix `openid_federation`, which Credo 0.7.5 cannot verify (its callbacks refuse
+   * the `federation` signer, and `@openid4vc/openid4vp` refuses a Request Object without `kid` before them): medusa
+   * checks it as for a request to a `response_uri` (`checkFederatedRequest`: the `kid`, the trust chain, the key of
+   * the federation's metadata, the signature), then hands Credo its parameters as an unsigned request's, with the
+   * federation's metadata as `client_metadata` (OpenID4VP 1.0 §5.9.3), none when it gives none. The response is bound
+   * to the origin either way (Appendix A.4), and nothing is sent: inspect mode.
+   */
+  async function federatedRequest(jws: string, payload: Record<string, unknown>, entityId: string) {
+    const header = joseHeader(jws) ?? {}
+    const check = await checkFederatedRequest(agent.context, {
+      compact: jws,
+      header,
+      payload,
+      entityId,
+      federation: verifierTrust.federation,
+    })
+    const { client_metadata: _ignored, ...parameters } = payload
+    return {
+      header,
+      check,
+      parameters: { ...parameters, ...(check.clientMetadata && { client_metadata: check.clientMetadata }) },
+    }
+  }
+
   /** Resolves and matches the request, refusing what it cannot read; findings are added to `found`. */
   async function resolve(
     exchange: Exchange,
@@ -480,14 +508,22 @@ export function createDcApiInspector(
 
     const expected = unverified.expected_origins
     const originExpected = !Array.isArray(expected) || expected.includes(origin)
+    // An openid_federation Request Object, which Credo cannot verify, is checked by medusa (`federatedRequest`).
+    const federated =
+      jws !== undefined && typeof unverified.client_id === 'string' && unverified.client_id.startsWith(FEDERATION)
+        ? await federatedRequest(jws, unverified, unverified.client_id.slice(FEDERATION.length))
+        : undefined
+    found.push(...(federated?.check.findings ?? []))
     // A signed request's expected_origins are signed: Credo checks them against the origin it resolves with, so one
     // that misses the origin is resolved with the first it lists, and presented bound to the origin all the same.
-    const resolveOrigin = signed && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
+    const resolveOrigin =
+      signed && !federated && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
     let credo: OpenId4VpResolvedAuthorizationRequest
     try {
-      credo = await holder.resolveOpenId4VpAuthorizationRequest(credoRequest(picked.data, shape, originExpected), {
-        origin: resolveOrigin,
-      })
+      const given = federated
+        ? credoRequest(federated.parameters, 'unsigned', originExpected)
+        : credoRequest(picked.data, shape, originExpected)
+      credo = await holder.resolveOpenId4VpAuthorizationRequest(given, { origin: resolveOrigin })
     } catch (error) {
       recorder.report(...found)
       throw new PresentationRequestError(
@@ -521,27 +557,36 @@ export function createDcApiInspector(
       }),
     )
     const signedRequest = credo.signedAuthorizationRequest
-    const signer = signedRequest
-      ? requestSigner(signedRequest.signer, String(signedRequest.signer.alg ?? signedRequest.header.alg))
-      : undefined
+    const signer = federated
+      ? federationSigner(federated.check, String(federated.header.alg))
+      : signedRequest
+        ? requestSigner(signedRequest.signer, String(signedRequest.signer.alg ?? signedRequest.header.alg))
+        : undefined
     const x5c = signedRequest?.signer.method === 'x5c' ? signedRequest.signer.x5c : undefined
     // Credo verified the signature, and the chain against its own root (`agent.ts`); medusa checks it as for a request
-    // to a response_uri.
-    const checked = x5c
-      ? await checkX509Chain(agent.context, x5c, {
-          prefix: 'trust.verifier',
-          what: 'the request',
-          anchors: verifierTrust.anchors,
-        })
-      : uncheckedVerifier(signedRequest)
+    // to a response_uri. A federated request was checked by medusa before Credo saw it.
+    const checked = federated
+      ? { trust: federated.check.trust, findings: [] }
+      : x5c
+        ? await checkX509Chain(agent.context, x5c, {
+            prefix: 'trust.verifier',
+            what: 'the request',
+            anchors: verifierTrust.anchors,
+          })
+        : uncheckedVerifier(signedRequest)
     found.push(...checked.findings)
     const verifierTrustResult = checked.trust
-    const clientId = credo.verifier.clientIdPrefix === 'origin' ? `origin:${origin}` : credo.verifier.effectiveClientId
+    const clientIdPrefix = federated ? 'openid_federation' : credo.verifier.clientIdPrefix
+    const clientId = federated
+      ? String(unverified.client_id)
+      : credo.verifier.clientIdPrefix === 'origin'
+        ? `origin:${origin}`
+        : credo.verifier.effectiveClientId
     const request: DcApiRequest = {
       protocol,
       origin,
       verifier: {
-        clientIdPrefix: credo.verifier.clientIdPrefix,
+        clientIdPrefix,
         clientId,
         ...(signer && { signer }),
         trust: verifierTrustResult,

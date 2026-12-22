@@ -166,6 +166,9 @@ const NOT_THE_HASH = `x509_hash:${'A'.repeat(43)}`
 /** A client id under the DC API's prefix, origin. */
 const ORIGIN_CLIENT_ID = 'origin:https://verifier.invalid'
 
+/** A client id under openid_federation, for an Entity Identifier that publishes nothing. */
+const FEDERATION_CLIENT_ID = 'openid_federation:https://verifier.invalid'
+
 const REPORTED: Reported[] = [
   {
     name: 'a Request Object whose signature does not verify, by reference',
@@ -255,6 +258,37 @@ const REPORTED: Reported[] = [
     area: 'trust',
     verifier: 'presentation_invalid',
     strictCode: 'invalid_request',
+  },
+  {
+    // @openid4vc/openid4vp refuses a Request Object without kid under openid_federation: medusa reports it and checks
+    // the rest. Its federation gives no metadata: a warning, no key set saying a kid is required, nor a key to encrypt to.
+    name: 'an openid_federation client id whose Request Object names no kid',
+    options: {
+      request_mutation: {
+        request_object_header: { unset: ['/kid'] },
+        request_object: { set: { '/client_id': FEDERATION_CLIENT_ID } },
+        outer_request: { set: { '/client_id': FEDERATION_CLIENT_ID } },
+      },
+    },
+    finding: 'trust.verifier.federation_kid_missing',
+    severity: 'warning',
+    area: 'trust',
+    verifier: 'not_presented',
+  },
+  {
+    name: 'an openid_federation client id whose federation gives no metadata',
+    options: {
+      request_mutation: {
+        request_object: { set: { '/client_id': FEDERATION_CLIENT_ID } },
+        outer_request: { set: { '/client_id': FEDERATION_CLIENT_ID } },
+      },
+    },
+    finding: 'trust.verifier.federation_metadata_missing',
+    severity: 'error',
+    area: 'trust',
+    verifier: 'not_presented',
+    strictCode: 'invalid_request',
+    strictTold: false,
   },
   {
     name: 'a direct_post.jwt request without a key to encrypt to',

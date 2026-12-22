@@ -791,13 +791,18 @@ describe('presentation', () => {
       await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
     })
 
+    // @openid4vc/openid4vp refuses a Request Object without kid: medusa reports it, a warning without metadata
+    // to say whether one is required, and checks the rest.
     it('presents under an openid_federation client id whose Request Object names no kid', async () => {
       const uri = await byValue({ client_id: `openid_federation:${FAKE_VERIFIER}` })
       const request = await expectReported(uri, {
-        code: 'trust.verifier.federation_kid_missing',
+        code: 'trust.verifier.federation_metadata_missing',
         area: 'trust',
         strictCode: 'invalid_request',
       })
+      expect(request.findings).toContainEqual(
+        expect.objectContaining({ code: 'trust.verifier.federation_kid_missing', severity: 'warning' }),
+      )
       expect(request.verifier).toMatchObject({ signer: { method: 'federation', entityId: FAKE_VERIFIER } })
       // §5.9.3: the request's client_metadata is never used, even when the federation gives none.
       expect(request.raw.client_metadata).toBeUndefined()

@@ -13,8 +13,9 @@ import {
   type Wallet,
 } from '../src/index.js'
 import { isWebOrigin, pickDcApiRequest } from '../src/presentation/dc-api.js'
+import { FakeFederation, fakeEntity } from './support/fake-federation.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
-import { FAKE_MDOC_PID_QUERY, FAKE_SD_JWT_PID_QUERY, FakeVerifier } from './support/fake-verifier.js'
+import { FAKE_MDOC_PID_QUERY, FAKE_SD_JWT_PID_QUERY, FAKE_VERIFIER, FakeVerifier } from './support/fake-verifier.js'
 import { PID_DOCTYPE, PID_VCT, TestIssuer } from './support/test-issuer.js'
 
 /*
@@ -343,6 +344,67 @@ describe('wallet.dcApi.inspect', () => {
     )
     // The error carries them too, as the exchange log keeps them.
     expect((error as PresentationRequestError).findings).toEqual(exchange?.findings)
+  })
+
+  describe('a signed request under openid_federation, which Credo cannot verify', () => {
+    const CLIENT_ID = `openid_federation:${FAKE_VERIFIER}`
+
+    beforeEach(async () => {
+      // No anchor: medusa reads the verifier's metadata from its own Entity Configuration.
+      const federation = new FakeFederation(Math.floor(Date.now() / 1000))
+      const entity = await fakeEntity(FAKE_VERIFIER)
+      federation.configuration(entity, [], { metadata: { openid_credential_verifier: verifier.federationMetadata() } })
+      verifier.mount(`${FAKE_VERIFIER}/.well-known/openid-federation`, federation.fetch)
+    })
+
+    const federated = (header: Record<string, unknown>) =>
+      verifier.dcApiRequest({
+        dcqlQuery: FAKE_MDOC_PID_QUERY,
+        origin: ORIGIN,
+        signed: true,
+        clientIdPrefix: 'openid_federation',
+        responseMode: 'dc_api.jwt',
+        header: { x5c: undefined, ...header },
+      })
+
+    // @openid4vc/openid4vp refused it before anything was checked: medusa reports it first, then checks the rest.
+    it('reports a Request Object without kid before the library, verifies it with its metadata keys and inspects it', async () => {
+      const request = await federated({})
+      const inspection = await wallet.dcApi.inspect(JSON.stringify({ digital: { requests: [request] } }), {
+        origin: ORIGIN,
+      })
+
+      expect(inspection.findings).toContainEqual(
+        expect.objectContaining({
+          code: 'trust.verifier.federation_kid_missing',
+          severity: 'error',
+          area: 'trust',
+          step: 'request',
+          spec: 'OpenID Connect Core 1.0 §10.1, OpenID Federation 1.0 §12.1.1, OpenID4VP 1.0 §5.9.3',
+        }),
+      )
+      expect(inspection.request.verifier).toMatchObject({
+        clientIdPrefix: 'openid_federation',
+        clientId: CLIENT_ID,
+        signer: { method: 'federation', entityId: FAKE_VERIFIER, kid: 'verifier-sig', thumbprint: expect.any(String) },
+        trust: { status: 'unknown', reason: 'no OpenID Federation trust anchors configured' },
+      })
+      // Encrypted to the federation's keys, bound to the origin.
+      expect(await verifier.decrypt(String(inspection.response.data.response))).toMatchObject({
+        vp_token: inspection.payload.vp_token,
+      })
+      expect(inspection.audience).toBe(`origin:${ORIGIN}`)
+    })
+
+    it('inspects one whose kid names a key of its metadata, verified by medusa', async () => {
+      const request = await federated({ kid: 'verifier-sig' })
+      const inspection = await wallet.dcApi.inspect(request, { origin: ORIGIN })
+      expect(inspection.findings.map(({ code }) => code)).not.toContain('trust.verifier.federation_kid_missing')
+      expect(inspection.request.verifier).toMatchObject({
+        clientIdPrefix: 'openid_federation',
+        signer: { method: 'federation', kid: 'verifier-sig' },
+      })
+    })
   })
 
   it('refuses a multi-signed request as invalid_request_object, named', async () => {
