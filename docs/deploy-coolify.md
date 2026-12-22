@@ -90,7 +90,7 @@ Each start logs one `key-attester:` line that says which of these happened, with
 
 ### Get the certificate to register
 
-Give the issuer the certificate only, never the file:
+In the app, **Settings**, **Key attestation**: **Copy certificate** or **Download certificate**. Choose **This deployment's attester** there, in each browser, to sign with it; the default stays the EUDI wallet provider. From a shell, give the issuer the certificate only, never the file:
 
 ```sh
 curl -s https://wallet.example.com/key-attester.json | jq -r .certificate | base64 -d \
