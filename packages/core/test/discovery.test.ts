@@ -50,10 +50,11 @@ describe('discovery', () => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
   })
+  const provide = vi.fn()
   const load = () => import('./support/discovery.js')
 
   it('keeps the order capture-wallet lists, asking about four issuers at a time', async () => {
-    const { cases, federationMembers } = await (await load()).discover()
+    const { cases, federationMembers } = await (await load()).discover('full')
 
     expect(cases.map(({ issuerId, flow }) => `${issuerId} ${flow}`)).toEqual(
       issuers.flatMap((id) => [`${id} pre_authorized_code`, `${id} authorization_code`]),
@@ -65,17 +66,35 @@ describe('discovery', () => {
   it('fails when capture-wallet cannot be asked, or publishes nothing', async () => {
     const { discover } = await load()
     answers[`${BASE}/f/issuer`] = () => new Response('no', { status: 404 })
-    await expect(discover()).rejects.toThrow('HTTP 404')
+    await expect(discover('full')).rejects.toThrow('HTTP 404')
 
     answers = {}
     issuers = []
-    await expect(discover()).rejects.toThrow('publishes no issuer')
+    await expect(discover('full')).rejects.toThrow('publishes no issuer')
+  })
+
+  it('provides what a pull request leaves out, and prints it', async () => {
+    vi.stubEnv('E2E_MATRIX', undefined)
+    vi.stubEnv('GITHUB_EVENT_NAME', 'pull_request')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { default: setup } = await import('./support/e2e-global-setup.js')
+
+    await setup({ provide } as unknown as Parameters<typeof setup>[0])
+
+    // Six issuers, a alone a federation member: a over both flows, another over both, and one case of each other.
+    expect(provide).toHaveBeenCalledWith(
+      'discovery',
+      expect.objectContaining({ omitted: { 'default proof': expect.any(Array), 'attestation proof': [] } }),
+    )
+    expect(log.mock.calls[0]?.[0]).toMatch(
+      /^e2e matrix \(reduced\), default proof: 7 of 12 combinations kept, 5 omitted\n/,
+    )
+    log.mockRestore()
   })
 
   it('asks nothing when CAPTURE_WALLET_URL is unset', async () => {
     vi.stubEnv('CAPTURE_WALLET_URL', undefined)
     const { default: setup } = await import('./support/e2e-global-setup.js')
-    const provide = vi.fn()
 
     await setup({ provide } as unknown as Parameters<typeof setup>[0])
 

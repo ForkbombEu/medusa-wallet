@@ -10,6 +10,7 @@ function issuerCase(configurationId: string, overrides: Partial<IssuerCase> = {}
     configuration: { format: 'dc+sd-jwt', vct: 'urn:eudi:pid:1' },
     flow: 'pre_authorized_code',
     skipReason: undefined,
+    issuerBehaviour: '{}',
     ...overrides,
   }
 }
