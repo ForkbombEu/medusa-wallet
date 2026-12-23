@@ -4,7 +4,7 @@
 
 ## Pointing medusa at it
 
-E2E tests read `CAPTURE_WALLET_URL` and are skipped when it is unset. CI sets it to the hosted instance, so every pull request and every push to `main` runs the e2e suite against `https://test-issuer-verifier.credimi.io`.
+E2E tests read `CAPTURE_WALLET_URL` and are skipped when it is unset. CI sets it to the hosted instance, so every pull request and every push to `main` runs the e2e suite against `https://test-issuer-verifier.credimi.io`; a pull request runs fewer issuer combinations (see [Reduced matrix](#reduced-matrix)).
 
 ```sh
 # hosted
@@ -70,7 +70,7 @@ The per-issuer suite (`packages/core/test/issuers-*.e2e.test.ts`, see [File layo
 
 On each representative configuration (see Session options), on the Node.js and the browser platform, the suite also receives twice and deletes each credential right away, within the access token's 10 minutes: a plain delete must leave capture-wallet with `credential_accepted` only and no exchange; a delete with `notifyIssuer` must leave one `notification` exchange that succeeded, and the session's `notifications` with `credential_accepted` then `credential_deleted`. The CLI e2e tests do the same through `credentials delete` with and without `--notify-issuer`.
 
-`unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name. The skip list doubles as the backlog:
+`unsupportedReason` in `packages/core/test/support/issuer-matrix.ts` decides from the metadata which combinations medusa cannot run yet. Those are reported as skipped, with the reason in the test name (on a pull request, so are the combinations the [reduced matrix](#reduced-matrix) omits). The skip list doubles as the backlog:
 
 ```sh
 CAPTURE_WALLET_URL=https://test-issuer-verifier.credimi.io pnpm vitest run --project e2e --reporter=verbose packages/core
@@ -159,6 +159,31 @@ What capture-wallet publishes is asked once per run, not once per file: the proj
 | `verifiers-misbehaving-verifier.e2e.test.ts`          | verifier: FCAF scenarios, refused and reported requests, strict mode, the verifier's answer    |
 
 A run's wall time is set by the slowest files and the four-worker cap. Vitest has no timings of an earlier run in CI, and then starts the larger files first; the slowest here are among the smallest, so they started last and ran on alone. `SLOW_FILES` in `support/e2e-sequencer.ts` names them, slowest first, and they start before the others. A new file runs without being listed; list it when it takes about a minute. Running in parallel, the files load capture-wallet together and each request slows down, so splitting further gains less than the test count suggests. Uncapped, the worker count follows the machine's cores: on a many-core machine every e2e file hit capture-wallet at once, and it answered with 502 or `server_error` on credential requests, federation results of `invalid` instead of `trusted`, and failed status-list fetches, each test passing alone. Do not raise the cap without several clean full runs. Put a new block in its own file when it would make an existing one the slowest.
+
+### Reduced matrix
+
+The per-issuer passes (pre-authorized code, authorization code, attestation proof type) take about half of the suite's time, and most of their combinations repeat a behaviour another one has. On a pull request they run one combination for each distinct behaviour; every other file runs whole. `E2E_MATRIX` decides:
+
+| `E2E_MATRIX` | Combinations run                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| `full`       | all                                                                                              |
+| `reduced`    | one for each distinct behaviour                                                                  |
+| unset        | `reduced` when `GITHUB_EVENT_NAME` is `pull_request`, else `full`: a push to `main`, a local run |
+
+Any other value fails the run.
+
+**What a pull request does not test:** the combinations it omits. A regression that shows only in one of them, e.g. in one credential type under one issuer, or in a format together with an issuer's encryption or batch parameters, **passes on the pull request and turns `main` red after the merge**. Before merging a change to issuance, run the full matrix: `E2E_MATRIX=full CAPTURE_WALLET_URL=… pnpm test:e2e`.
+
+`reducedCases` in `packages/core/test/support/reduced-matrix.ts` computes the selection from the discovered metadata, for each pass on its own. No issuer or configuration is named there, so a new one, or a parameter medusa has never seen, is kept by itself. It keeps, for every combination, at least one that shares each of its behaviours:
+
+- **configuration × flow**: the format, the proof types with their algorithms and key attestation requirement, and every other parameter of the configuration but its type. medusa builds the credential request from these.
+- **issuer × flow**: the parameters of the issuer metadata (batch issuance, request and response encryption, notification endpoint) and of the authorization server's, and whether the federation lists the issuer.
+- **format and type**, once over any flow: medusa only compares the type with the one it was offered.
+- **the issuer itself**, once, even when its metadata is like another's.
+
+URLs, texts to display, claims descriptions and key material are left out of the comparison. The two first are not multiplied: capture-wallet publishes the same types under issuers that differ in one parameter, so a key of all of them together keeps nearly every combination.
+
+An omitted combination is reported as skipped, `… : omitted from the reduced matrix, runs with E2E_MATRIX=full`. The run starts by printing, for each pass, how many combinations it kept and the name of each it omitted.
 
 ### Retries
 

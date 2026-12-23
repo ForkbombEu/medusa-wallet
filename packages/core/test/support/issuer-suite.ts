@@ -24,8 +24,9 @@ import {
   type SessionOptions,
 } from './capture-wallet.js'
 import { anchorId, DEFAULT_FEDERATION_TRUST_ANCHORS } from './discovery.js'
-import { allowsEs256, expectedType, type Flow } from './issuer-matrix.js'
+import { expectedType, type Flow } from './issuer-matrix.js'
 import { type NegativeScenario, negativeScenarios } from './negative-scenarios.js'
+import { caseName, casesOfPass, type Pass } from './reduced-matrix.js'
 import { type Format, representativeCases, type SessionVariant, variantsFor } from './session-variants.js'
 
 /**
@@ -51,9 +52,12 @@ export const representativeRows = representatives.map(
 export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
 export { DEFAULT_FEDERATION_TRUST_ANCHORS }
 // Every runnable combination that also offers the attestation proof type, run once more with it.
-export const attestationCases = cases.filter(
-  (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
-)
+export const attestationCases = casesOfPass('attestation proof', cases)
+
+const OMITTED = 'omitted from the reduced matrix, runs with E2E_MATRIX=full'
+/** Whether this run leaves the combination out of `pass`: its test is then skipped, and says so. */
+const isOmitted = (pass: Pass, issuerCase: IssuerCase) =>
+  discovery?.omitted[pass].includes(caseName(issuerCase)) ?? false
 
 /** Opens a fresh Node.js wallet in its own temporary directory before each test of the enclosing describe. */
 export function useNodeWallet(options: Pick<WalletOptions, 'walletProviderUrl' | 'keyAttester'> = {}): () => Wallet {
@@ -83,8 +87,9 @@ export function describeIssuerCases(flow: Flow, wallet: () => Wallet): void {
   describe.each([...new Set(flowCases.map((issuerCase) => issuerCase.issuerId))])('%s', (issuerId) => {
     for (const issuerCase of flowCases.filter((candidate) => candidate.issuerId === issuerId)) {
       const name = `${issuerCase.configurationId} via ${issuerCase.flow}`
-      if (issuerCase.skipReason) {
-        it.skip(`${name}: ${issuerCase.skipReason}`, () => {})
+      const skipReason = issuerCase.skipReason ?? (isOmitted('default proof', issuerCase) ? OMITTED : undefined)
+      if (skipReason) {
+        it.skip(`${name}: ${skipReason}`, () => {})
         continue
       }
       it(name, () => receivesAndStores(wallet(), issuerCase))
@@ -95,8 +100,12 @@ export function describeIssuerCases(flow: Flow, wallet: () => Wallet): void {
 /** One test per combination that offers the attestation proof type, sent over `flow`, split by flow across files. */
 export function describeAttestationCases(flow: Flow, wallet: () => Wallet): void {
   for (const issuerCase of attestationCases.filter((candidate) => candidate.flow === flow)) {
-    it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
-      receivesAndStores(wallet(), issuerCase, {}, { proofType: 'attestation' }))
+    const name = caseName(issuerCase)
+    if (isOmitted('attestation proof', issuerCase)) {
+      it.skip(`${name}: ${OMITTED}`, () => {})
+      continue
+    }
+    it(name, () => receivesAndStores(wallet(), issuerCase, {}, { proofType: 'attestation' }))
   }
 }
 

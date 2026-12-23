@@ -78,7 +78,7 @@ docker run --rm -p 8080:8080 medusa-web   # http://localhost:8080
 
 Deploying it on Coolify, and the redirect URI and CORS proxy it depends on: [docs/deploy-coolify.md](docs/deploy-coolify.md).
 
-GitHub Actions (`.github/workflows/ci.yml`) runs lint, the build, unit tests and e2e on every pull request and on every push to `main`. `.github/workflows/release.yml` builds and publishes the CLI executables when a `vX.Y.Z` tag is pushed (`task release VERSION=x.y.z`), and dry-runs the build on pull requests that touch it.
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, the build, unit tests and e2e on every pull request and on every push to `main`; a pull request runs one issuer combination for each distinct behaviour, `main` all of them (`E2E_MATRIX`, see `docs/testing-against-capture-wallet.md`). `.github/workflows/release.yml` builds and publishes the CLI executables when a `vX.Y.Z` tag is pushed (`task release VERSION=x.y.z`), and dry-runs the build on pull requests that touch it.
 
 ## Quick GUI guide
 

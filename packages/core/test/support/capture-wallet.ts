@@ -5,6 +5,7 @@ import {
   flowsFor,
   unsupportedReason,
 } from './issuer-matrix.js'
+import { behaviourOf } from './reduced-matrix.js'
 import { retryUpstream } from './upstream.js'
 
 /** Minimal client for capture-wallet's session API, used by e2e tests to create flows and read evidence. */
@@ -160,6 +161,8 @@ export interface IssuerCase {
   configuration: CredentialConfigurationMetadata
   flow: Flow
   skipReason: string | undefined
+  /** What the metadata of the issuer and of its authorization server ask of the wallet, to compare issuers by. */
+  issuerBehaviour: string
   /** The issuer's notification endpoint, when its metadata advertises one. */
   notificationEndpoint?: string
 }
@@ -196,8 +199,10 @@ async function casesOf(issuer: CaptureIssuer): Promise<IssuerCase[]> {
     getJson<AuthorizationServerMetadata>(issuer.authorization_server_metadata),
   ])
   const flows = flowsFor(authorizationServerMetadata)
+  const { credential_configurations_supported: configurations, ...issuerParameters } = issuerMetadata
+  const issuerBehaviour = behaviourOf({ issuer: issuerParameters, authorizationServer: authorizationServerMetadata })
   return issuer.credential_configuration_ids.flatMap((configurationId) => {
-    const configuration = issuerMetadata.credential_configurations_supported[configurationId]
+    const configuration = configurations[configurationId]
     if (!configuration) throw new Error(`${issuer.id} lists ${configurationId} but its metadata does not define it`)
     return flows.map((flow) => ({
       issuerId: issuer.id,
@@ -206,6 +211,7 @@ async function casesOf(issuer: CaptureIssuer): Promise<IssuerCase[]> {
       configuration,
       flow,
       skipReason: unsupportedReason(configuration),
+      issuerBehaviour,
       ...(issuerMetadata.notification_endpoint !== undefined && {
         notificationEndpoint: issuerMetadata.notification_endpoint,
       }),
