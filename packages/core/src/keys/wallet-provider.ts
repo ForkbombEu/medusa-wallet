@@ -68,33 +68,16 @@ function json(text: string): unknown {
   }
 }
 
-/** Whether `value` is standard base64 of one DER SEQUENCE: all the library asks of a certificate, which may be unreadable. */
-function isDerSequence(value: string): boolean {
-  let bytes: Uint8Array
-  try {
-    bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0))
-  } catch {
-    return false
-  }
-  const [tag, length] = bytes
-  if (tag !== 0x30 || length === undefined) return false
-  if (length < 0x80) return bytes.length === 2 + length
-  const size = length & 0x7f
-  return bytes.length === 2 + size + bytes.slice(2, 2 + size).reduce((total, byte) => total * 256 + byte, 0)
-}
-
 /**
- * What `@openid4vc/openid4vci` 0.11.0 refuses to put in a credential request, said here so the failure names the
- * provider; `attestation-findings.ts` reports the rules it breaks.
+ * What keeps an attestation from being sent, said here so the failure names the provider; `attestation-findings.ts`
+ * reports the rules it breaks. Nothing else does: what `@openid4vc/openid4vci` 0.11.0 refuses besides, an `x5c` that is
+ * not DER or an empty `kid`, goes to the issuer as it came (`authorization-details.ts`, `key_attestation`).
  */
 function unsendable({ header, payload }: DecodedJws): string[] {
   const problems: string[] = []
   const strings = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === 'string')
   if (typeof header.alg !== 'string' || header.alg === 'none') problems.push('it is not signed')
   if (header.x5c !== undefined && !strings(header.x5c)) problems.push('its x5c is not an array of strings')
-  else if (Array.isArray(header.x5c) && !(header.x5c.length > 0 && header.x5c.every(isDerSequence))) {
-    problems.push('its x5c is not a chain of base64 DER certificates')
-  }
   if (header.jwk !== undefined && header.kid !== undefined) problems.push('its header has both jwk and kid')
   for (const claim of ['key_storage', 'user_authentication']) {
     const value = payload[claim]

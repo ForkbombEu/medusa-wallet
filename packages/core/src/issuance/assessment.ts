@@ -25,6 +25,7 @@ import {
   unfetchedFinding,
 } from './assessment-checks.js'
 import type { SignedMetadataVerifier } from './signed-metadata.js'
+import { acceptedIssuerMetadata, acceptedOffer, acceptedServerMetadata, holdsJsonType } from './tolerance.js'
 
 /**
  * The issuer assessment: before Credo resolves an offer, medusa fetches the documents an issuance starts from, the
@@ -55,8 +56,12 @@ export interface AssessedDocument {
 export interface IssuerAssessment {
   findings: Finding[]
   documents: AssessedDocument[]
-  /** The answers, for Credo's identical requests (`DocumentReplay.during`). */
+  /** The answers, for Credo's identical requests (`DocumentReplay.during`), as the libraries take them (`tolerance.ts`). */
   answers: ReplayedAnswer[]
+  /** The Credential Issuer Metadata as the issuer serves it, for `withMetadataAsServed`. */
+  issuerMetadata?: Record<string, unknown>
+  /** The offer URI to hand Credo in place of the one given, when the libraries would refuse that one. */
+  offerUri?: string
 }
 
 /** An answer as the assessment got it, to answer the same GET again without sending it. */
@@ -220,12 +225,18 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
   }
   if (!offer) return
   findings.push(...credentialOfferFindings(offer, options))
+  const taken = acceptedOffer(offer)
+  if (taken !== offer || offerNeedsJsonType(byReference)) {
+    assessment.offerUri = `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(taken))}`
+  }
 
   // The Credential Issuer Metadata (§12.2), from the identifier the offer names.
   const issuer = offer.credential_issuer
   if (typeof issuer !== 'string' || !canFetch(issuer)) return
   const metadata = await issuerMetadata(issuer)
   if (!metadata) return
+  assessment.issuerMetadata = metadata
+  handJson(metadata, acceptedIssuerMetadata(metadata))
   const offered = Array.isArray(offer.credential_configuration_ids)
     ? offer.credential_configuration_ids.filter((id): id is string => typeof id === 'string')
     : []
@@ -251,6 +262,7 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
     const serverMetadata = await authorizationServerMetadata(server, server === issuer)
     if (!serverMetadata) continue
     assessed.set(server, serverMetadata)
+    handJson(serverMetadata, acceptedServerMetadata(serverMetadata))
     const use: AuthorizationServerUse = {
       preAuthorized: server === preAuthorizedServer,
       authorizationCode: server === authorizationCodeServer,
@@ -268,6 +280,28 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
       haipSeverity(offerUri),
     ),
   )
+
+  /** Whether the offer by reference came with a media type 0.6.0 took and 0.11.0 refuses (reported above). */
+  function offerNeedsJsonType(url: string | null): boolean {
+    const contentType = documents.find(
+      (document) => document.kind === 'credential_offer' && document.url === url,
+    )?.contentType
+    return mediaType(contentType) !== JSON_MEDIA_TYPE && holdsJsonType(contentType)
+  }
+
+  /**
+   * Answers Credo's request for the document last fetched, `served`, with `accepted` as plain JSON, when the libraries
+   * would refuse it as served: for a member of it, or for a media type that only holds `application/json`.
+   */
+  function handJson(served: Json, accepted: Json): void {
+    const answer = answers.at(-1)
+    if (!answer) return
+    const contentType = new Headers(answer.headers).get('content-type')
+    const retyped = mediaType(contentType) !== JSON_MEDIA_TYPE && holdsJsonType(contentType)
+    if (accepted === served && !retyped) return
+    answer.headers = [['content-type', JSON_MEDIA_TYPE]]
+    if (accepted !== served) answer.body = new TextEncoder().encode(JSON.stringify(accepted))
+  }
 
   /** Whether `identifier` is a URL the assessment can build a well-known URL from (its problems are reported). */
   function canFetch(identifier: string): boolean {

@@ -4,6 +4,7 @@ import { IssuanceError } from '../errors.js'
 import { fetchErrorMessage } from '../exchanges/http.js'
 import { base64UrlEncode, decodeJws } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
+import type { AttestationInPlace } from '../issuance/authorization-details.js'
 import { levelFindings, type ProofTypeMetadata, providerAttestationFindings } from './attestation-findings.js'
 import type { AttestHolderKey, ProofType } from './holder-binding.js'
 import { readKeyAttester, type SuppliedKeyAttester } from './supplied-attester.js'
@@ -138,6 +139,18 @@ export interface KeyAttestationListener {
   report: (...findings: Finding[]) => void
   /** The issuer's metadata for a proof type of a configuration; undefined when it has none. */
   metadataOf: (credentialConfigurationId: string, proofType: ProofType) => ProofTypeMetadata | undefined
+  /** Hears of a wallet provider's attestation, given to Credo as a stand-in the credential request must not leave with. */
+  inPlace: (attestation: AttestationInPlace) => void
+}
+
+/**
+ * What Credo is given for a wallet provider's attestation: one of the same key and nonce, with a well-formed header and
+ * claims and no real signature. Credo reads the key and the nonce of it, and checks nothing else.
+ */
+function standInFor(attestedKey: Kms.PublicJwk, nonce: string | undefined): string {
+  const encode = (part: object) => base64UrlEncode(new TextEncoder().encode(JSON.stringify(part)))
+  const header = { alg: 'ES256', typ: 'key-attestation+jwt', kid: 'medusa:stand-in' }
+  return `${encode(header)}.${encode(attestationClaims(attestedKey, nonce))}.${base64UrlEncode(new Uint8Array(64))}`
 }
 
 /** `value` when it is an array of strings, as Appendix D.1 has both claims; undefined for anything else. */
@@ -174,7 +187,7 @@ export function createKeyAttestations(
     })
     return own
   }
-  return ({ log, report, metadataOf }) =>
+  return ({ log, report, metadataOf, inPlace }) =>
     async (agentContext, holderKey, { credentialConfigurationId, proofType, nonce }) => {
       const metadata = metadataOf(credentialConfigurationId, proofType)
       let attestation: string
@@ -214,6 +227,22 @@ export function createKeyAttestations(
         ...(keyStorage && { keyStorage }),
         ...(userAuthentication && { userAuthentication }),
       })
-      return attestation
+      if (signer.type !== 'wallet_provider') return attestation
+      const standIn = standInFor(holderKey, nonce)
+      const { keyId } = holderKey
+      inPlace({
+        standIn,
+        attestation,
+        sign: async (data) => {
+          const signed = await agent.kms.sign({
+            keyId,
+            algorithm: 'ES256',
+            data,
+            expectedPublicJwk: holderKey.toJson(),
+          })
+          return signed.signature
+        },
+      })
+      return standIn
     }
 }

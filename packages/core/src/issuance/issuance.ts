@@ -37,12 +37,15 @@ import {
   toAuthorizationSession,
 } from './authorization.js'
 import {
+  type AttestationInPlace,
   type AuthorizationDetailsFetch,
   authorizationDetailsFor,
   credentialIdentifiers,
+  NO_SCOPE,
   planCredentialRequests,
   type RequestRewrite,
   withAuthorizationDetails,
+  withoutStandInScope,
 } from './authorization-details.js'
 import { type CredentialEncryption, planEncryption, withoutEncryptionMetadata } from './encryption.js'
 import { issuerAnchorFindings } from './issuer-x509.js'
@@ -50,6 +53,7 @@ import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } fr
 import { advertisingGrant, credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
 import { keepReport, type ReceiptVerification, toReport } from './receipt.js'
 import { createSignedMetadataVerifier } from './signed-metadata.js'
+import { type AnswerTolerance, answeringEndpoints, withMetadataAsServed } from './tolerance.js'
 
 export interface ReceivePreAuthorizedOptions {
   txCode?: string
@@ -122,6 +126,8 @@ export interface IssuanceExchanges {
   encryption: CredentialEncryption
   /** The wallet's fetch layer that adds `authorization_details` and `credential_identifier` to requests. */
   authorizationDetails: AuthorizationDetailsFetch
+  /** The wallet's fetch layer that hands Credo the endpoints' answers as its libraries take them, and reports why. */
+  answers: AnswerTolerance
   /** The wallet's fetch layer that answers Credo's requests for the documents the issuer assessment fetched. */
   documents: DocumentReplay
   /**
@@ -160,6 +166,7 @@ export function createIssuance(
     store: exchanges,
     encryption,
     authorizationDetails: details,
+    answers,
     documents,
     receipt,
     issuerTrust,
@@ -228,6 +235,10 @@ export function createIssuance(
     })
   }
 
+  /** `run`, with the answers of the offer's endpoints read as `AnswerTolerance` does. */
+  const runFor = <T>(offer: CredoOffer, exchange: Exchange, task: () => Promise<T>, options?: { pending: boolean }) =>
+    run(exchange, () => answers.during(answeringEndpoints(offer), task), options)
+
   // A fresh exchange for each flow call, starting with the offer step of `offer`; reusing an offer copies it.
   function exchangeFor(offer: ResolvedOffer): Exchange {
     const resolved = offerExchanges.get(offer)
@@ -288,6 +299,16 @@ export function createIssuance(
       : undefined
   }
 
+  /** The endpoints of the authorization servers an authorization request is POSTed to. */
+  const authorizationEndpoints = ({ metadata }: CredoOffer): string[] =>
+    metadata.authorizationServers
+      .flatMap((server) => [
+        server.pushed_authorization_request_endpoint,
+        server.interactive_authorization_endpoint,
+        server.authorization_challenge_endpoint,
+      ])
+      .filter((url) => url !== undefined)
+
   /**
    * Shared by both grants: the token request of `grant`, sent even when the authorization server's
    * `grant_types_supported` does not list it (the issuer assessment reports that). A failure says whether anything was
@@ -323,7 +344,13 @@ export function createIssuance(
     },
   ): Promise<Credential[]> {
     const verification = receipt.session()
+    // The wallet provider's attestations, put in the credential request as they came.
+    const attestations: AttestationInPlace[] = []
+    const { credential_endpoint: credentialEndpoint } = resolvedCredentialOffer.metadata.credentialIssuer
     const attest = attestKeys({
+      inPlace: (attestation) => {
+        attestations.push(attestation)
+      },
       log: (attestation) => {
         exchange.keyAttestations = [...(exchange.keyAttestations ?? []), attestation]
       },
@@ -345,17 +372,18 @@ export function createIssuance(
       const issued: Issued = { credentials: [], deferredCredentials: [], dpop: token.dpop }
       let cNonce = token.cNonce
       for (const { credentialConfigurationIds, credentialIdentifier } of targets) {
-        const rewrite: RequestRewrite | undefined = credentialIdentifier
-          ? {
-              kind: 'credential_identifier',
-              credentialEndpoint: metadata.credentialIssuer.credential_endpoint,
-              credentialIdentifier,
-            }
-          : undefined
+        const rewrites: RequestRewrite[] = [
+          ...(credentialIdentifier
+            ? [{ kind: 'credential_identifier' as const, credentialEndpoint, credentialIdentifier }]
+            : []),
+          ...(attester?.type === 'wallet_provider'
+            ? [{ kind: 'key_attestation' as const, credentialEndpoint, attestations }]
+            : []),
+        ]
         let response: CredentialResponse
         try {
           // Credo sees the offer without the issuer's encryption metadata, so medusa's fetch layer alone encrypts.
-          response = await details.during(rewrite ? [rewrite] : [], () =>
+          response = await details.during(rewrites, () =>
             encryption.during(plan, () =>
               verification.during(() =>
                 holder.requestCredentials({
@@ -383,9 +411,10 @@ export function createIssuance(
         // The next request carries the nonces this one moved on.
         cNonce = response.cNonce
         issued.dpop = response.dpop ?? issued.dpop
-        issued.credentials.push(...response.credentials)
+        issued.credentials.push(...verification.withEveryType(response.credentials))
         issued.deferredCredentials.push(...response.deferredCredentials)
       }
+      recorder.report(...verification.mixedTypes())
       return issued
     })
 
@@ -506,6 +535,11 @@ export function createIssuance(
     const scope = options.credentialConfigurationIds
       ?.map((id) => resolvedCredentialOffer.offeredCredentialConfigurations[id]?.scope)
       .filter((candidate) => candidate !== undefined)
+    const scoped = scope
+      ? scope.length > 0
+      : Object.values(resolvedCredentialOffer.offeredCredentialConfigurations).some(
+          (entry) => entry.scope !== undefined,
+        )
 
     return recorder.step('authorization', async () => {
       let request: Awaited<ReturnType<typeof holder.resolveOpenId4VciAuthorizationRequest>>
@@ -517,14 +551,17 @@ export function createIssuance(
           )
         : undefined
       const issuerState = issuerStateRewrite(resolvedCredentialOffer)
+      const noScope: RequestRewrite | undefined = scoped
+        ? undefined
+        : { kind: 'no_scope', endpoints: authorizationEndpoints(resolvedCredentialOffer) }
       try {
         request = await details.during(
-          [rewrite, issuerState].filter((entry) => entry !== undefined),
+          [rewrite, issuerState, noScope].filter((entry) => entry !== undefined),
           () =>
             holder.resolveOpenId4VciAuthorizationRequest(resolvedCredentialOffer, {
               clientId: sessionOptions.clientId,
               redirectUri: sessionOptions.redirectUri,
-              ...(scope && { scope }),
+              ...(scoped ? scope && { scope } : { scope: [NO_SCOPE] }),
             }),
         )
       } catch (cause) {
@@ -541,10 +578,11 @@ export function createIssuance(
       if (!('authorizationRequestUrl' in request)) {
         throw new IssuanceError(PRESENTATION_DURING_ISSUANCE('authorization challenge endpoint'), undefined)
       }
+      const authorizationUrl = withoutStandInScope(request.authorizationRequestUrl)
       return {
         authorizationUrl: rewrite
-          ? withAuthorizationDetails(request.authorizationRequestUrl, rewrite.authorizationDetails)
-          : request.authorizationRequestUrl,
+          ? withAuthorizationDetails(authorizationUrl, rewrite.authorizationDetails)
+          : authorizationUrl,
         session: toAuthorizationSession(resolvedCredentialOffer, sessionOptions, request.codeVerifier, request.dpop),
       }
     })
@@ -595,9 +633,11 @@ export function createIssuance(
             })
             const findings = recorder.report(...assessment.findings)
             try {
-              const credo = await documents.during(assessment.answers, () =>
-                holder.resolveCredentialOffer(offerUri.trim()),
+              const resolved = await documents.during(assessment.answers, () =>
+                holder.resolveCredentialOffer(assessment.offerUri ?? offerUri.trim()),
               )
+              const { issuerMetadata } = assessment
+              const credo = issuerMetadata ? withMetadataAsServed(resolved, issuerMetadata) : resolved
               return toResolvedOffer(credo, { findings, documents: assessment.documents })
             } catch (cause) {
               throw new OfferResolutionError(`Could not resolve the credential offer: ${errorMessage(cause)}`, {
@@ -623,7 +663,7 @@ export function createIssuance(
     async receivePreAuthorized(offer, options = {}) {
       const resolvedCredentialOffer = credoOfferFor(offer)
       const exchange = exchangeFor(offer)
-      return run(exchange, async () => {
+      return runFor(resolvedCredentialOffer, exchange, async () => {
         await preflight(exchange, resolvedCredentialOffer)
         const preAuthorized = offer.grants.preAuthorizedCode
         if (!preAuthorized) throw new IssuanceError('The offer has no pre-authorized_code grant', undefined)
@@ -656,7 +696,8 @@ export function createIssuance(
     async startAuthorization(offer, options = {}) {
       credoOfferFor(offer)
       const exchange = exchangeFor(offer)
-      return run(
+      return runFor(
+        credoOfferFor(offer),
         exchange,
         async () => {
           await preflight(exchange, credoOfferFor(offer))
@@ -668,15 +709,15 @@ export function createIssuance(
     },
 
     async completeAuthorization(session, redirectUrl) {
-      fromAuthorizationSession(session)
+      const { resolvedCredentialOffer } = fromAuthorizationSession(session)
       // A URL that is not the redirect leaves the exchange pending, so the frontend can ask for it again.
       if (!isRedirectToWallet(redirectUrl, session.redirectUri)) {
         throw new IssuanceError(`${redirectUrl} is not a redirect to ${session.redirectUri}`, undefined)
       }
       const exchange = await resume(session)
-      return run(exchange, async () => {
+      return runFor(resolvedCredentialOffer, exchange, async () => {
         // Trust was resolved by startAuthorization, unless its exchange is gone; strict mode is checked again.
-        await preflight(exchange, fromAuthorizationSession(session).resolvedCredentialOffer)
+        await preflight(exchange, resolvedCredentialOffer)
         return complete(exchange, session, redirectUrl)
       })
     },
@@ -684,7 +725,7 @@ export function createIssuance(
     async receiveWithAuthorization(offer, options = {}) {
       credoOfferFor(offer)
       const exchange = exchangeFor(offer)
-      return run(exchange, async () => {
+      return runFor(credoOfferFor(offer), exchange, async () => {
         await preflight(exchange, credoOfferFor(offer))
         const { authorizationUrl, session } = await authorize(offer, options)
         const redirectUrl = await recorder.step('authorization', () =>
