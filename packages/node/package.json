@@ -15,7 +15,7 @@
     "dist"
   ],
   "dependencies": {
-    "@credo-ts/core": "0.7.5",
-    "@credo-ts/node": "0.7.5"
+    "@credo-ts/core": "0.8.0-alpha-20261222162551",
+    "@credo-ts/node": "0.8.0-alpha-20261222162551"
   }
 }

@@ -7,7 +7,7 @@ import type { RawDcqlQuery } from './matching.js'
 import { requestFinding } from './request.js'
 
 /*
- * DCQL `trusted_authorities` (OpenID4VP 1.0 §6.1.1) beyond what Credo 0.7.5 and `dcql` 3.0.1 match. They match `aki`
+ * DCQL `trusted_authorities` (OpenID4VP 1.0 §6.1.1) beyond what Credo 0.8.0-alpha and `dcql` 4.0.1 match. They match `aki`
  * only, so a query naming `openid_federation` or `etsi_tl` matches no credential at all. medusa matches the query
  * again without those entries and keeps a credential that `dcql` matched by `aki`, whose issuer's OpenID Federation
  * trust chain passes through an `openid_federation` value, or that an entry medusa cannot check might accept

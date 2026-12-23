@@ -2,7 +2,7 @@ import { type AgentContext, CredoWebCrypto, X509Certificate } from '@credo-ts/co
 import { getOid4vcCallbacks } from '@credo-ts/openid4vc'
 import type { Finding, FindingSeverity } from '../findings.js'
 import { signedBy } from '../presentation/verifier-x509.js'
-import { verifyWithJwk } from '../presentation/verify-jws.js'
+import { verifyWithDid, verifyWithJwk } from '../presentation/verify-jws.js'
 import { assessmentFinding, isObject, type SignedMetadataJwt } from './assessment-checks.js'
 import { reachedAnchor } from './issuer-x509.js'
 
@@ -10,8 +10,7 @@ import { reachedAnchor } from './issuer-x509.js'
  * The signature of signed Credential Issuer Metadata (OpenID4VCI 1.0 §12.2.3), verified by the issuer assessment itself
  * so a bad one is a finding, not the first error Credo throws. §12.2.3 has the wallet establish trust in the signer
  * and reject the signed metadata otherwise, and leaves the mechanism out of scope ("e.g. using JOSE header parameters
- * like x5c, kid or trust_chain"). medusa takes the key the way `@openid4vc/oauth2` 0.6.0 does (`jwtSignerFromJwt`), in
- * the same order, so it rejects what Credo would: `x5c` (its leaf; the chain checked as for a received credential:
+ * like x5c, kid or trust_chain"). medusa looks for the key where `@openid4vc/oauth2` does, in the same order: `x5c` (its leaf; the chain checked as for a received credential:
  * current, each certificate signed by the next, reported against the issuer trust anchors when there are any), then
  * `trust_chain` (not evaluated), then a DID in `kid` (resolved through Credo), then `jwk` (verifies, but nothing vouches
  * for the key). Any other header names no key medusa can find. Findings of area `issuance`, step `offer`.
@@ -23,7 +22,7 @@ const POLICY = 'medusa policy'
 /** What the signature check of signed metadata found, and whether the signature verifies with a key medusa found. */
 export interface SignedMetadataVerification {
   findings: Finding[]
-  /** The signature verifies with an established key, and, for `x5c`, the chain holds: Credo would accept it. */
+  /** The signature verifies with an established key, and, for `x5c`, the chain holds. */
   verified: boolean
 }
 
@@ -122,14 +121,10 @@ async function didSigner(
   jwt: SignedMetadataJwt,
   didUrl: string,
 ): Promise<SignedMetadataVerification> {
-  const { header, payload, compact } = jwt
+  const { payload } = jwt
   let verified: boolean
   try {
-    const result = await getOid4vcCallbacks(agentContext).verifyJwt(
-      { method: 'did', didUrl, alg: String(header.alg) },
-      { header, payload, compact } as never,
-    )
-    verified = result.verified
+    verified = (await verifyWithDid(getOid4vcCallbacks(agentContext), jwt, didUrl)).verified
   } catch (error) {
     return unresolved(`the key of ${didUrl} cannot be resolved: ${errorMessage(error)}`)
   }
@@ -147,7 +142,7 @@ async function didSigner(
       SPEC,
     ),
   ]
-  // `@openid4vc/oauth2` 0.6.0 refuses a DID kid that is not the DID its iss names: nothing ties that key to the party
+  // `@openid4vc/oauth2` too refuses a DID kid that is not the DID its iss names: nothing ties that key to the party
   // the metadata says attests to it, so medusa does not take it either.
   if (typeof payload.iss === 'string' && didUrl.startsWith('did:') && !didUrl.startsWith(payload.iss)) {
     findings.push(

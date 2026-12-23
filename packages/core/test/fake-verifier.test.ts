@@ -1,8 +1,8 @@
+import { NativeAskar } from '@askar-ts/nodejs'
 import { AskarModule } from '@credo-ts/askar'
 import { Agent, ConsoleLogger, Kms, LogLevel, Mdoc, MdocRecord, SdJwtVcRecord } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
 import { OpenId4VcModule } from '@credo-ts/openid4vc'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   FAKE_MDOC_PID_QUERY,
@@ -31,7 +31,7 @@ beforeAll(async () => {
     dependencies: { ...agentDependencies, fetch: verifier.fetch },
     modules: {
       askar: new AskarModule({
-        askar: askarNodeJS,
+        askar: NativeAskar,
         store: {
           id: `holder-${crypto.randomUUID()}`,
           key: 'holder',
@@ -52,7 +52,9 @@ beforeAll(async () => {
   const sdJwtVc = holder.sdJwtVc.fromCompact(await issuer.sdJwtVc(undefined, sdJwtKey.jwk))
   sdJwtVc.kmsKeyId = sdJwtKey.keyId
   await holder.sdJwtVc.store({ record: SdJwtVcRecord.fromSdJwtVc(sdJwtVc) })
-  const mdoc = Mdoc.fromBase64Url(await issuer.mdoc(undefined, { holder: (await holderKey()).jwk }))
+  const mdocKey = await holderKey()
+  const mdoc = Mdoc.fromBase64Url(await issuer.mdoc(undefined, { holder: mdocKey.jwk }))
+  mdoc.deviceKeyId = mdocKey.keyId
   await holder.mdoc.store({ record: MdocRecord.fromMdoc(mdoc) })
 })
 

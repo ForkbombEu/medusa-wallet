@@ -15,7 +15,7 @@ import type { PresentationQuery } from './types.js'
 
 /*
  * Where a request's DCQL query comes from (the request's `dcql_query`, or the caller's settings for its `scope`), how
- * the wallet's credentials match it beyond what Credo 0.7.5 does (`authorities.ts`), and the findings about the query
+ * the wallet's credentials match it beyond what Credo 0.8.0-alpha does (`authorities.ts`), and the findings about the query
  * that a resolution, or a failed one, reports.
  */
 

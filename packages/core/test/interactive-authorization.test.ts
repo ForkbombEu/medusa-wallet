@@ -6,7 +6,7 @@ import { openWallet, type Wallet } from '../src/index.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 
 /*
- * An authorization server with an interactive authorization endpoint, which `@openid4vc/openid4vci` 0.6.0 prefers
+ * An authorization server with an interactive authorization endpoint, which `@openid4vc/openid4vci` 0.11.0 prefers
  * to PAR. The library leaves the offer's `issuer_state` out of that request, which OpenID4VCI 1.0 §4.1.1 has the
  * wallet send: medusa adds it, so an issuer that issues only from an offer can tell the flow apart from a
  * wallet-initiated one.

@@ -48,7 +48,7 @@ const presentedChain: GetTrustedIssuersForVerification<VerificationSigner, { typ
 }
 
 /**
- * Credo 0.7.5 checks an SD-JWT VC's status list whenever it verifies one, receipt included: its OpenID4VCI holder
+ * Credo 0.8.0-alpha checks an SD-JWT VC's status list whenever it verifies one, receipt included: its OpenID4VCI holder
  * never passes `verifyCredentialStatus`, so a credential whose status list is signed by another chain than the
  * issuer's, unreachable, or revoked is refused. medusa checks status with its own checker, the same for both formats
  * and logged (`credentials.checkStatus`, and on every receipt), so its SD-JWT VC verification skips
@@ -62,13 +62,12 @@ function skipStatusOnVerify(agent: Agent): void {
 }
 
 /**
- * Credo 0.7.5 also checks an mdoc's status list (ISO/IEC 18013-5 MSO `status`) whenever it verifies one, receipt
+ * Credo 0.8.0-alpha also checks an mdoc's status list (ISO/IEC 18013-5 MSO `status`) whenever it verifies one, receipt
  * included, and has no option to skip it: `Mdoc.verify` passes `disableStatusValidation: false` to `@owf/mdoc`, and
  * without dedicated status certificates it trusts only the issuer's own root for the list. So an mdoc whose list is
  * signed by another chain (capture-wallet's are), unreachable, or revoked is refused, and medusa's own check could
  * never see it. For the one verification Credo runs, an own property shadows the `verifyStatus` method of that
  * mdoc's `IssuerAuth`, so `@owf/mdoc` reads no status; everything else (signature, chain, validity) is still checked.
- * Credo 0.8.0-alpha does the same.
  */
 function skipMdocStatusOnVerify(agent: Agent): void {
   const service = agent.dependencyManager.resolve(MdocService)
@@ -96,7 +95,12 @@ export function createAgent(
       getTrustedIssuersForVerification: presentedChain,
     },
     dependencies: { ...platform.dependencies, fetch },
-    modules: { ...platform.modules(), openid4vc: new OpenId4VcModule() },
+    modules: {
+      ...platform.modules(),
+      // medusa asks for signed Credential Issuer Metadata and verifies it itself (`issuance/assessment.ts`): Credo is
+      // answered with JSON, and would otherwise ask for signed metadata nothing in medusa has checked.
+      openid4vc: new OpenId4VcModule({ holder: { signedMetadata: 'disallowed' } }),
+    },
   })
   skipStatusOnVerify(agent)
   skipMdocStatusOnVerify(agent)

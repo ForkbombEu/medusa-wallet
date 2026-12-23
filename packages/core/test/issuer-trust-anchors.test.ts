@@ -111,8 +111,12 @@ describe('issuer trust anchors', () => {
 
   it('checks the x5chain of an mdoc and the x5c of an SD-JWT VC', async () => {
     const { credo } = testIssuer
-    const mdoc = MdocRecord.fromMdoc(Mdoc.fromBase64Url(await testIssuer.mdoc()))
-    const sdJwtVc = SdJwtVcRecord.fromSdJwtVc(credo.sdJwtVc.fromCompact(await testIssuer.sdJwtVc()))
+    const issuerSigned = Mdoc.fromBase64Url(await testIssuer.mdoc())
+    issuerSigned.deviceKeyId = 'any'
+    const decoded = credo.sdJwtVc.fromCompact(await testIssuer.sdJwtVc())
+    decoded.kmsKeyId = 'any'
+    const mdoc = MdocRecord.fromMdoc(issuerSigned)
+    const sdJwtVc = SdJwtVcRecord.fromSdJwtVc(decoded)
     const { context } = credo
 
     const trusted = await issuerAnchorFindings(context, [mdoc, sdJwtVc], readIssuerTrustAnchors([issuerCertificate]))

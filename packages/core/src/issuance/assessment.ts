@@ -32,7 +32,7 @@ import type { SignedMetadataVerifier } from './signed-metadata.js'
  * on its own (`assessment-checks.ts`), so a bad document is a finding rather than the first error Credo's parsing
  * throws. It never throws. What it fetched answers Credo's identical requests (`DocumentReplay`), so the issuer sees
  * each document requested once. Signed Credential Issuer Metadata is verified here too (`signed-metadata.ts`), and
- * Credo is handed it only when it verifies; otherwise the unsigned metadata (see `signedIssuerMetadata` below).
+ * Credo is handed its claims only when it verifies; otherwise the unsigned metadata (see `signedIssuerMetadata` below).
  */
 
 /** A document the assessment fetched, or tried to. */
@@ -87,7 +87,7 @@ const OPENID_CONFIGURATION_SUFFIX = '.well-known/openid-configuration'
 /**
  * What the assessment asks the Credential Issuer Metadata for: signed metadata first, since medusa verifies it
  * (OpenID4VCI 1.0 §12.2.2 recommends the wallet signal that with `Accept`), then, when it is signed, the unsigned form
- * the issuer must also support. Credo sends no `Accept` header; its request is answered from these.
+ * the issuer must also support. Credo asks for unsigned metadata only (`agent.ts`); its request is answered from these.
  */
 const ACCEPT_SIGNED = `${JWT_MEDIA_TYPE}, ${JSON_MEDIA_TYPE}`
 const ACCEPT_UNSIGNED = JSON_MEDIA_TYPE
@@ -323,7 +323,9 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
    * same URL to compare (§12.2.2: the issuer must support it). The wallet must reject signed metadata whose signer it
    * cannot establish, so Credo, whose request for this URL is answered from the assessment's, gets the signed metadata
    * only when it verifies and breaks no rule of §12.2.3; otherwise the unsigned metadata, or, when the issuer serves
-   * none, the signed metadata's claims as JSON, unverified. Either way `vci.issuer_metadata.signed_rejected` says so (a
+   * none, the signed metadata's claims, unverified. Credo always gets the claims as JSON, never the JWT: it would verify
+   * the signature again, and Credo 0.8 refuses signers medusa accepts (a DID, a `jwk` header). When medusa rejects the
+   * signed metadata, `vci.issuer_metadata.signed_rejected` says so (a
    * `warning` for the unverified claims, so the default level shows it) and the error findings stand, so strict mode for `issuance` refuses the flow; without it the flow goes on, instead of
    * stopping at Credo's verification error. Returns the metadata Credo is handed, which the other checks read.
    */
@@ -369,9 +371,15 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
       const others = answers.filter((kept) => kept.url !== answer.url)
       answers.splice(0, answers.length, ...others, ...(body ? [body] : []))
     }
-    const signedAnswer = answers.find((kept) => kept.url === answer.url)
-    if (problems.length === 0 && verification.verified) {
-      replayed(signedAnswer)
+    const asJson = (json: Json): ReplayedAnswer => ({
+      url: answer.url,
+      status: 200,
+      statusText: 'OK',
+      headers: [['content-type', JSON_MEDIA_TYPE]],
+      body: new TextEncoder().encode(JSON.stringify(json)),
+    })
+    if (claims && problems.length === 0 && verification.verified) {
+      replayed(asJson(claims))
       return claims
     }
     const reasons = problems.map((finding) => finding.code).join(', ')
@@ -389,16 +397,10 @@ async function assess(offerUri: string, options: IssuerAssessmentOptions, assess
     }
     if (!claims) {
       // Nothing to go on with: Credo gets the answer as served, and fails on it with the findings kept.
-      replayed(signedAnswer)
+      replayed(answers.find((kept) => kept.url === answer.url))
       return undefined
     }
-    replayed({
-      url: answer.url,
-      status: 200,
-      statusText: 'OK',
-      headers: [['content-type', JSON_MEDIA_TYPE]],
-      body: new TextEncoder().encode(JSON.stringify(claims)),
-    })
+    replayed(asJson(claims))
     findings.push(
       assessmentFinding(
         'vci.issuer_metadata.signed_rejected',

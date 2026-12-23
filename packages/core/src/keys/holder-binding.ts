@@ -79,20 +79,20 @@ export function p256JwkBinding(attest: AttestHolderKey, proofType?: ProofType): 
       )
     }
     const kms = agentContext.resolve(Kms.KeyManagementApi)
-    const { keyId, publicJwk } = await kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
-    const holderKey = Kms.PublicJwk.fromPublicJwk(publicJwk)
-    await rememberHolderKey(agentContext, keyId, holderKey)
+    const created = await kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+    // With its KMS key id, which `attest` lists it under and Credo signs the proof with.
+    const holderKey = Kms.PublicJwk.fromKmsKey(created)
+    await rememberHolderKey(agentContext, created.keyId, holderKey)
     if (sent === 'jwt' && proofTypes.jwt?.keyAttestationsRequired === undefined) {
       return { method: 'jwk', keys: [holderKey] }
     }
 
-    holderKey.keyId = keyId
     const nonce = sent === 'attestation' ? cNonce : undefined
     const keyAttestationJwt = await attest(agentContext, holderKey, {
       credentialConfigurationId,
       proofType: sent,
       nonce,
     })
-    return { method: 'attestation', keyAttestationJwt }
+    return { method: 'attestation', keyAttestationJwt, keys: [holderKey] }
   }
 }

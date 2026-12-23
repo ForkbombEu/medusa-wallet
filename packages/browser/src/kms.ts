@@ -1,7 +1,7 @@
 import { type AgentContext, Kms } from '@credo-ts/core'
 import { committed, KEYS, request, type WalletDatabase } from './database.js'
 
-// The only key type: P-256, with ES256, what HAIP requires of holder keys, and ECDH-ES key agreement.
+// The only stored key type: P-256, with ES256, what HAIP requires of holder keys.
 const CURVE = { name: 'ECDSA', namedCurve: 'P-256' } as const
 const SIGNATURE = { name: 'ECDSA', hash: 'SHA-256' } as const
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const
@@ -10,15 +10,14 @@ const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const
 // what Credo encrypts an OpenID4VP `direct_post.jwt` response with. WebCrypto has no 192-bit AES in every browser.
 const CONTENT_ENCRYPTION_BITS: Partial<Record<string, number>> = { A128GCM: 128, A256GCM: 256 }
 
-// What the keys store holds. CryptoKeys survive structured clone, so the private key is stored as
-// handles the page can sign and agree keys with but never read.
+// What the keys store holds. CryptoKeys survive structured clone, so the private key is stored as a handle the page
+// can sign with but never read. A key stored under Credo 0.7.5 also has an ECDH handle, which nothing uses any more:
+// Credo 0.8 has the KMS make the ephemeral key of each encryption itself.
 interface StoredKey {
   keyId: string
   publicJwk: Kms.KmsJwkPublicEc
   privateKey: CryptoKey
   publicKey: CryptoKey
-  /** The same private key for ECDH; absent on a key stored before medusa agreed keys in the browser. */
-  agreementKey?: CryptoKey
 }
 
 const utf8 = (text: string) => new TextEncoder().encode(text)
@@ -60,9 +59,15 @@ export async function concatKdf(z: Uint8Array, enc: string, bits: number, apu?: 
 
 const isP256 = (jwk: { kty?: string; crv?: string } | undefined) => jwk?.kty === 'EC' && jwk.crv === 'P-256'
 
+/** A P-256 public key as a JWK of its key parameters alone. */
+async function publicParameters(publicKey: CryptoKey): Promise<{ kty: 'EC'; crv: 'P-256'; x: string; y: string }> {
+  const { x, y } = await crypto.subtle.exportKey('jwk', publicKey)
+  return { kty: 'EC', crv: 'P-256', x: x as string, y: y as string }
+}
+
 /**
- * Key management over WebCrypto: P-256 keys for ES256 and for ECDH-ES with AES-GCM, private keys non-extractable and
- * kept in IndexedDB.
+ * Key management over WebCrypto: P-256 keys for ES256, private keys non-extractable and kept in IndexedDB, and
+ * ECDH-ES with AES-GCM from an ephemeral key of each encryption.
  */
 export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
   static readonly backend = 'webcrypto'
@@ -108,25 +113,12 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
     const keyId = options.keyId ?? crypto.randomUUID()
     if (await this.find(keyId)) throw new Kms.KeyManagementKeyExistsError(keyId, this.backend)
 
-    // WebCrypto binds a key to one algorithm, and Credo asks for a P-256 key without saying whether it will sign
-    // (a holder key) or agree a key (the ephemeral key of a `direct_post.jwt` response). So the key is generated
-    // extractable once, read into two non-extractable handles, ECDSA and ECDH, and only those are kept.
-    const generated = await crypto.subtle.generateKey(CURVE, true, ['sign', 'verify'])
-    const {
-      key_ops: _operations,
-      ext: _extractable,
-      ...material
-    } = await crypto.subtle.exportKey('jwk', generated.privateKey)
-    const [privateKey, agreementKey] = await Promise.all([
-      crypto.subtle.importKey('jwk', material, CURVE, false, ['sign']),
-      crypto.subtle.importKey('jwk', material, ECDH, false, ['deriveBits']),
-    ])
-    const publicKey = generated.publicKey
-    const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', publicKey)
-    const publicJwk = { kty, crv, x, y, kid: keyId } as Kms.KmsJwkPublicEc
+    // Non-extractable: the private key never exists as bytes the page can read. The public key always is.
+    const { privateKey, publicKey } = await crypto.subtle.generateKey(CURVE, false, ['sign', 'verify'])
+    const publicJwk: Kms.KmsJwkPublicEc = { ...(await publicParameters(publicKey)), kid: keyId }
 
     const transaction = (await this.database.open()).transaction(KEYS, 'readwrite')
-    transaction.objectStore(KEYS).add({ keyId, publicJwk, privateKey, publicKey, agreementKey } satisfies StoredKey)
+    transaction.objectStore(KEYS).add({ keyId, publicJwk, privateKey, publicKey } satisfies StoredKey)
     await committed(transaction)
     return { keyId, publicJwk } as unknown as Kms.KmsCreateKeyReturn<Type>
   }
@@ -143,13 +135,18 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
     return true
   }
 
-  async sign(_agentContext: AgentContext, { keyId, algorithm, data }: Kms.KmsSignOptions): Promise<Kms.KmsSignReturn> {
+  async sign(
+    _agentContext: AgentContext,
+    { keyId, algorithm, data, expectedPublicJwk }: Kms.KmsSignOptions,
+  ): Promise<Kms.KmsSignReturn> {
     if (algorithm !== 'ES256')
       throw new Kms.KeyManagementAlgorithmNotSupportedError(`sign with ${algorithm}`, this.backend)
     const key = await this.find(keyId)
     if (!key) throw new Kms.KeyManagementKeyNotFoundError(keyId, [this.backend])
+    if (expectedPublicJwk) Kms.assertExpectedSigningKey(keyId, key.publicJwk, expectedPublicJwk)
     // WebCrypto returns the raw r || s form that JWS ES256 uses.
-    return { signature: new Uint8Array(await crypto.subtle.sign(SIGNATURE, key.privateKey, new Uint8Array(data))) }
+    const signature = new Uint8Array(await crypto.subtle.sign(SIGNATURE, key.privateKey, new Uint8Array(data)))
+    return { signature, publicJwk: key.publicJwk }
   }
 
   async verify(
@@ -173,8 +170,9 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
   }
 
   /**
-   * ECDH-ES direct key agreement (RFC 7518 §4.6) between a key of this KMS and the recipient's P-256 public key, then
-   * AES-GCM: what Credo encrypts an OpenID4VP `direct_post.jwt` response with. Nothing else.
+   * ECDH-ES direct key agreement (RFC 7518 §4.6) between a fresh ephemeral key and the recipient's P-256 public key,
+   * then AES-GCM: what Credo encrypts an OpenID4VP `direct_post.jwt` response with. Nothing else. The ephemeral key is
+   * never stored; Credo puts its public half in the JWE header, which it authenticates through the `aad` callback.
    */
   async encrypt(
     _agentContext: AgentContext,
@@ -185,7 +183,6 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
     if (
       !keyAgreement ||
       keyAgreement.algorithm !== 'ECDH-ES' ||
-      !('externalPublicJwk' in keyAgreement) ||
       !isP256(keyAgreement.externalPublicJwk) ||
       bits === undefined
     ) {
@@ -194,18 +191,12 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
         this.backend,
       )
     }
-    const stored = await this.find(keyAgreement.keyId)
-    if (!stored) throw new Kms.KeyManagementKeyNotFoundError(keyAgreement.keyId, [this.backend])
-    if (!stored.agreementKey) {
-      throw new Kms.KeyManagementAlgorithmNotSupportedError(
-        `ECDH-ES with key ${keyAgreement.keyId}, stored before medusa agreed keys in the browser`,
-        this.backend,
-      )
-    }
+    const ephemeral = await crypto.subtle.generateKey(ECDH, false, ['deriveBits'])
+    const ephemeralPublicJwk = await publicParameters(ephemeral.publicKey)
     const { kty, crv, x, y } = keyAgreement.externalPublicJwk as Kms.KmsJwkPublicEc
     const recipient = await crypto.subtle.importKey('jwk', { kty, crv, x, y }, ECDH, false, [])
     const z = new Uint8Array(
-      await crypto.subtle.deriveBits({ name: 'ECDH', public: recipient }, stored.agreementKey, 256),
+      await crypto.subtle.deriveBits({ name: 'ECDH', public: recipient }, ephemeral.privateKey, 256),
     )
     const cek = await crypto.subtle.importKey(
       'raw',
@@ -215,7 +206,8 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
       ['encrypt'],
     )
     const iv = 'iv' in encryption && encryption.iv ? encryption.iv : crypto.getRandomValues(new Uint8Array(12))
-    const aad = 'aad' in encryption ? encryption.aad : undefined
+    const given = 'aad' in encryption ? encryption.aad : undefined
+    const aad = typeof given === 'function' ? given({ ephemeralPublicJwk }) : given
     const sealed = new Uint8Array(
       await crypto.subtle.encrypt(
         {
@@ -228,7 +220,7 @@ export class WebCryptoKeyManagementService implements Kms.KeyManagementService {
         new Uint8Array(data),
       ),
     )
-    return { encrypted: sealed.slice(0, -16), tag: sealed.slice(-16), iv }
+    return { encrypted: sealed.slice(0, -16), tag: sealed.slice(-16), iv, ephemeralPublicJwk }
   }
 
   decrypt(): never {

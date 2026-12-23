@@ -182,7 +182,7 @@ export class PresentationRequestError extends MedusaError {
  * What an OpenID4VP request asks for that medusa refuses by design (`STANDARDS.md`, To confirm): `siopv2`, a
  * `response_type` with `id_token` (Self-Issued OpenID Provider v2); `authorization_code`, `response_type` `code`;
  * `multisigned_request`, a Request Object in the JWS JSON Serialization (the Digital Credentials API's
- * `openid4vp-v1-multisigned`), which Credo 0.7.5 cannot parse.
+ * `openid4vp-v1-multisigned`), which Credo 0.8.0-alpha cannot parse.
  */
 export type UnsupportedPresentationFeature = 'siopv2' | 'authorization_code' | 'multisigned_request'
 

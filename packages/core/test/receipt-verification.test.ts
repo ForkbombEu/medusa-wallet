@@ -197,6 +197,23 @@ describe('received credentials that do not verify', () => {
     ])
   })
 
+  it('keeps an SD-JWT VC whose iss its certificate does not name, unverified, with the finding', async () => {
+    const holder = await open()
+    issue(holder, (key) => testIssuer.sdJwtVc(SD_JWT_CLAIMS, key, { iss: 'https://other.medusa.test' }))
+
+    const credential = await holder.receive('pid-sd-jwt')
+
+    expect(credential).toMatchObject({ verification: 'failed', verificationReport: { keyHeld: true } })
+    expect(credential.verificationReport?.findings).toEqual([
+      expect.objectContaining({
+        code: 'issuance.credential.invalid',
+        severity: 'error',
+        message: expect.stringMatching(/'iss' claim .* does not match a 'SAN-URI' name/),
+      }),
+    ])
+    expect(codes((await onlyExchange(holder))?.findings)).toContain('issuance.credential.invalid')
+  })
+
   it('leaves a credential that verifies as it was', async () => {
     const holder = await open()
 

@@ -278,8 +278,8 @@ describe('issuer assessment', () => {
     )
 
     expect(codes(findings)).toEqual(['vci.offer.not_https', 'vci.offer.not_fetched'])
-    // The one request is Credo's own, as before the assessment: it alone decides what it fetches.
-    expect(issuer.requests).toHaveLength(1)
+    // Nor does Credo, which decides on its own what it fetches: since 0.8 it refuses the URI too.
+    expect(issuer.requests).toEqual([])
   })
 
   it('reports metadata found only where the well-known suffix is appended', async () => {

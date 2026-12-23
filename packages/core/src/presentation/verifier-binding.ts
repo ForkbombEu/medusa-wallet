@@ -6,7 +6,7 @@ import { trustFinding } from './verifier-x509.js'
 /**
  * Whether a request authenticates its verifier: its Request Object signature, and whether its client id belongs to
  * whoever signed it, as its Client Identifier Prefix defines it (OpenID4VP 1.0 §5.9.3), the checks
- * `@openid4vc/openid4vp` 0.6.0 runs in `validateOpenid4vpClientId`, where it throws. medusa runs them itself and
+ * `@openid4vc/openid4vp` 0.11.0 runs in `validateOpenid4vpClientId`, where it throws. medusa runs them itself and
  * reports each failure as an error finding, `trust.verifier.signature_invalid` or `trust.verifier.client_id_mismatch`:
  * the request is still resolved, and presented to outside strict mode, under its client id as sent.
  */

@@ -90,10 +90,13 @@ describe('key attestation', () => {
     const claims = decodePart(payload)
     expect(claims.exp - claims.iat).toBe(3600)
     expect(claims.key_storage).toEqual(['iso_18045_moderate'])
-    // Credo signs the proof with the attested key, which it finds in the KMS by kid.
+    // Credo signs the proof with the attested key, which the binding names beside the attestation.
     const [attestedKey] = claims.attested_keys
     expect(attestedKey).toMatchObject({ kty: 'EC', crv: 'P-256', kid: expect.any(String) })
-    await expect(agent.kms.getPublicKey({ keyId: attestedKey.kid })).resolves.toMatchObject({ x: attestedKey.x })
+    await expect(agent.kms.getPublicKey({ keyId: attestedKey.kid })).resolves.toMatchObject({
+      publicKey: { x: attestedKey.x },
+    })
+    expect(binding.method === 'attestation' && binding.keys.map((key) => key.keyId)).toEqual([attestedKey.kid])
 
     const certificate = new X509Certificate(Buffer.from(attester.certificate, 'base64'))
     expect(certificate.subject).toContain('CN=Medusa Test Key Attester')

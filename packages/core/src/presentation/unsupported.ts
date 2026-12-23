@@ -98,12 +98,12 @@ export function responseTypeRefusal(responseType: unknown): PresentationRequestE
 
 /**
  * The refusal of a Request Object in the JWS JSON Serialization (RFC 7515 §7.2), as the Digital Credentials API's
- * `openid4vp-v1-multisigned` protocol sends it (OpenID4VP 1.0 Appendix A): Credo 0.7.5 reads compact JWS only.
+ * `openid4vp-v1-multisigned` protocol sends it (OpenID4VP 1.0 Appendix A): Credo 0.8.0-alpha reads compact JWS only.
  */
 export function multisignedRefusal(): UnsupportedPresentationRequestError {
   return new UnsupportedPresentationRequestError(
     'multisigned_request',
-    'The request is a multi-signed Request Object (JWS JSON Serialization, openid4vp-v1-multisigned): medusa reads compact JWS Request Objects only, as Credo 0.7.5 does',
+    'The request is a multi-signed Request Object (JWS JSON Serialization, openid4vp-v1-multisigned): medusa reads compact JWS Request Objects only, as Credo 0.8.0-alpha does',
     'invalid_request_object',
   )
 }
