@@ -4,13 +4,15 @@ import { Openid4vpClient } from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import type { Exchange } from '../exchanges/types.js'
 import { encryptionLog, verificationOf } from './log.js'
+import { withStandInClientId } from './resolve.js'
 import { revealResponsePlaintext, verifierResponse } from './response.js'
 import type { PresentationErrorCode, SentErrorResponse, VerificationErrorResponseLog } from './types.js'
 
 /*
- * Authorization Error Responses (OpenID4VP 1.0 §8.5): Credo 0.7.5 only accepts a request, so core builds and sends
- * them with `Openid4vpClient` from `@openid4vc/openid4vp`, the library and version Credo answers with, its callbacks
- * (KMS, the wallet's fetch) from Credo's public `getOid4vcCallbacks`. POSTed to `response_uri` as a form, in clear
+ * Authorization Error Responses (OpenID4VP 1.0 §8.5): core builds and sends them with `Openid4vpClient` from
+ * `@openid4vc/openid4vp`, the library and version Credo answers with, its callbacks (KMS, the wallet's fetch) from
+ * Credo's public `getOid4vcCallbacks`. Credo 0.7.5 had no API for them; 0.8 declines a request, but sends an error in
+ * clear when it cannot encrypt it, where medusa sends nothing and says why. POSTed to `response_uri` as a form, in clear
  * for `direct_post` and encrypted to the verifier's key inside `response` for `direct_post.jwt`.
  */
 
@@ -120,7 +122,7 @@ async function send(
     const nonce = TypedArrayEncoder.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
     const response = await client.createOpenid4vpAuthorizationResponse({
       // The request as received, verified or not: the library reads `response_mode`, `state` and `client_metadata`.
-      authorizationRequestPayload: request as CreateResponseOptions['authorizationRequestPayload'],
+      authorizationRequestPayload: withStandInClientId(request) as CreateResponseOptions['authorizationRequestPayload'],
       // The library types an Authorization Response only, `error` excluded; its code sends an Error Response as given.
       authorizationResponsePayload: {
         error,

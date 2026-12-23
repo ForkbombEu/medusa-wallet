@@ -4,7 +4,7 @@ import type { Finding } from '../findings.js'
 import { requestFinding } from './request.js'
 
 /**
- * The Request Object (RFC 9101) of a request by value or by reference, read by medusa as `@openid4vc/openid4vp` 0.6.0's
+ * The Request Object (RFC 9101) of a request by value or by reference, read by medusa as `@openid4vc/openid4vp` 0.11.0's
  * `verifyJarRequest` reads it: fetched from `request_uri` with GET (medusa POSTs `request_uri_method=post` itself,
  * `request-uri-post.ts`), decoded, then checked: an `exp` past or `nbf` ahead, a `typ` other than
  * `oauth-authz-req+jwt`, a `client_id` other than the request's. The library refuses each; medusa reports each as an
@@ -97,8 +97,8 @@ export async function readRequestObject(
 const VP = 'OpenID4VP 1.0'
 
 /**
- * Checks a Request Object whoever signed it, as `@openid4vc/openid4vp` 0.6.0 would before refusing it: an `exp` past
- * or an `nbf` ahead (no clock skew, as `@openid4vc/oauth2` checks them), a `typ` other than `oauth-authz-req+jwt` from
+ * Checks a Request Object whoever signed it, as `@openid4vc/openid4vp` 0.11.0 would before refusing it: an `exp` past
+ * or an `nbf` ahead (no clock skew, where the library allows 30 seconds), a `typ` other than `oauth-authz-req+jwt` from
  * OpenID4VP draft 24 on, a `client_id` or `client_id_scheme` other than the request's (RFC 9101 §5: the request's own
  * parameters are not integrity protected). Each is an `error` finding: strict mode for `presentation` refuses it
  * (`invalid_request_object` for the Request Object's own claims, `invalid_request` for the client id). `version` is the

@@ -9,7 +9,7 @@ import type {
 } from './types.js'
 
 /*
- * What Credo 0.7.5 does not check when it resolves an OpenID4VP 1.0 request, or when it presents, reported as findings
+ * What Credo 0.8.0-alpha does not check when it resolves an OpenID4VP 1.0 request, or when it presents, reported as findings
  * of area `presentation`: medusa resolves and presents all the same, unless strict mode is on for `presentation` and a
  * finding is an `error`. `docs/architecture.md` (Presentation) and `STANDARDS.md` (Findings and strict mode) list them.
  */

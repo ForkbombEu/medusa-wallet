@@ -38,10 +38,10 @@ import {
   type VerifierFederationOptions,
 } from './verifier-federation.js'
 import { checkX509Chain, trustFinding } from './verifier-x509.js'
-import { verifyWithJwk } from './verify-jws.js'
+import { verifyWithDid, verifyWithJwk } from './verify-jws.js'
 
 /**
- * Resolves an OpenID4VP authorization request as Credo 0.7.5's holder does (`OpenId4VpHolderService
+ * Resolves an OpenID4VP authorization request as Credo 0.8.0-alpha's holder does (`OpenId4VpHolderService
  * .resolveAuthorizationRequest`: the request resolved by `@openid4vc/openid4vp`, then the DCQL query against the
  * wallet's credentials), but without the library's `resolveOpenid4vpAuthorizationRequest`, which throws on what medusa
  * has to report on: a Request Object signature that does not verify, a client id its signer does not match, a
@@ -71,9 +71,9 @@ import { verifyWithJwk } from './verify-jws.js'
  *   prefix medusa does not answer, a draft's `x509_san_uri` (a `warning`, `trust.verifier.client_id_prefix_unsupported`:
  *   §5.9.2 lets the wallet refuse it or not; the verifier then `unknown`, as a pre-registered one), and `origin` outside
  *   the DC API (an `error`, `trust.verifier.origin_outside_dc_api`: §5.9.3 has the wallet refuse it; the verifier
- *   `unknown`). `validateOpenid4vpAuthorizationRequestPayload` throws on that last one, so medusa reports it before the
- *   library sees the request, then has the library validate the rest under a client id it does not take for an origin
- *   one: every other check still runs, and the request is answered under its client id as sent. What stays a failure
+ *   `unknown`). The library throws on that last one, so medusa reports it before the library sees the request, then has
+ *   the library validate the rest under a client id it accepts (`withStandInClientId`): every other check still runs,
+ *   and the request is answered under its client id as sent (`withClientIdAsSent`). What stays a failure
  *   (`invalid_request`): an unsigned request under a prefix that needs a signature, and a `decentralized_identifier`
  *   one whose `kid` names no DID key.
  *
@@ -81,7 +81,7 @@ import { verifyWithJwk } from './verify-jws.js'
  * so Credo's holder answers it, and the presentation is bound to that client id whatever the checks found.
  *
  * For a `request_uri_method=post` request, `walletNonce` is the `wallet_nonce` the Request Object carries back:
- * `@openid4vc/openid4vp` 0.6.0 refuses a request whose `wallet_nonce` differs from the one it expects, so it is told
+ * `@openid4vc/openid4vp` 0.11.0 refuses a request whose `wallet_nonce` differs from the one it expects, so it is told
  * that value; medusa checks the nonce itself (`request-uri-post.ts`).
  *
  * Every finding is also added to `found` as soon as it is known, so that a failure later in the resolution (a
@@ -148,7 +148,7 @@ const ORIGIN_PREFIX = /^(web-)?origin:/
 
 /**
  * A client id under prefix `origin` outside the DC API, which OpenID4VP 1.0 §5.9.3 has the wallet refuse ("MUST NOT
- * accept"): nothing authenticates it there. `@openid4vc/openid4vp` 0.6.0 throws on it, so medusa reports it first.
+ * accept"): nothing authenticates it there. `@openid4vc/openid4vp` 0.11.0 throws on it, so medusa reports it first.
  */
 function originOutsideDcApi(clientId: string): Finding[] {
   if (!ORIGIN_PREFIX.test(clientId)) return []
@@ -161,6 +161,44 @@ function originOutsideDcApi(clientId: string): Finding[] {
       'OpenID4VP 1.0 §5.9.3',
     ),
   ]
+}
+
+/**
+ * `request` with an `origin` client id, which `@openid4vc/openid4vp` 0.11.0 throws on wherever it reads one, replaced by
+ * one it accepts: under the prefix that says the same of the OpenID4VP version (`x509_hash` since draft 25, as `origin`;
+ * `x509_san_uri` before, as `web-origin`). Any other request is given back as it is. The stand-in never leaves the
+ * wallet: no response carries the client id, and what is signed over it is given the real one (`withClientIdAsSent`).
+ */
+export function withStandInClientId<T extends Record<string, unknown>>(request: T): T {
+  const clientId = request.client_id
+  if (typeof clientId !== 'string' || !ORIGIN_PREFIX.test(clientId)) return request
+  const prefix = clientId.startsWith('web-') ? 'x509_san_uri' : 'x509_hash'
+  return { ...request, client_id: `${prefix}:${clientId.replace(ORIGIN_PREFIX, '')}` }
+}
+
+/**
+ * The prefix and identifier of the request's client id, as `@openid4vc/openid4vp`'s `getOpenid4vpClientId` reads them.
+ * It throws on an `origin` client id, already reported (`originOutsideDcApi`), so medusa reads that one itself; under a
+ * draft's `client_id_scheme`, that scheme is the prefix whatever the client id starts with.
+ */
+function effectiveClientId(
+  clientId: string,
+  parsed: Record<string, unknown>,
+  version: ReturnType<typeof parseAuthorizationRequestVersion>,
+): { clientIdPrefix: string; clientIdIdentifier: string; effectiveClientId: string } {
+  const read = (id: string) =>
+    getOpenid4vpClientId({
+      clientId: id,
+      legacyClientIdScheme: parsed.client_id_scheme as never,
+      responseMode: parsed.response_mode as never,
+      version,
+    })
+  if (!ORIGIN_PREFIX.test(clientId)) return read(clientId)
+  const identifier = clientId.replace(ORIGIN_PREFIX, '')
+  if (parsed.client_id_scheme === undefined) {
+    return { clientIdPrefix: 'origin', clientIdIdentifier: identifier, effectiveClientId: clientId }
+  }
+  return { ...read(identifier), clientIdIdentifier: clientId, effectiveClientId: clientId }
 }
 
 /** The DID URL a Request Object's `kid` names: a DID URL, or a fragment of its `iss` DID. */
@@ -199,19 +237,14 @@ function readableChain(x5c: readonly string[]): NonNullable<PresentationRequestS
 }
 
 /** Verifies a Request Object signed by a DID through Credo's callback: its key, or why it does not verify. */
-async function verifyWithDid(
+async function checkDidSignature(
   callbacks: Callbacks,
   requestObject: RequestObject,
   didUrl: string,
 ): Promise<{ publicJwk?: Record<string, unknown>; failure?: string }> {
-  const { header, payload, compact } = requestObject
   try {
-    const result = await callbacks.verifyJwt({ method: 'did', didUrl, alg: String(header.alg) }, {
-      header,
-      payload,
-      compact,
-    } as never)
-    if (result.verified) return { publicJwk: result.signerJwk as unknown as Record<string, unknown> }
+    const result = await verifyWithDid(callbacks, requestObject, didUrl)
+    if (result.verified) return { publicJwk: result.publicJwk }
     return { failure: `the Request Object does not verify with the key of ${didUrl}` }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
@@ -257,7 +290,7 @@ async function didSigner(
   didUrl: string,
   findings: Finding[],
 ): Promise<PresentationRequestSigner> {
-  const { publicJwk, failure } = await verifyWithDid(callbacks, requestObject, didUrl)
+  const { publicJwk, failure } = await checkDidSignature(callbacks, requestObject, didUrl)
   if (failure) findings.push(signatureInvalid(failure))
   return {
     method: 'did',
@@ -494,24 +527,19 @@ export async function resolveAuthorizationRequest(
     )
   }
   if (typeof parsed.client_id !== 'string') throw refuse('The request has no client_id')
-  // Reported before the library, which throws on it; the rest validated under a client id it does not take for an
-  // origin one, and that is no https URL either, as the original is not (its `trust_chain` check reads that).
+  // Reported before the library, which throws on it; the rest is validated under a client id it accepts, and that is no
+  // https URL either, as the original is not (its `trust_chain` check reads that).
   const originFindings = originOutsideDcApi(parsed.client_id)
   found.push(...originFindings)
   validateOpenid4vpAuthorizationRequestPayload({
-    params: originFindings.length > 0 ? { ...typed, client_id: `unchecked-${parsed.client_id}` } : typed,
+    params: withStandInClientId(typed),
     walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
   })
   const version = parseAuthorizationRequestVersion(typed)
   // What the Request Object breaks, whoever signed it: reported, the request resolved under its own client_id.
   const requestObjectFindings = requestObject ? checkRequestObject(requestObject, parameters, version) : []
   found.push(...requestObjectFindings)
-  const clientId = getOpenid4vpClientId({
-    clientId: parsed.client_id,
-    legacyClientIdScheme: parsed.client_id_scheme as never,
-    responseMode: parsed.response_mode as never,
-    version,
-  })
+  const clientId = effectiveClientId(parsed.client_id, parsed, version)
   const prefix = clientId.clientIdPrefix as VerifierClientIdPrefix
 
   const checked = await checkVerifier(agentContext, callbacks, {
@@ -612,6 +640,32 @@ export async function withVerifierMetadata<T>(
     return await task()
   } finally {
     Reflect.deleteProperty(service, 'getOpenid4vpClient')
+  }
+}
+
+/**
+ * Runs `task` (Credo's `acceptOpenId4VpAuthorizationRequest`, given a request under a stand-in client id) with the
+ * presentations bound to `clientId`, the client id as sent: the audience of an SD-JWT VC's Key Binding JWT and the
+ * client id of an mdoc's SessionTranscript. For the call only, an own property shadows the `createPresentation` of the
+ * holder service's DCQL service, which signs them.
+ */
+export async function withClientIdAsSent<T>(agent: MedusaAgent, clientId: string, task: () => Promise<T>): Promise<T> {
+  const { dcqlService } = agent.dependencyManager.resolve(OpenId4VpHolderService) as unknown as {
+    dcqlService: DcqlService
+  }
+  const create = dcqlService.createPresentation.bind(dcqlService)
+  dcqlService.createPresentation = (agentContext, options) => {
+    const transcript = options.mdocSessionTranscript
+    return create(agentContext, {
+      ...options,
+      domain: clientId,
+      ...(transcript && 'clientId' in transcript && { mdocSessionTranscript: { ...transcript, clientId } }),
+    })
+  }
+  try {
+    return await task()
+  } finally {
+    Reflect.deleteProperty(dcqlService, 'createPresentation')
   }
 }
 

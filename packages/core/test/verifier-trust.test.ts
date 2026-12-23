@@ -29,7 +29,7 @@ import { PID_VCT, TestIssuer } from './support/test-issuer.js'
 
 /*
  * Verifier trust against the FakeVerifier: the x5c chain of a signed request checked apart from issuers (G3), and the
- * verifier_attestation and openid_federation client id prefixes Credo 0.7.5 refuses, verified by medusa (G5).
+ * verifier_attestation and openid_federation client id prefixes Credo 0.8.0-alpha refuses, verified by medusa (G5).
  * Everything is a finding of area `trust`; strict mode for `trust` refuses the errors.
  */
 

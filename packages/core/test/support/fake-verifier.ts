@@ -1,9 +1,9 @@
+import { NativeAskar } from '@askar-ts/nodejs'
 import { AskarModule } from '@credo-ts/askar'
 import { Agent, ConsoleLogger, Kms, LogLevel, type X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
 import { getOid4vcDecryptJweCallback } from '@credo-ts/openid4vc'
 import { nodePlatform } from '@medusa-wallet/node'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 import type { WalletPlatform } from '../../src/index.js'
 import { encryptJwe, isP256PublicJwk } from '../../src/issuance/jwe.js'
 
@@ -195,7 +195,7 @@ export class FakeVerifier {
       dependencies: agentDependencies,
       modules: {
         askar: new AskarModule({
-          askar: askarNodeJS,
+          askar: NativeAskar,
           store: {
             id: `verifier-${crypto.randomUUID()}`,
             key: 'verifier',
@@ -500,7 +500,7 @@ export class FakeVerifier {
 
   /** Decrypts a JWE encrypted to the verifier's response encryption key, e.g. a `dc_api.jwt` response. */
   async decrypt(jwe: string): Promise<Record<string, unknown>> {
-    const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe)
+    const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe, { jwk: this.encryptionJwk as never })
     if (!result.decrypted) throw new Error('the verifier could not decrypt the JWE')
     return JSON.parse(result.payload) as Record<string, unknown>
   }
@@ -525,6 +525,7 @@ export class FakeVerifier {
       keyId,
       algorithm: 'ES256',
       data: new TextEncoder().encode(input),
+      expectedPublicJwk: null,
     })
     return `${input}.${base64Url(signature)}`
   }
@@ -562,7 +563,7 @@ export class FakeVerifier {
     let payload: Record<string, unknown>
     const jwe = form.response
     if (jwe !== undefined) {
-      const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe)
+      const result = await getOid4vcDecryptJweCallback(this.agent.context)(jwe, { jwk: this.encryptionJwk as never })
       if (!result.decrypted) return Response.json({ error: 'invalid_request' }, { status: 400 })
       payload = JSON.parse(result.payload) as Record<string, unknown>
     } else {

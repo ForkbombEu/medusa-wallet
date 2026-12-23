@@ -42,7 +42,13 @@ import {
   type RequestUriPostOptions,
   requestUriMethod,
 } from './request-uri-post.js'
-import { resolveAuthorizationRequest, type VerifierTrustOptions, withVerifierMetadata } from './resolve.js'
+import {
+  resolveAuthorizationRequest,
+  type VerifierTrustOptions,
+  withClientIdAsSent,
+  withStandInClientId,
+  withVerifierMetadata,
+} from './resolve.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
 import {
@@ -192,7 +198,7 @@ const NO_ENCRYPTION_KEY =
   'the request gives no key to encrypt a direct_post.jwt response to: client_metadata.jwks has no ECDH-ES key'
 
 /**
- * Credo 0.7.5's OpenID4VP holder resolves, matches and presents; core adds what it lacks: the domain mapping, the
+ * Credo 0.8.0-alpha's OpenID4VP holder resolves, matches and presents; core adds what it lacks: the domain mapping, the
  * checks of a choice, verifier trust as a report, Authorization Error Responses, and the exchange log.
  */
 export function createPresentation(
@@ -591,9 +597,11 @@ export function createPresentation(
           log.presentation = { choice: plan.choice }
           let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
           try {
+            const sent = state.credo.authorizationRequestPayload
+            const accepted = withStandInClientId(sent)
             const accept = () =>
               holder.acceptOpenId4VpAuthorizationRequest({
-                authorizationRequestPayload: state.credo.authorizationRequestPayload,
+                authorizationRequestPayload: accepted,
                 dcql: { credentials: plan.credentials },
                 ...(plan.transactionData && { transactionData: plan.transactionData }),
               })
@@ -602,7 +610,9 @@ export function createPresentation(
             result =
               typeof federationMetadata === 'object' && federationMetadata !== null
                 ? await withVerifierMetadata(agent, federationMetadata as Record<string, unknown>, accept)
-                : await accept()
+                : accepted === sent
+                  ? await accept()
+                  : await withClientIdAsSent(agent, String(sent.client_id), accept)
           } catch (cause) {
             throw new PresentationError(`Could not present: ${errorMessage(cause)}`, undefined, {
               exchangeId: exchange.id,
