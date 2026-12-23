@@ -14,7 +14,8 @@ const DATA = '/var/lib/medusa'
 const run = `medusa-image-e2e-${randomUUID().slice(0, 8)}`
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' }).trim()
 
-describe.skipIf(!runnable)('web image', () => {
+// No retry: the requests go to the image's own server, where a refused connection or a 502 is the image's failure.
+describe.skipIf(!runnable)('web image', { retry: 0 }, () => {
   const image = `${run}:root`
   const walletImage = `${run}:wallet`
   const containers: string[] = []

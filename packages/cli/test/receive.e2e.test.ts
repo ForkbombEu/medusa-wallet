@@ -16,7 +16,8 @@ import {
 import { TestIssuer } from '../../core/test/support/test-issuer.js'
 import { DEFAULT_CONFIG } from '../src/config.js'
 import { selfSignedCertificate } from './support/certificate.js'
-import { runCli } from './support/run-cli.js'
+import { runCli as runCliUnchecked } from './support/run-cli.js'
+import { runCliE2e as runCli } from './support/run-cli-e2e.js'
 
 // What capture-wallet heard from the wallet at its notification endpoint.
 const notified = (session: IssuanceSession) =>
@@ -555,7 +556,8 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
     expect(Object.keys((await credentialRequestBody()).proofs ?? {})).toEqual(['attestation'])
   })
 
-  // A provider on this machine that refuses every request, so the test depends on no external one.
+  // A provider on this machine that refuses every request, so the test depends on no external one. Its 503 is the
+  // answer expected here, not an upstream failure.
   it('asks the wallet provider of --wallet-provider, and fails naming it rather than signing itself', async () => {
     const asked: unknown[] = []
     const server = createServer(async (request, response) => {
@@ -569,7 +571,7 @@ describe.skipIf(!captureWalletUrl)('medusa-wallet receive against capture-wallet
       const provider = `http://127.0.0.1:${(server.address() as AddressInfo).port}/jwk-set`
       const session = await createIssuanceSession({ ...deviceBound, flow: 'pre_authorized_code' })
 
-      const received = await runCli(
+      const received = await runCliUnchecked(
         ['--insecure-http', '--wallet-provider', provider, 'receive', session.deeplink],
         env,
       )

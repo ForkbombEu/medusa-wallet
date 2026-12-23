@@ -66,7 +66,8 @@ async function notified(deeplink: string): Promise<string[] | undefined> {
   return notifications?.flatMap((notification) => notification.received.map((report) => report.event))
 }
 
-describe.skipIf(!runnable)('web wallet against capture-wallet', () => {
+// No retry: the tests are the steps of one visit, sharing a page and its wallet, so one cannot run again on its own.
+describe.skipIf(!runnable)('web wallet against capture-wallet', { retry: 0 }, () => {
   let server: PreviewServer
   let browser: Browser
   let page: Page

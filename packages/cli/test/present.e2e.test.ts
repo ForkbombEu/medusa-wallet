@@ -14,7 +14,7 @@ import {
   walletError,
 } from '../../core/test/support/capture-wallet.js'
 import { selfSignedCertificate } from './support/certificate.js'
-import { runCli } from './support/run-cli.js'
+import { runCliE2e as runCli } from './support/run-cli-e2e.js'
 
 const MDOC_NAMESPACE = 'eu.europa.ec.eudi.pid.1'
 

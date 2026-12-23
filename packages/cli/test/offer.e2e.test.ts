@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ResolvedOffer } from '@medusa-wallet/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { captureWalletUrl, createIssuanceSession } from '../../core/test/support/capture-wallet.js'
-import { runCli } from './support/run-cli.js'
+import { runCliE2e as runCli } from './support/run-cli-e2e.js'
 
 describe.skipIf(!captureWalletUrl)('medusa-wallet offer inspect against capture-wallet', () => {
   let dir: string
