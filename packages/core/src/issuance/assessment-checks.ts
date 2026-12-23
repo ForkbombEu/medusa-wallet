@@ -1,4 +1,5 @@
 import type { Finding, FindingSeverity } from '../findings.js'
+import { acceptedJwks } from '../keys/jwk-form.js'
 
 /*
  * The checks of the issuer assessment (`assessment.ts`): pure functions over the documents an issuance starts from, the
@@ -323,7 +324,7 @@ function grantFindings(grants: unknown): Finding[] {
   }
   const preAuthorized = grants[PRE_AUTHORIZED_GRANT]
   if (isObject(preAuthorized)) {
-    if (typeof preAuthorized['pre-authorized_code'] !== 'string') {
+    if (typeof preAuthorized['pre-authorized_code'] !== 'string' || preAuthorized['pre-authorized_code'] === '') {
       found.push(
         assessmentFinding(
           'vci.offer.pre_authorized_code_missing',
@@ -339,6 +340,9 @@ function grantFindings(grants: unknown): Finding[] {
   if (isObject(authorizationCode) && authorizationCode.issuer_state !== undefined) {
     if (typeof authorizationCode.issuer_state !== 'string') {
       found.push(assessmentFinding('vci.offer.issuer_state_invalid', 'error', 'the issuer_state is not a string', spec))
+    } else if (authorizationCode.issuer_state === '') {
+      const message = 'the issuer_state is empty: medusa sends none'
+      found.push(assessmentFinding('vci.offer.issuer_state_invalid', 'warning', message, `${spec}, RFC 6749 §3.1`))
     }
   }
   return found
@@ -631,6 +635,10 @@ export function issuerMetadataFindings(
     }
   }
   found.push(...encryptionFindings(metadata))
+  if (metadata.issuer_info !== undefined && !issuerInfoAccepted(metadata.issuer_info)) {
+    const message = 'issuer_info is not a non-empty array of objects with a format and data: medusa leaves it out'
+    error('issuer_info_invalid', message, 'ETSI TS 119 472-3 §4.2.3', 'warning')
+  }
   if (metadata.batch_credential_issuance !== undefined) {
     const batch = metadata.batch_credential_issuance
     const size = isObject(batch) ? batch.batch_size : undefined
@@ -653,10 +661,41 @@ export function issuerMetadataFindings(
   return found
 }
 
+/** What is wrong with `credential_request_encryption.jwks`, key by key, which the libraries refuse the metadata for. */
+export function requestEncryptionKeyProblems(encryption: Json): { message: string; severity: FindingSeverity }[] {
+  const keys = isObject(encryption.jwks) && Array.isArray(encryption.jwks.keys) ? encryption.jwks.keys : []
+  const problems: { message: string; severity: FindingSeverity }[] = acceptedJwks(encryption.jwks).problems.map(
+    ({ key, message, severity }) => ({
+      message: `${key} of credential_request_encryption.jwks has ${message}`,
+      severity,
+    }),
+  )
+  const objects = keys.filter(isObject)
+  if (objects.some((key) => typeof key.alg !== 'string')) {
+    problems.push({ message: 'a key of credential_request_encryption.jwks has no alg', severity: 'error' })
+  }
+  const kids = objects.map((key) => key.kid).filter((kid) => typeof kid === 'string')
+  if (new Set(kids).size !== kids.length) {
+    problems.push({ message: 'two keys of credential_request_encryption.jwks have the same kid', severity: 'error' })
+  }
+  return problems
+}
+
+/** Whether `issuer_info` is what the library reads: a non-empty array of `{ format, data, credential_ids? }`. */
+export const issuerInfoAccepted = (value: unknown): boolean =>
+  isNonEmptyArray(value) &&
+  value.every(
+    (entry) =>
+      isObject(entry) &&
+      typeof entry.format === 'string' &&
+      (typeof entry.data === 'string' || isObject(entry.data)) &&
+      (entry.credential_ids === undefined || isNonEmptyStringArray(entry.credential_ids)),
+  )
+
 function encryptionFindings(metadata: Json): Finding[] {
   const found: Finding[] = []
-  const invalid = (message: string) =>
-    found.push(assessmentFinding('vci.issuer_metadata.encryption_invalid', 'error', message, `${VCI} §12.2.4`))
+  const invalid = (message: string, severity: FindingSeverity = 'error') =>
+    found.push(assessmentFinding('vci.issuer_metadata.encryption_invalid', severity, message, `${VCI} §12.2.4`))
   const request = metadata.credential_request_encryption
   if (request !== undefined) {
     if (!isObject(request)) invalid('credential_request_encryption is not an object')
@@ -666,6 +705,7 @@ function encryptionFindings(metadata: Json): Finding[] {
       else if (!keys.every((key) => isObject(key) && typeof key.kid === 'string')) {
         invalid('a key of credential_request_encryption.jwks has no kid')
       }
+      for (const { message, severity } of requestEncryptionKeyProblems(request)) invalid(message, severity)
       if (!isNonEmptyStringArray(request.enc_values_supported)) {
         invalid('credential_request_encryption has no non-empty enc_values_supported')
       }
@@ -728,23 +768,27 @@ function configurationFindings(id: string, configuration: unknown, offered: bool
     return found
   }
   const { format } = configuration
-  if (typeof format !== 'string') finding('format_missing', 'error', 'the configuration has no format')
-  if (format === 'dc+sd-jwt' && typeof configuration.vct !== 'string') {
+  const missing = (value: unknown): boolean => typeof value !== 'string' || value === ''
+  if (missing(format)) finding('format_missing', 'error', 'the configuration has no format')
+  if (format === 'dc+sd-jwt' && missing(configuration.vct)) {
     finding('vct_missing', 'error', 'a dc+sd-jwt configuration without vct', `${VCI} Appendix A.3.2`)
   }
-  if (format === 'mso_mdoc' && typeof configuration.doctype !== 'string') {
+  if (format === 'mso_mdoc' && missing(configuration.doctype)) {
     finding('doctype_missing', 'error', 'an mso_mdoc configuration without doctype', `${VCI} Appendix A.2.2`)
   }
-  if (offered && typeof format === 'string' && !STORED_FORMATS.includes(format)) {
+  if (offered && !missing(format) && !STORED_FORMATS.includes(String(format))) {
     finding(
       'format_unsupported',
       'info',
-      `medusa stores ${STORED_FORMATS.join(' and ')} only, not ${format}`,
+      `medusa stores ${STORED_FORMATS.join(' and ')} only, not ${show(format)}`,
       undefined,
     )
   }
   if (configuration.scope !== undefined && typeof configuration.scope !== 'string') {
     finding('scope_invalid', 'error', 'scope is not a string')
+  } else if (configuration.scope === '') {
+    // RFC 6749 §3.3 gives a scope at least one character, without a MUST.
+    finding('scope_invalid', 'warning', 'scope is empty: medusa reads it as absent', `${spec}, RFC 6749 §3.3`)
   }
   const binding = configuration.cryptographic_binding_methods_supported
   if (binding !== undefined && !isNonEmptyStringArray(binding)) {
@@ -862,6 +906,33 @@ const supportsGrant = (metadata: Json, grant: string): boolean =>
     ? metadata.grant_types_supported.includes(grant)
     : grant === AUTHORIZATION_CODE_GRANT
 
+/** The parameters of the Authorization Server Metadata that list JWS algorithms, and where `none` is ruled out. */
+export const SIGNING_ALGORITHMS: Record<string, string> = {
+  dpop_signing_alg_values_supported: 'RFC 9449 §4.2, §5.1',
+  introspection_endpoint_auth_signing_alg_values_supported: 'RFC 8414 §2',
+  client_attestation_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth',
+  client_attestation_pop_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth',
+}
+
+export const namesNoAlgorithm = (alg: unknown) =>
+  typeof alg === 'string' && (alg === '' || alg.toLowerCase() === 'none')
+
+/** The entries of those lists that name no signature algorithm, for `authorizationServerFindings`. */
+export function signingAlgorithmProblems(
+  metadata: Json,
+): { message: string; severity: FindingSeverity; spec: string }[] {
+  return Object.entries(SIGNING_ALGORITHMS).flatMap(([name, spec]) => {
+    const values = metadata[name]
+    if (!Array.isArray(values)) return []
+    return values.filter(namesNoAlgorithm).map((alg) => ({
+      message: `${name} lists ${JSON.stringify(alg)}, which is no signature algorithm: medusa leaves it out`,
+      // `none` is ruled out by the specifications; an empty or miscased value only means nothing.
+      severity: alg === 'none' ? ('error' as const) : ('warning' as const),
+      spec,
+    }))
+  })
+}
+
 /** The Authorization Server Metadata of `identifier` (RFC 8414 §2, §3.3), for the grants the offer has it serve. */
 export function authorizationServerFindings(
   metadata: Json,
@@ -969,6 +1040,9 @@ export function authorizationServerFindings(
       'the server does not accept a pre-authorized Token Request without client_id (pre-authorized_grant_anonymous_access_supported is not true), and medusa sends none',
       `${VCI} §12.3`,
     )
+  }
+  for (const { message, severity, spec } of signingAlgorithmProblems(metadata)) {
+    finding('alg_invalid', severity, message, spec)
   }
   if (metadata.signed_metadata !== undefined) {
     finding(

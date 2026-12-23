@@ -1,4 +1,5 @@
 import { IssuanceError } from '../errors.js'
+import { base64UrlDecode, base64UrlEncode } from '../federation/jws.js'
 
 /** An authorization details object of type `openid_credential` (OpenID4VCI 1.0 §5.1.1), as medusa sends it. */
 export interface CredentialAuthorizationDetail {
@@ -94,11 +95,39 @@ export function withAuthorizationDetails(
 }
 
 /**
+ * The scope handed to Credo when no requested configuration has one, and taken out of every request (`no_scope`): Credo
+ * builds an empty `scope`, which the libraries refuse to send to an interactive authorization or authorization challenge
+ * endpoint, and which RFC 6749 §3.3 gives no meaning.
+ */
+export const NO_SCOPE = 'medusa:no-scope'
+
+/** The authorization request without `NO_SCOPE`, for one sent in the URL. */
+export function withoutStandInScope(authorizationUrl: string): string {
+  const url = new URL(authorizationUrl)
+  if (url.searchParams.get('scope') !== NO_SCOPE) return authorizationUrl
+  url.searchParams.delete('scope')
+  return url.toString()
+}
+
+/** A wallet provider's key attestation, and what stands in for it in the request Credo builds. */
+export interface AttestationInPlace {
+  standIn: string
+  /** As the wallet provider gave it. */
+  attestation: string
+  /** Signs `data` with ES256 and the holder key the attestation attests: the key of the `jwt` proof it goes in. */
+  sign: (data: Uint8Array) => Promise<Uint8Array>
+}
+
+/**
  * What the wallet's fetch changes in the requests Credo sends, which has no option for any:
  * - `authorization_details`: adds the parameter to the form body of a POST to one of `endpoints` (PAR, token);
  * - `credential_identifier`: replaces `credential_configuration_id` with it in a credential request;
  * - `issuer_state`: adds the offer's `issuer_state` to the form body of a POST to one of `endpoints` (interactive
- *   authorization) that has none: `@openid4vc/openid4vci` 0.11.0 sends it with PAR but leaves it out there.
+ *   authorization) that has none: `@openid4vc/openid4vci` 0.11.0 sends it with PAR but leaves it out there;
+ * - `no_scope`: takes `NO_SCOPE` out of the form body of a POST to one of `endpoints`;
+ * - `key_attestation`: puts each wallet provider's attestation in place of its stand-in in a credential request, as the
+ *   `attestation` proof or in the header of a `jwt` proof, which the holder key then signs again: the library refuses to
+ *   send an attestation whose header or claims are malformed, and how the issuer takes it is part of the test.
  */
 export type RequestRewrite =
   | {
@@ -108,6 +137,8 @@ export type RequestRewrite =
     }
   | { kind: 'credential_identifier'; credentialEndpoint: string; credentialIdentifier: string }
   | { kind: 'issuer_state'; endpoints: string[]; issuerState: string }
+  | { kind: 'no_scope'; endpoints: string[] }
+  | { kind: 'key_attestation'; credentialEndpoint: string; attestations: readonly AttestationInPlace[] }
 
 /**
  * The wallet's fetch, rewriting the requests made during `during` as the `RequestRewrite`s say. It sits above the
@@ -117,8 +148,8 @@ export type RequestRewrite =
 export interface AuthorizationDetailsFetch {
   readonly fetch: typeof globalThis.fetch
   /**
-   * Runs `task`, rewriting each request as the first of `rewrites` for its URL says; nothing is rewritten without
-   * one. One task at a time.
+   * Runs `task`, rewriting each request as every one of `rewrites` for its URL says, in order; nothing is rewritten
+   * without one. One task at a time.
    */
   during<T>(rewrites: readonly RequestRewrite[], task: () => Promise<T>): Promise<T>
 }
@@ -127,36 +158,66 @@ type FetchInput = Parameters<typeof globalThis.fetch>[0]
 
 const urlOf = (input: FetchInput) => (input instanceof Request ? input.url : input instanceof URL ? input.href : input)
 
-function rewriteBody(rewrite: RequestRewrite, body: string): string {
+async function rewriteBody(rewrite: RequestRewrite, body: string): Promise<string> {
+  if (rewrite.kind === 'credential_identifier') {
+    const request = JSON.parse(body) as Record<string, unknown>
+    delete request.credential_configuration_id
+    return JSON.stringify({ credential_identifier: rewrite.credentialIdentifier, ...request })
+  }
+  if (rewrite.kind === 'key_attestation') return withAttestations(body, rewrite.attestations)
+  const form = new URLSearchParams(body)
   if (rewrite.kind === 'authorization_details') {
-    const form = new URLSearchParams(body)
     form.set('authorization_details', JSON.stringify(rewrite.authorizationDetails))
-    return form.toString()
-  }
-  if (rewrite.kind === 'issuer_state') {
-    const form = new URLSearchParams(body)
+  } else if (rewrite.kind === 'issuer_state') {
     if (!form.has('issuer_state')) form.set('issuer_state', rewrite.issuerState)
-    return form.toString()
+  } else if (form.get('scope') === NO_SCOPE) {
+    form.delete('scope')
   }
-  const request = JSON.parse(body) as Record<string, unknown>
-  delete request.credential_configuration_id
-  return JSON.stringify({ credential_identifier: rewrite.credentialIdentifier, ...request })
+  return form.toString()
+}
+
+async function withAttestations(body: string, attestations: readonly AttestationInPlace[]): Promise<string> {
+  const request = JSON.parse(body) as {
+    proof?: { jwt?: string }
+    proofs?: { jwt?: string[]; attestation?: string[] }
+  }
+  const inJwt = async (jwt: string): Promise<string> => {
+    const [header = '', payload = ''] = jwt.split('.')
+    const parameters = JSON.parse(new TextDecoder().decode(base64UrlDecode(header))) as Record<string, unknown>
+    const found = attestations.find(({ standIn }) => standIn === parameters.key_attestation)
+    if (!found) return jwt
+    const signed = JSON.stringify({ ...parameters, key_attestation: found.attestation })
+    const input = `${base64UrlEncode(new TextEncoder().encode(signed))}.${payload}`
+    return `${input}.${base64UrlEncode(await found.sign(new TextEncoder().encode(input)))}`
+  }
+  const { proof, proofs } = request
+  if (proof?.jwt) proof.jwt = await inJwt(proof.jwt)
+  if (proofs?.jwt) proofs.jwt = await Promise.all(proofs.jwt.map(inJwt))
+  if (proofs?.attestation) {
+    proofs.attestation = proofs.attestation.map(
+      (sent) => attestations.find(({ standIn }) => standIn === sent)?.attestation ?? sent,
+    )
+  }
+  return JSON.stringify(request)
 }
 
 export function createAuthorizationDetailsFetch(next: typeof globalThis.fetch): AuthorizationDetailsFetch {
   let active: readonly RequestRewrite[] = []
 
   const applies = (rewrite: RequestRewrite, url: string) =>
-    rewrite.kind === 'credential_identifier' ? rewrite.credentialEndpoint === url : rewrite.endpoints.includes(url)
+    'credentialEndpoint' in rewrite ? rewrite.credentialEndpoint === url : rewrite.endpoints.includes(url)
 
   const fetch = (async (input, init) => {
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
-    const rewrite = method === 'POST' ? active.find((candidate) => applies(candidate, urlOf(input))) : undefined
-    if (!rewrite) return next(input, init)
+    const rewrites = method === 'POST' ? active.filter((candidate) => applies(candidate, urlOf(input))) : []
+    if (rewrites.length === 0) return next(input, init)
     if (typeof init?.body !== 'string') {
-      throw fail(`medusa could not read the request to ${urlOf(input)} to add ${rewrite.kind} to it`)
+      const kinds = rewrites.map(({ kind }) => kind).join(', ')
+      throw fail(`medusa could not read the request to ${urlOf(input)} to change it (${kinds})`)
     }
-    return next(input, { ...init, body: rewriteBody(rewrite, init.body) })
+    let { body } = init
+    for (const rewrite of rewrites) body = await rewriteBody(rewrite, body)
+    return next(input, { ...init, body })
   }) as typeof globalThis.fetch
 
   return {

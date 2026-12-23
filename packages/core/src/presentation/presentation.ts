@@ -47,10 +47,12 @@ import {
   type VerifierTrustOptions,
   withClientIdAsSent,
   withStandInClientId,
+  withTransactionDataAsSent,
   withVerifierMetadata,
 } from './resolve.js'
 import { revealResponsePlaintext } from './response.js'
 import { planPresentation } from './selection.js'
+import { answerableRequest } from './tolerance.js'
 import {
   browserHeadersFinding,
   trustedAuthorityUrls,
@@ -598,19 +600,21 @@ export function createPresentation(
           let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
           try {
             const sent = state.credo.authorizationRequestPayload
-            const accepted = withStandInClientId(sent)
-            const accept = () =>
+            const answerable = answerableRequest(sent)
+            const accepted = withStandInClientId(answerable)
+            const answer = () =>
               holder.acceptOpenId4VpAuthorizationRequest({
                 authorizationRequestPayload: accepted,
                 dcql: { credentials: plan.credentials },
                 ...(plan.transactionData && { transactionData: plan.transactionData }),
               })
+            const accept = () => withTransactionDataAsSent(agent, sent.transaction_data, answer)
             const federationMetadata =
-              request.verifier.clientIdPrefix === 'openid_federation' ? payload.client_metadata : undefined
+              request.verifier.clientIdPrefix === 'openid_federation' ? answerable.client_metadata : undefined
             result =
               typeof federationMetadata === 'object' && federationMetadata !== null
                 ? await withVerifierMetadata(agent, federationMetadata as Record<string, unknown>, accept)
-                : accepted === sent
+                : accepted === answerable
                   ? await accept()
                   : await withClientIdAsSent(agent, String(sent.client_id), accept)
           } catch (cause) {

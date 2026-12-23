@@ -1,4 +1,4 @@
-import { verify, X509Certificate } from 'node:crypto'
+import { createPublicKey, type JsonWebKey, verify, X509Certificate } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -290,8 +290,7 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       (await wallet.exchanges.list())[0]?.findings
         .filter(({ code }) => code.startsWith('vci.key_attestation.'))
         .map(({ code, severity, step }) => `${severity} ${step} ${code.slice('vci.key_attestation.'.length)}`)
-    // A DER SEQUENCE, all the OpenID4VCI library asks of a certificate, that is none.
-    const x5c = ['MAMCAQE=']
+    const x5c = ['bm90IGEgY2VydGlmaWNhdGU=']
 
     it.each(['jwt', 'attestation'] as const)('sends it in the %s proof and reports it', async (proofType) => {
       offering(['jwt', 'attestation'], { key_storage: ['iso_18045_basic'] })
@@ -308,7 +307,46 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       ])
     })
 
-    // The first fails for the wrong key; the rest because the OpenID4VCI library refuses to send them.
+    // The OpenID4VCI library refuses each of these: the issuer gets it as the provider made it, and says what it thinks.
+    const jwk = { kty: 'EC', crv: 'P-256', x: 'AA', y: 'AA' }
+    it.each<[string, Parameters<typeof attest>[1], string]>([
+      ['an x5c that is not DER', { header: { x5c } }, 'x5c_invalid'],
+      ['an empty x5c', { header: { x5c: [] } }, 'x5c_invalid'],
+      ['an empty kid', { header: { kid: '' } }, 'header_malformed'],
+      ['a critical extension', { header: { crit: ['x'], x: 1 } }, 'crit_unsupported'],
+      ['b64 without crit', { header: { b64: true } }, 'header_malformed'],
+      ['a private key in its jwk', { header: { jwk: { ...jwk, d: 'AA' } } }, 'header_malformed'],
+      ['an x5t that is not base64url', { header: { x5t: 'a+b=' } }, 'header_malformed'],
+      ['an empty trust_chain entry', { header: { kid: 'k', trust_chain: [''] } }, 'header_malformed'],
+      ['an empty jti', { payload: { jti: '' } }, 'claim_malformed'],
+      ['a cnf naming two keys', { payload: { cnf: { jwk, jkt: 'AA' } } }, 'claim_malformed'],
+      ['a private key in its cnf', { payload: { cnf: { jwk: { ...jwk, d: 'AA' } } } }, 'claim_malformed'],
+    ])('sends one with %s as it came, in either proof', async (_name, changes, code) => {
+      offering(['jwt', 'attestation'])
+      const made: string[] = []
+      addWalletProvider(issuer, (request) => {
+        made.push(attest(request, changes))
+        return Response.json({ keyAttestation: made.at(-1) })
+      })
+
+      await wallet.issuance.receivePreAuthorized(await resolve(), { proofType: 'jwt' })
+      expect(await codes()).toContain(`warning issuance ${code}`)
+      await wallet.issuance.receivePreAuthorized(await resolve(), { proofType: 'attestation' })
+
+      expect(made).toHaveLength(2)
+      const [inJwt, alone] = credentialRequests
+      const [header = '', payload = '', signature = ''] = (inJwt?.proofs?.jwt?.[0] ?? '').split('.')
+      const { key_attestation: sent, jwk: holder } = decodePart(header)
+      expect(sent).toBe(made[0])
+      // Signed by the holder key over the header that is sent, not the one Credo made.
+      const key = createPublicKey({ key: holder as JsonWebKey, format: 'jwk' })
+      const input = Buffer.from(`${header}.${payload}`)
+      const ecdsa = { key, dsaEncoding: 'ieee-p1363' } as const
+      expect(verify('sha256', input, ecdsa, Buffer.from(signature, 'base64url'))).toBe(true)
+      expect(alone?.proofs?.attestation).toEqual([made[1]])
+    })
+
+    // The first fails for the wrong key; the rest because medusa does not send them.
     it.each<[string, Parameters<typeof attest>[1], string, string]>([
       [
         'another key',
@@ -319,7 +357,6 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       ['no iat', { payload: { iat: undefined } }, 'it has no iat', 'iat_missing'],
       ['alg none', { header: { alg: 'none' } }, 'it is not signed', 'alg_invalid'],
       ['an x5c of numbers', { header: { x5c: [1] } }, 'its x5c is not an array of strings', 'x5c_invalid'],
-      ['an x5c of no DER', { header: { x5c: ['bm90IGEgY2VydGlmaWNhdGU='] } }, 'its x5c is not a chain', 'x5c_invalid'],
       ['jwk and kid', { header: { jwk: { kty: 'EC' }, kid: '1' } }, 'its header has both jwk and kid', 'x5c_missing'],
       ['no level', { payload: { key_storage: [] } }, 'its key_storage is not a non-empty array', 'claim_malformed'],
       ['no URL', { payload: { certification: 'x' } }, 'its certification is not a URL', 'claim_malformed'],
