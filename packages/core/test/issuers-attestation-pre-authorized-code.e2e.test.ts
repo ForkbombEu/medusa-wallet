@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { captureWalletUrl } from './support/capture-wallet.js'
-import { attestationCases, receivesAndStores, useNodeWallet } from './support/issuer-suite.js'
+import { attestationCases, describeAttestationCases, useNodeWallet } from './support/issuer-suite.js'
 
+// The attestation proof type over the pre-authorized code flow; issuers-attestation-authorization-code.e2e.test.ts runs
+// the other flow.
 describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
   const wallet = useNodeWallet()
 
@@ -10,9 +12,6 @@ describe.skipIf(!captureWalletUrl)('capture-wallet issuers', () => {
       expect(attestationCases).not.toEqual([])
     })
 
-    for (const issuerCase of attestationCases) {
-      it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
-        receivesAndStores(wallet(), issuerCase, {}, { proofType: 'attestation' }))
-    }
+    describeAttestationCases('pre_authorized_code', wallet)
   })
 })

@@ -1,14 +1,12 @@
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { nodePlatform } from '@medusa-wallet/node'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, inject, it } from 'vitest'
 import {
   type Credential,
   describeIssuerTrust,
   type Exchange,
-  type FederationTrustAnchor,
   type IssuanceError,
   openWallet,
   type ProofType,
@@ -19,14 +17,13 @@ import {
 import {
   captureWalletUrl,
   createIssuanceSession,
-  discoverIssuerCases,
   getSession,
   getSessionEvents,
   getSessionRequests,
   type IssuerCase,
-  listFederationMembers,
   type SessionOptions,
 } from './capture-wallet.js'
+import { anchorId, DEFAULT_FEDERATION_TRUST_ANCHORS } from './discovery.js'
 import { allowsEs256, expectedType, type Flow } from './issuer-matrix.js'
 import { type NegativeScenario, negativeScenarios } from './negative-scenarios.js'
 import { type Format, representativeCases, type SessionVariant, variantsFor } from './session-variants.js'
@@ -40,26 +37,19 @@ import { type Format, representativeCases, type SessionVariant, variantsFor } fr
 /** Whether a wallet may talk plain HTTP: only to a local capture-wallet. */
 export const allowInsecureHttp = captureWalletUrl?.startsWith('http://') ?? false
 
-// Discovered at collection time so each combination is its own test: a new capture-wallet issuer or
-// configuration is exercised without touching the test files.
-export const cases: IssuerCase[] = captureWalletUrl ? await discoverIssuerCases() : []
+// Discovered by the global setup, once per run, and read at collection time so each combination is its own test: a new
+// capture-wallet issuer or configuration is exercised without touching the test files.
+const discovery = inject('discovery')
+if (captureWalletUrl && !discovery) throw new Error('nothing was discovered: e2e-global-setup.ts did not run')
+export const cases: IssuerCase[] = discovery?.cases ?? []
+export const federationMembers = discovery?.federationMembers ?? []
 export const representatives = representativeCases(cases)
 /** The representatives as `[configurationId, representative]` rows, for `describe.each('%s')`. */
 export const representativeRows = representatives.map(
   (representative) => [representative.configurationId, representative] as const,
 )
 export const negatives = captureWalletUrl ? negativeScenarios(captureWalletUrl) : []
-// The wallets trust the frontends' default federation (`@medusa-wallet/config`), the one capture-wallet's issuers
-// belong to: core knows none.
-export const DEFAULT_FEDERATION_TRUST_ANCHORS = (
-  createRequire(import.meta.url)('@medusa-wallet/config/defaults.json') as {
-    federation: { trustAnchors: FederationTrustAnchor[] }
-  }
-).federation.trustAnchors
-const [defaultAnchor] = DEFAULT_FEDERATION_TRUST_ANCHORS
-const anchorId = defaultAnchor?.entityId ?? ''
-// The issuers the Credimi federation's anchor lists: their chains must come out trusted.
-export const federationMembers = captureWalletUrl ? await listFederationMembers(anchorId) : []
+export { DEFAULT_FEDERATION_TRUST_ANCHORS }
 // Every runnable combination that also offers the attestation proof type, run once more with it.
 export const attestationCases = cases.filter(
   (issuerCase) => !issuerCase.skipReason && allowsEs256(issuerCase.configuration, 'attestation'),
@@ -100,6 +90,14 @@ export function describeIssuerCases(flow: Flow, wallet: () => Wallet): void {
       it(name, () => receivesAndStores(wallet(), issuerCase))
     }
   })
+}
+
+/** One test per combination that offers the attestation proof type, sent over `flow`, split by flow across files. */
+export function describeAttestationCases(flow: Flow, wallet: () => Wallet): void {
+  for (const issuerCase of attestationCases.filter((candidate) => candidate.flow === flow)) {
+    it(`${issuerCase.issuerId} ${issuerCase.configurationId} via ${issuerCase.flow}`, () =>
+      receivesAndStores(wallet(), issuerCase, {}, { proofType: 'attestation' }))
+  }
 }
 
 /** Every session variant of `format` on its representative configuration, split by format across files. */
@@ -295,23 +293,22 @@ export async function receivesAndStores(
 // Every capture-wallet issuer names the Credimi federation in its authority_hints; those its anchor lists are trusted
 // through it, with the issuer metadata medusa used, and the others are reported outside it, never refused.
 function expectIssuerTrust(exchange: Exchange | undefined, credentialIssuer: string): void {
-  const anchor = anchorId
   if (!federationMembers.includes(credentialIssuer)) {
     expect(exchange?.issuerTrust).toMatchObject({ status: 'unknown' })
     return
   }
   expect(exchange?.issuerTrust).toMatchObject({
     status: 'trusted',
-    anchor,
+    anchor: anchorId,
     chain: [
       { iss: credentialIssuer, sub: credentialIssuer },
-      { iss: anchor, sub: credentialIssuer },
-      { iss: anchor, sub: anchor },
+      { iss: anchorId, sub: credentialIssuer },
+      { iss: anchorId, sub: anchorId },
     ],
     metadata: { matches: true, differences: [] },
   })
   expect(describeIssuerTrust(exchange?.issuerTrust ?? { status: 'invalid', reason: 'none', checkedAt: '' })).toBe(
-    `trusted via ${anchor}`,
+    `trusted via ${anchorId}`,
   )
 }
 
