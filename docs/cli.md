@@ -145,7 +145,7 @@ Offers are accepted by value or by reference, with the schemes `openid-credentia
 | `--redirect-uri <uri>`    | authorization code | OAuth `redirect_uri`, default `https://medusa-wallet.invalid/callback`                                                     |
 | `--client-id <id>`        | authorization code | OAuth `client_id`, default `medusa-wallet`                                                                                 |
 
-Without `--manual-login` or `--start`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` or `--start` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it.
+Without `--manual-login` or `--start`, medusa follows the authorization server's redirects itself and reads the code from the redirect to `redirect_uri`, which it never requests. That works when the server approves without a login, as capture-wallet's does; otherwise `receive` fails with `IssuanceError` and the server's answer, and `--manual-login` or `--start` is the way through. With the default `redirect_uri` the browser ends on an error page, because `.invalid` never resolves: copy the address from the address bar and paste it whole: its `state` must be the one medusa sent. A missing or different one is an `error` finding (`vci.authorization_response.state_missing`, `.state_mismatch`), refused with strict mode on for `issuance`, and always when the server supports no PKCE.
 
 ```sh
 task run -- receive "$OFFER" --manual-login
@@ -206,7 +206,7 @@ task run -- --wallet-provider https://wallet-provider.example/key-attestation/jw
 ```sh
 task run -- receive "$OFFER" --start          # stdout: { "authorizationUrl": "https://issuer.example/authorize?…" }
 # log in at authorizationUrl, copy the address the browser lands on
-task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&code=…'   # stdout: the credentials
+task run -- receive --complete 'https://medusa-wallet.invalid/callback?iss=…&code=…&state=…'   # stdout: the credentials
 ```
 
 ### Issuer trust
