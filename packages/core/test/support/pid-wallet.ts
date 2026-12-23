@@ -22,6 +22,7 @@ export function issuePids(issuer: FakeIssuer, testIssuer: TestIssuer): void {
         'pid-sd-jwt': {
           format: 'dc+sd-jwt',
           vct: PID_VCT,
+          scope: 'pid-sd-jwt',
           cryptographic_binding_methods_supported: ['jwk'],
           credential_signing_alg_values_supported: ['ES256'],
           proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
@@ -29,6 +30,7 @@ export function issuePids(issuer: FakeIssuer, testIssuer: TestIssuer): void {
         'pid-mdoc': {
           format: 'mso_mdoc',
           doctype: PID_DOCTYPE,
+          scope: 'pid-mdoc',
           cryptographic_binding_methods_supported: ['cose_key'],
           credential_signing_alg_values_supported: [-7],
           proof_types_supported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } },
