@@ -177,6 +177,8 @@ Changes apply when the user presses **Save**, at the end of the page, which stor
 
 **The proxy sees every request, including access tokens and the credentials you receive.** Use test data only, and a proxy you trust. Credentials and keys live in this browser's IndexedDB, in clear (see `docs/architecture.md`).
 
+**Deploying a version built on Credo 0.8 over one built on Credo 0.7.5** (v1.1.0 and earlier) upgrades each browser's wallet the next time it opens: its credentials and keys stay, but going back to the older version afterwards is not supported. The keys are non-extractable, so a browser wallet cannot be backed up: to go back, clear the site's data and have the credentials issued again.
+
 The proxy must let the `DPoP` header through its CORS preflight, or the token request fails in the browser with a "Request header field dpop is not allowed" error, and must expose `DPoP-Nonce` and `WWW-Authenticate`. The default, `https://it.proxy.credimi.io/`, runs [ghisa](https://github.com/ForkbombEu/ghisa) with the OpenID4VC headers (ForkbombEu/ghisa#4).
 
 ## Branding
