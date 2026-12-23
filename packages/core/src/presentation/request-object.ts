@@ -2,6 +2,7 @@ import { PresentationRequestError } from '../errors.js'
 import { decodeJws } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
 import { requestFinding } from './request.js'
+import { criticalHeaderFindings } from './tolerance.js'
 
 /**
  * The Request Object (RFC 9101) of a request by value or by reference, read by medusa as `@openid4vc/openid4vp` 0.11.0's
@@ -110,7 +111,7 @@ export function checkRequestObject(
   version: number,
   now = Date.now(),
 ): Finding[] {
-  const findings: Finding[] = []
+  const findings: Finding[] = criticalHeaderFindings(header)
   const seconds = Math.floor(now / 1000)
   if (typeof payload.exp === 'number' && seconds > payload.exp) {
     findings.push(

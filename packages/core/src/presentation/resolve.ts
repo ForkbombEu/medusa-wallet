@@ -16,8 +16,9 @@ import {
 import type { MedusaAgent } from '../agent.js'
 import { PresentationRequestError } from '../errors.js'
 import type { Finding } from '../findings.js'
-import { requestParameters } from './request-errors.js'
+import { requestParameters, requestUriParameters } from './request-errors.js'
 import { checkRequestObject, type RequestObject, readRequestObject } from './request-object.js'
+import { acceptedRequest, acceptedRequestUri, asSent, transactionDataAsSent } from './tolerance.js'
 import { signerCertificate } from './trust.js'
 import type { PresentationRequestSigner, VerifierClientIdPrefix, VerifierTrust } from './types.js'
 import { readableParameters, readableUri, responseTypeFindings } from './unsupported.js'
@@ -507,8 +508,16 @@ export async function resolveAuthorizationRequest(
   // Of a request by value or by reference, only the Request Object's response_type counts (RFC 9101 §5).
   const uriParameters = requestParameters(uri)
   const plain = !uriParameters.has('request') && !uriParameters.has('request_uri')
-  const parameters = client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: plain ? readableUri(uri) : uri })
-    .params as Record<string, unknown>
+  // Handed to the library without what it refuses the whole request for (`tolerance.ts`), read back as sent.
+  const read = (authorizationRequest: string | Record<string, unknown>) =>
+    client.parseOpenid4vpAuthorizationRequest({ authorizationRequest }).params as Record<string, unknown>
+  const outer = plain ? { uri: readableUri(uri), findings: [] } : acceptedRequestUri(uri)
+  const plainParameters = plain ? readableParameters(requestUriParameters(uri)) : {}
+  const plainAccepted = acceptedRequest(plainParameters)
+  const taken = plainAccepted.findings.length > 0 ? read(plainAccepted.request) : read(outer.uri)
+  const parameters = plain
+    ? asSent(taken, plainParameters, plainAccepted.request)
+    : { ...taken, ...(uriParameters.get('client_id') === '' && { client_id: '' }) }
   const requestObject =
     'request' in parameters || 'request_uri' in parameters
       ? await readRequestObject(agentContext.config.agentDependencies.fetch, parameters)
@@ -516,11 +525,18 @@ export async function resolveAuthorizationRequest(
   const responseType = requestObject ? requestObject.payload.response_type : uriParameters.get('response_type')
   const responseTypeFound = responseTypeFindings(responseType)
   found.push(...responseTypeFound)
-  const parsed = requestObject
-    ? (client.parseOpenid4vpAuthorizationRequest({ authorizationRequest: readableParameters(requestObject.payload) })
-        .params as Record<string, unknown>)
-    : parameters
-  const typed = parsed as Parameters<typeof validateOpenid4vpAuthorizationRequestPayload>[0]['params']
+  if (requestObject?.payload.client_id === '') {
+    const version = parseAuthorizationRequestVersion(requestObject.payload as never)
+    found.push(...checkRequestObject(requestObject, parameters, version))
+    throw refuse('The Request Object has an empty client_id')
+  }
+  const claims = readableParameters(requestObject?.payload ?? {})
+  const claimsAccepted = acceptedRequest(claims)
+  const acceptedFindings = [...outer.findings, ...plainAccepted.findings, ...claimsAccepted.findings]
+  found.push(...acceptedFindings)
+  const library = requestObject ? read(claimsAccepted.request) : taken
+  const parsed = requestObject ? asSent(library, claims, claimsAccepted.request) : parameters
+  const typed = library as Parameters<typeof validateOpenid4vpAuthorizationRequestPayload>[0]['params']
   if (isOpenid4vpAuthorizationRequestDcApi(typed) || isOpenid4vpAuthorizationRequestIae(typed)) {
     throw refuse(
       `medusa answers with response_mode direct_post or direct_post.jwt, not ${String(parsed.response_mode)}`,
@@ -533,7 +549,8 @@ export async function resolveAuthorizationRequest(
   found.push(...originFindings)
   validateOpenid4vpAuthorizationRequestPayload({
     params: withStandInClientId(typed),
-    walletVerificationOptions: typeof walletNonce === 'string' ? { expectedNonce: walletNonce } : {},
+    walletVerificationOptions:
+      typeof walletNonce === 'string' && walletNonce !== '' ? { expectedNonce: walletNonce } : {},
   })
   const version = parseAuthorizationRequestVersion(typed)
   // What the Request Object breaks, whoever signed it: reported, the request resolved under its own client_id.
@@ -552,7 +569,13 @@ export async function resolveAuthorizationRequest(
   found.push(...checked.findings)
   const check: VerifierCheck = {
     ...checked,
-    findings: [...responseTypeFound, ...requestObjectFindings, ...originFindings, ...checked.findings],
+    findings: [
+      ...responseTypeFound,
+      ...acceptedFindings,
+      ...requestObjectFindings,
+      ...originFindings,
+      ...checked.findings,
+    ],
   }
   const verifier = applyTrustedClientIds(
     authenticated(check),
@@ -561,8 +584,11 @@ export async function resolveAuthorizationRequest(
     trustOptions.trustedClientIds,
   )
 
-  const transactionData = parsed.transaction_data
-    ? parseTransactionData({ transactionData: parsed.transaction_data as string[] })
+  const sentTransactionData = parsed.transaction_data as unknown[] | undefined
+  const transactionData = library.transaction_data
+    ? parseTransactionData({ transactionData: library.transaction_data as string[] }).map((entry, index) =>
+        transactionDataAsSent(entry, sentTransactionData?.[index]),
+      )
     : undefined
   let dcqlResult: OpenId4VpResolvedAuthorizationRequest['dcql']
   let matchedTransactionData: OpenId4VpResolvedAuthorizationRequest['transactionData']
@@ -666,6 +692,38 @@ export async function withClientIdAsSent<T>(agent: MedusaAgent, clientId: string
     return await task()
   } finally {
     Reflect.deleteProperty(dcqlService, 'createPresentation')
+  }
+}
+
+/**
+ * Runs `task` (Credo's `acceptOpenId4VpAuthorizationRequest`, given a request with `transaction_data` the library takes)
+ * with each entry hashed as the verifier `sent` it (OpenID4VP 1.0 Appendix B.3.3.1). For the call only, an own property
+ * shadows the method of the holder service that hashes them.
+ */
+export async function withTransactionDataAsSent<T>(
+  agent: MedusaAgent,
+  sent: unknown,
+  task: () => Promise<T>,
+): Promise<T> {
+  const service = agent.dependencyManager.resolve(OpenId4VpHolderService) as unknown as {
+    extendCredentialsWithTransactionDataHashes(
+      credentials: unknown,
+      parsed: { encoded: string }[] | undefined,
+      chosen: unknown,
+    ): unknown
+  }
+  const extend = service.extendCredentialsWithTransactionDataHashes.bind(service)
+  const entries = Array.isArray(sent) ? sent : []
+  service.extendCredentialsWithTransactionDataHashes = (credentials, parsed, chosen) =>
+    extend(
+      credentials,
+      parsed?.map((entry, index) => ({ ...entry, encoded: String(entries[index] ?? entry.encoded) })),
+      chosen,
+    )
+  try {
+    return await task()
+  } finally {
+    Reflect.deleteProperty(service, 'extendCredentialsWithTransactionDataHashes')
   }
 }
 

@@ -359,6 +359,39 @@ describe('imported credentials', () => {
     expect(request.matches.pid).toEqual([])
   })
 
+  it.each(['pid-sd-jwt', 'pid-mdoc'] as const)(
+    'keeps a %s when the key store fails looking for its key, with a finding, strict or not',
+    async (configuration) => {
+      const holder = await open({ strict: { enabled: true, areas: ['issuance'] } })
+      const raw = await receivedThenDeleted(holder, configuration)
+      const failing = vi
+        .spyOn(Kms.KeyManagementApi.prototype, 'getPublicKey')
+        .mockRejectedValue(new Kms.KeyManagementError('the key store is busy'))
+
+      let credential: Credential
+      try {
+        credential = await holder.wallet.credentials.import(raw)
+      } finally {
+        failing.mockRestore()
+      }
+
+      expect(credential.verificationReport).toMatchObject({
+        keyHeld: false,
+        findings: [
+          {
+            code: 'issuance.credential.key_lookup_failed',
+            severity: 'warning',
+            message: expect.stringContaining('the key store is busy'),
+          },
+        ],
+      })
+      expect(await holder.wallet.credentials.list()).toEqual([credential])
+      // The key is not lost: importing the credential again finds it.
+      await holder.wallet.credentials.delete(credential.id)
+      expect(await holder.wallet.credentials.import(raw)).toMatchObject({ verification: 'verified' })
+    },
+  )
+
   it('refuses an SD-JWT VC Credo cannot decode, with what is wrong with it', async () => {
     const holder = await open()
 

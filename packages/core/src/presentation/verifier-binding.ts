@@ -64,7 +64,15 @@ export async function x509HashBinding(
   leaf: string,
   hash: Parameters<typeof calculateX509HashClientIdPrefixValue>[0]['hash'],
 ): Promise<Finding[]> {
-  const expected = await calculateX509HashClientIdPrefixValue({ x509Certificate: leaf, hash })
+  let certificate: Uint8Array
+  try {
+    // Read as leniently as the certificate itself: base64url is wrong in an x5c, but still says which one it is.
+    const base64 = leaf.replace(/-/g, '+').replace(/_/g, '/')
+    certificate = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
+  } catch {
+    return [mismatch(`the client id ${identifier} cannot be compared: the signing certificate is not base64`)]
+  }
+  const expected = await calculateX509HashClientIdPrefixValue({ x509Certificate: certificate, hash })
   if (expected === identifier) return []
   return [mismatch(`the client id ${identifier} is not the hash of the signing certificate, ${expected}`)]
 }

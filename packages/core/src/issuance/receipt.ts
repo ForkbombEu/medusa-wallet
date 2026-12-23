@@ -48,6 +48,17 @@ interface Failures {
   undecodable: Map<string, unknown>
   /** By base64url IssuerSigned: Credo's error and every check `@owf/mdoc` ran. */
   mdoc: Map<string, { error: unknown; assessments: VerificationAssessment[] }>
+  /** The credentials of a response of several types, by the record of its first type: those of each other type. */
+  others: Map<unknown, ReceivedCredential[]>
+  /** The types of each such response, in the order received. */
+  mixed: { name: 'vct' | 'doctype'; types: string[] }[]
+}
+
+/** What Credo makes of one credential response: the record, the configuration asked for and the `notification_id`. */
+export interface ReceivedCredential {
+  record: unknown
+  credentialConfiguration: unknown
+  notificationId?: string | undefined
 }
 
 /** The credential configuration the issuance asked for, as Credo has it: its `vct` or `doctype` is the type. */
@@ -89,6 +100,13 @@ export interface ReceiptSession {
    */
   check(record: SdJwtVcRecord | MdocRecord, requested?: RequestedType): Promise<Checked>
   /**
+   * `received`, with the credentials of every other type added after those of a response that mixes types: one record
+   * holds one type, so each type gets its own. They share the response's `notification_id`, which only the first keeps.
+   */
+  withEveryType<T extends ReceivedCredential>(received: readonly T[]): T[]
+  /** A finding for each credential response that mixes types, naming them. */
+  mixedTypes(): Finding[]
+  /**
    * What is wrong with the credentials Credo refused although medusa would have kept them, because it could not decode
    * them into a record (an SD-JWT VC with a Disclosure no digest references): reported with the issuance's failure.
    */
@@ -111,7 +129,7 @@ interface CredentialResponseHandler {
     agentContext: unknown,
     credentialResponse: unknown,
     options: CredentialResponseOptions,
-  ): Promise<{ credentialConfiguration: unknown }>
+  ): Promise<ReceivedCredential>
 }
 
 const compactOf = (sdJwtVc: string | SdJwtVc) => (typeof sdJwtVc === 'string' ? sdJwtVc : sdJwtVc.compact)
@@ -140,38 +158,59 @@ function credentialsOf(credentialResponse: unknown): unknown[] {
   return credentials.map((entry) => (isRecord(entry) && 'credential' in entry ? entry.credential : entry))
 }
 
+/** The credentials of a credential response of one type, and that type. */
+interface OfOneType {
+  type: unknown
+  credentialResponse: unknown
+}
+
 /**
- * The options that have Credo keep credentials of another `vct` or `doctype` than their configuration's, which Credo 0.8
- * refuses and medusa keeps, with a finding (`typeMismatch`): the type they do have, in place of the one asked for.
- * Undefined when nothing needs replacing: they are of the type asked for, cannot be decoded, or are of several types,
- * which one record cannot hold and Credo's refusal stands for.
+ * A credential response as one per `vct` or `doctype` of its credentials, in the order received: one record holds one
+ * type. A response of one type is given as it is; undefined when the format has no such type, or one of the
+ * credentials cannot be decoded, on which Credo fails too, with its own reason.
  */
-function acceptingReceivedType(
+function byType(
   agent: MedusaAgent,
   credentialResponse: unknown,
   { format, credentialConfiguration }: CredentialResponseOptions,
-): Partial<CredentialResponseOptions> | undefined {
-  const name = format === 'mso_mdoc' ? 'doctype' : 'vct'
+): OfOneType[] | undefined {
   // `vc+sd-jwt` without a `vct` is a W3C credential, not an SD-JWT VC.
   const typed = format === 'mso_mdoc' || format === 'dc+sd-jwt' || credentialConfiguration.vct !== undefined
   if (!typed) return undefined
-  let types: Set<unknown>
+  const groups = new Map<unknown, unknown[]>()
   try {
-    types = new Set(
-      credentialsOf(credentialResponse).map((credential) =>
-        name === 'doctype'
+    for (const credential of credentialsOf(credentialResponse)) {
+      const type =
+        format === 'mso_mdoc'
           ? Mdoc.fromBase64Url(String(credential)).docType
-          : agent.sdJwtVc.fromCompact(String(credential)).payload.vct,
-      ),
-    )
+          : agent.sdJwtVc.fromCompact(String(credential)).payload.vct
+      groups.set(type, [...(groups.get(type) ?? []), credential])
+    }
   } catch {
-    // Credo fails on it too, with its own reason.
     return undefined
   }
-  const [received] = types
-  if (types.size !== 1 || received === credentialConfiguration[name]) return undefined
+  if (groups.size === 0) return undefined
+  if (groups.size === 1) return [...groups.keys()].map((type) => ({ type, credentialResponse }))
+  const { credential: _credential, ...rest } = credentialResponse as Record<string, unknown>
+  return [...groups].map(([type, credentials]) => ({
+    type,
+    credentialResponse: { ...rest, credentials: credentials.map((credential) => ({ credential })) },
+  }))
+}
+
+/**
+ * The options that have Credo keep credentials of `type`, their own `vct` or `doctype`, when it is not their
+ * configuration's, which Credo 0.8 refuses and medusa keeps, with a finding (`typeMismatch`): the type they do have, in
+ * place of the one asked for.
+ */
+function acceptingType(
+  type: unknown,
+  { format, credentialConfiguration }: CredentialResponseOptions,
+): Partial<CredentialResponseOptions> {
+  const name = format === 'mso_mdoc' ? 'doctype' : 'vct'
+  if (type === credentialConfiguration[name]) return {}
   return {
-    credentialConfiguration: { ...credentialConfiguration, [name]: received },
+    credentialConfiguration: { ...credentialConfiguration, [name]: type },
     // Without a `vct` in the configuration, Credo takes `vc+sd-jwt` for the W3C format; the two are read the same.
     ...(name === 'vct' && { format: 'dc+sd-jwt' }),
   }
@@ -222,7 +261,8 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
   const handle = holder.handleCredentialResponse.bind(holder)
   holder.handleCredentialResponse = async (agentContext, credentialResponse, options) => {
     const mapping = options.jwkThumbprintKmsKeyIdMapping
-    if (!active || !mapping) return handle(agentContext, credentialResponse, options)
+    const failures = active
+    if (!failures || !mapping) return handle(agentContext, credentialResponse, options)
     // A thumbprint the wallet sent no proof for gets a key id that names no key, instead of Credo's refusal.
     const held = new Proxy(mapping, {
       get(target, thumbprint) {
@@ -230,17 +270,40 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
         return keyId !== undefined || typeof thumbprint !== 'string' ? keyId : UNHELD_KEY_ID
       },
     })
-    const handled = await handle(agentContext, credentialResponse, {
-      ...options,
-      ...acceptingReceivedType(agent, credentialResponse, options),
-      jwkThumbprintKmsKeyIdMapping: held,
+    const given = { ...options, jwkThumbprintKmsKeyIdMapping: held }
+    // The configuration asked for goes back out, which `check` compares the credential's type with.
+    const asAsked = (handled: ReceivedCredential) => ({
+      ...handled,
+      credentialConfiguration: options.credentialConfiguration,
     })
-    // The configuration asked for, which `check` compares the credential's type with.
-    return { ...handled, credentialConfiguration: options.credentialConfiguration }
+    const types = byType(agent, credentialResponse, options)
+    if (!types) return asAsked(await handle(agentContext, credentialResponse, given))
+    const handled: ReceivedCredential[] = []
+    for (const { type, credentialResponse: ofType } of types) {
+      handled.push(asAsked(await handle(agentContext, ofType, { ...given, ...acceptingType(type, options) })))
+    }
+    const [first, ...others] = handled as [ReceivedCredential, ...ReceivedCredential[]]
+    if (others.length > 0) {
+      failures.others.set(
+        first.record,
+        others.map((other) => ({ ...other, notificationId: undefined })),
+      )
+      failures.mixed.push({
+        name: options.format === 'mso_mdoc' ? 'doctype' : 'vct',
+        types: types.map(({ type }) => JSON.stringify(type) ?? 'none'),
+      })
+    }
+    return first
   }
 
   const session = (): ReceiptSession => {
-    const failures: Failures = { sdJwtVc: new Map(), undecodable: new Map(), mdoc: new Map() }
+    const failures: Failures = {
+      sdJwtVc: new Map(),
+      undecodable: new Map(),
+      mdoc: new Map(),
+      others: new Map(),
+      mixed: [],
+    }
     return {
       async during(task) {
         active = failures
@@ -273,6 +336,21 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
         return { keyHeld, findings }
       },
 
+      withEveryType<T extends ReceivedCredential>(received: readonly T[]) {
+        return received.flatMap((entry) => [entry, ...((failures.others.get(entry.record) ?? []) as T[])])
+      },
+
+      mixedTypes() {
+        return failures.mixed.map(({ name, types }) =>
+          credentialFinding(
+            'types_mixed',
+            `one credential response holds credentials of several types (\`${name}\` ${types.join(', ')}), not of the one configuration requested: medusa stores one credential for each type`,
+            'OpenID4VCI 1.0 §8',
+            'warning',
+          ),
+        )
+      },
+
       async unstorable() {
         const findings: Finding[] = []
         for (const [compact, error] of failures.undecodable)
@@ -286,7 +364,7 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
     session,
 
     async verifyImported(record) {
-      await bindToHeldKey(agent, record)
+      const lookupFailure = await bindToHeldKey(agent, record)
       const checking = session()
       let thrown: unknown
       await checking.during(async () => {
@@ -311,7 +389,10 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
         throw error
       }
       const { keyHeld, findings } = await checking.check(record)
-      return { keyHeld, findings: withoutStep(findings) }
+      if (lookupFailure === undefined) return { keyHeld, findings: withoutStep(findings) }
+      // Nothing says the wallet does not hold the key: the finding says medusa could not tell.
+      const known = findings.filter(({ code }) => code !== KEY_NOT_HELD)
+      return { keyHeld, findings: withoutStep([...known, keyLookupFailed(lookupFailure)]) }
     },
 
     async undecodable(compact, error) {
@@ -325,9 +406,11 @@ const withoutStep = (findings: Finding[]): Finding[] => findings.map(({ step: _s
 /**
  * Binds every instance of an imported credential to the wallet's key it is bound to (`cnf.jwk`, the mdoc device key),
  * or to `UNHELD_KEY_ID` when the wallet does not hold it, so presentation finds the key or excludes the credential.
- * A credential bound to no key (an SD-JWT VC without `cnf`) is left as it is.
+ * A credential bound to no key (an SD-JWT VC without `cnf`) is left as it is. An error of the key store is given back,
+ * not thrown, and the instance bound to `UNHELD_KEY_ID`: it must not cost the user the credential.
  */
-async function bindToHeldKey(agent: MedusaAgent, record: SdJwtVcRecord | MdocRecord): Promise<void> {
+async function bindToHeldKey(agent: MedusaAgent, record: SdJwtVcRecord | MdocRecord): Promise<Error | undefined> {
+  let failure: Error | undefined
   for (const instance of record.credentialInstances) {
     let key: Kms.PublicJwk | undefined
     if ('compactSdJwtVc' in instance) {
@@ -338,8 +421,14 @@ async function bindToHeldKey(agent: MedusaAgent, record: SdJwtVcRecord | MdocRec
     } else {
       key = Mdoc.fromBase64Url(instance.issuerSignedBase64Url).deviceKey
     }
-    instance.kmsKeyId = (key && (await heldKeyId(agent, key))) ?? UNHELD_KEY_ID
+    try {
+      instance.kmsKeyId = (key && (await heldKeyId(agent, key))) ?? UNHELD_KEY_ID
+    } catch (error) {
+      failure ??= error instanceof Error ? error : new Error(String(error))
+      instance.kmsKeyId = UNHELD_KEY_ID
+    }
   }
+  return failure
 }
 
 /**
@@ -443,6 +532,17 @@ function mdocFindings({ error, assessments }: { error: unknown; assessments: Ver
   if (findings.some((finding) => finding.severity === 'error')) return findings
   return [...findings, credentialFinding('invalid', `the mdoc does not verify: ${errorMessage(error)}`, ISO_18013_5)]
 }
+
+const KEY_NOT_HELD = 'issuance.credential.key_not_held'
+
+/** medusa's own failure, so a `warning`: the credential is kept, and importing it again after deleting it looks again. */
+const keyLookupFailed = (error: Error): Finding =>
+  credentialFinding(
+    'key_lookup_failed',
+    `the key store failed when medusa looked for the key the credential is bound to, so it is stored as one the wallet cannot present with holder binding; delete it and import it again to retry: ${error.message}`,
+    undefined,
+    'warning',
+  )
 
 function keyNotHeld(key: Kms.PublicJwk | undefined): Finding {
   let thumbprint: string | undefined
