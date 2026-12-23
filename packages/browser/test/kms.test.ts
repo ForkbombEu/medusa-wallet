@@ -40,8 +40,10 @@ describe('WebCrypto key management service', () => {
   it('signs ES256 and verifies by key id and by public JWK', async () => {
     const { keyId, publicJwk } = await kms.createKey(context, { type: P256 })
 
-    const { signature } = await kms.sign(context, { keyId, algorithm: 'ES256', data })
+    const signed = await kms.sign(context, { keyId, algorithm: 'ES256', data, expectedPublicJwk: publicJwk })
+    const { signature } = signed
 
+    expect(signed.publicJwk).toEqual(publicJwk)
     expect(signature).toHaveLength(64)
     expect(await kms.verify(context, { key: { keyId }, algorithm: 'ES256', data, signature })).toEqual({
       verified: true,
@@ -58,7 +60,12 @@ describe('WebCrypto key management service', () => {
   it('does not verify with another key', async () => {
     const signer = await kms.createKey(context, { type: P256 })
     const other = await kms.createKey(context, { type: P256 })
-    const { signature } = await kms.sign(context, { keyId: signer.keyId, algorithm: 'ES256', data })
+    const { signature } = await kms.sign(context, {
+      keyId: signer.keyId,
+      algorithm: 'ES256',
+      data,
+      expectedPublicJwk: null,
+    })
 
     expect(await kms.verify(context, { key: { keyId: other.keyId }, algorithm: 'ES256', data, signature })).toEqual({
       verified: false,
@@ -71,18 +78,25 @@ describe('WebCrypto key management service', () => {
 
     const reopened = new WalletDatabase(factory, 'kms-test')
     const again = new WebCryptoKeyManagementService(reopened)
-    const { signature } = await again.sign(context, { keyId, algorithm: 'ES256', data })
+    const { signature } = await again.sign(context, { keyId, algorithm: 'ES256', data, expectedPublicJwk: null })
     expect(await kms.verify(context, { key: { publicJwk }, algorithm: 'ES256', data, signature })).toMatchObject({
       verified: true,
     })
 
     const store = (await reopened.open()).transaction(KEYS, 'readonly').objectStore(KEYS)
-    const stored = (await request(store.get(keyId))) as { privateKey: CryptoKey; agreementKey: CryptoKey }
-    for (const handle of [stored.privateKey, stored.agreementKey]) {
-      expect(handle.extractable).toBe(false)
-      await expect(crypto.subtle.exportKey('jwk', handle)).rejects.toThrow()
-    }
-    expect(stored.agreementKey.algorithm).toMatchObject({ name: 'ECDH' })
+    const stored = (await request(store.get(keyId))) as { privateKey: CryptoKey }
+    expect(Object.keys(stored).sort()).toEqual(['keyId', 'privateKey', 'publicJwk', 'publicKey'])
+    expect(stored.privateKey.extractable).toBe(false)
+    await expect(crypto.subtle.exportKey('jwk', stored.privateKey)).rejects.toThrow()
+  })
+
+  it('refuses to sign with a key that is not the one expected', async () => {
+    const { keyId } = await kms.createKey(context, { type: P256 })
+    const other = await kms.createKey(context, { type: P256 })
+
+    await expect(
+      kms.sign(context, { keyId, algorithm: 'ES256', data, expectedPublicJwk: other.publicJwk }),
+    ).rejects.toBeInstanceOf(Kms.KeyManagementError)
   })
 
   it('deletes a key, and refuses to sign or verify with a missing one', async () => {
@@ -91,9 +105,9 @@ describe('WebCrypto key management service', () => {
     expect(await kms.deleteKey(context, { keyId })).toBe(true)
     expect(await kms.deleteKey(context, { keyId })).toBe(false)
     expect(await kms.getPublicKey(context, keyId)).toBeNull()
-    await expect(kms.sign(context, { keyId, algorithm: 'ES256', data })).rejects.toBeInstanceOf(
-      Kms.KeyManagementKeyNotFoundError,
-    )
+    await expect(
+      kms.sign(context, { keyId, algorithm: 'ES256', data, expectedPublicJwk: null }),
+    ).rejects.toBeInstanceOf(Kms.KeyManagementKeyNotFoundError)
     await expect(
       kms.verify(context, { key: { keyId }, algorithm: 'ES256', data, signature: new Uint8Array(64) }),
     ).rejects.toBeInstanceOf(Kms.KeyManagementKeyNotFoundError)
@@ -169,21 +183,24 @@ describe('WebCrypto key management service', () => {
     const ecdh = { name: 'ECDH', namedCurve: 'P-256' } as const
     const recipient = await crypto.subtle.generateKey(ecdh, true, ['deriveBits'])
     const externalPublicJwk = (await crypto.subtle.exportKey('jwk', recipient.publicKey)) as never
-    const ephemeral = await kms.createKey(context, { type: P256 })
     const apu = new TextEncoder().encode('medusa')
     const apv = new TextEncoder().encode('nonce')
-    const aad = new TextEncoder().encode('protected header')
+    // As Credo's JWE service has it: the protected header authenticated, which carries the ephemeral key.
+    const aad = ({ ephemeralPublicJwk }: Kms.KmsEncryptAadContext) =>
+      new TextEncoder().encode(JSON.stringify({ epk: ephemeralPublicJwk }))
     const plaintext = new TextEncoder().encode('{"vp_token":{}}')
 
-    const { encrypted, tag, iv } = await kms.encrypt(context, {
-      key: { keyAgreement: { keyId: ephemeral.keyId, algorithm: 'ECDH-ES', externalPublicJwk, apu, apv } },
+    const { encrypted, tag, iv, ephemeralPublicJwk } = await kms.encrypt(context, {
+      key: { keyAgreement: { algorithm: 'ECDH-ES', externalPublicJwk, apu, apv } },
       encryption: { algorithm: enc, aad },
       data: plaintext,
     })
 
     expect(iv).toHaveLength(12)
     expect(tag).toHaveLength(16)
-    const sender = await crypto.subtle.importKey('jwk', ephemeral.publicJwk as unknown as JsonWebKey, ecdh, false, [])
+    expect(Object.keys(ephemeralPublicJwk ?? {}).sort()).toEqual(['crv', 'kty', 'x', 'y'])
+    const epk = ephemeralPublicJwk as Kms.KmsJwkPublicEc
+    const sender = await crypto.subtle.importKey('jwk', { ...P256, x: epk.x, y: epk.y }, ecdh, false, [])
     const z = new Uint8Array(
       await crypto.subtle.deriveBits({ name: 'ECDH', public: sender }, recipient.privateKey, 256),
     )
@@ -191,14 +208,14 @@ describe('WebCrypto key management service', () => {
       'decrypt',
     ])
     const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: new Uint8Array(iv ?? []), additionalData: aad },
+      { name: 'AES-GCM', iv: new Uint8Array(iv ?? []), additionalData: aad({ ephemeralPublicJwk: epk }) },
       cek,
       new Uint8Array([...encrypted, ...(tag ?? [])]),
     )
     expect(new Uint8Array(decrypted)).toEqual(plaintext)
   })
 
-  it('refuses to encrypt without ECDH-ES to a P-256 key, with AES-GCM, from a key it holds', async () => {
+  it('refuses to encrypt without ECDH-ES to a P-256 key, with AES-GCM', async () => {
     const { keyId } = await kms.createKey(context, { type: P256 })
     const externalPublicJwk = {
       ...P256,
@@ -211,19 +228,21 @@ describe('WebCrypto key management service', () => {
     await expect(encrypt({ key: { keyId } })).rejects.toBeInstanceOf(Kms.KeyManagementAlgorithmNotSupportedError)
     await expect(
       encrypt({
-        key: { keyAgreement: { keyId, algorithm: 'ECDH-ES', externalPublicJwk } },
+        key: { keyAgreement: { algorithm: 'ECDH-ES', externalPublicJwk } },
         encryption: { algorithm: 'A192GCM' },
       }),
     ).rejects.toBeInstanceOf(Kms.KeyManagementAlgorithmNotSupportedError)
     await expect(
-      encrypt({ key: { keyAgreement: { keyId: 'unknown', algorithm: 'ECDH-ES', externalPublicJwk } } }),
-    ).rejects.toBeInstanceOf(Kms.KeyManagementKeyNotFoundError)
+      encrypt({ key: { keyAgreement: { algorithm: 'ECDH-ES', externalPublicJwk: { ...P256, crv: 'P-384' } } } }),
+    ).rejects.toBeInstanceOf(Kms.KeyManagementAlgorithmNotSupportedError)
   })
 
   it('throws Credo unsupported errors for unsupported operations', async () => {
     const unsupported = Kms.KeyManagementAlgorithmNotSupportedError
     await expect(kms.createKey(context, { type: { kty: 'EC', crv: 'P-384' } })).rejects.toBeInstanceOf(unsupported)
-    await expect(kms.sign(context, { keyId: 'x', algorithm: 'ES384', data })).rejects.toBeInstanceOf(unsupported)
+    await expect(
+      kms.sign(context, { keyId: 'x', algorithm: 'ES384', data, expectedPublicJwk: null }),
+    ).rejects.toBeInstanceOf(unsupported)
     expect(() => kms.importKey()).toThrow(unsupported)
     expect(() => kms.decrypt()).toThrow(unsupported)
   })

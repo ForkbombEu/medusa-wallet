@@ -4,6 +4,7 @@ import {
   Mdoc,
   type MdocRecord,
   MdocService,
+  type SdJwtVc,
   SdJwtVcRecord,
   SdJwtVcService,
   TypedArrayEncoder,
@@ -61,8 +62,9 @@ export interface Checked {
 /**
  * Credo refuses a received credential whose verification fails, or that is bound to a key the wallet did not prove
  * possession of, and stores nothing. medusa keeps it instead (STANDARDS.md, Received credentials): during a session's
- * `during`, the agent's SD-JWT VC and mdoc verification report a failure as a success, remembering it, and a holder
- * key the wallet does not hold gets `UNHELD_KEY_ID`. The session's `check` then tells, per received record, what
+ * `during`, the agent's SD-JWT VC and mdoc verification report a failure as a success, remembering it, a credential of
+ * another type than asked for is handed over as asked for, and a holder key the wallet does not hold gets
+ * `UNHELD_KEY_ID`. The session's `check` then tells, per received record, what
  * failed. One `during` at a time, as the wallet's other fetch layers. `verifyImported` runs the same checks on a
  * credential `credentials.import` is about to store.
  */
@@ -93,16 +95,86 @@ export interface ReceiptSession {
   unstorable(): Promise<Finding[]>
 }
 
+interface CredentialResponseOptions {
+  format: string
+  credentialConfiguration: Record<string, unknown>
+  /** The keys the wallet proved possession of, by JWK thumbprint: a KMS key id, or the id with its backend. */
+  jwkThumbprintKmsKeyIdMapping?: Record<string, string | { kmsKeyId: string; kmsBackend: string }>
+}
+
 /**
- * The method of Credo 0.7.5's OpenID4VCI holder that verifies and binds each credential of a credential response,
- * private in its types: its `jwkThumbprintKmsKeyIdMapping` names the keys the wallet proved possession of.
+ * The method of Credo 0.8.0-alpha's OpenID4VCI holder that verifies and binds each credential of a credential response,
+ * private in its types. It gives back the `credentialConfiguration` it was given.
  */
 interface CredentialResponseHandler {
   handleCredentialResponse(
     agentContext: unknown,
     credentialResponse: unknown,
-    options: { jwkThumbprintKmsKeyIdMapping?: Record<string, string> },
-  ): Promise<unknown>
+    options: CredentialResponseOptions,
+  ): Promise<{ credentialConfiguration: unknown }>
+}
+
+const compactOf = (sdJwtVc: string | SdJwtVc) => (typeof sdJwtVc === 'string' ? sdJwtVc : sdJwtVc.compact)
+
+/**
+ * Why the `iss` of an SD-JWT VC does not fit the `x5c` leaf certificate it is signed with; undefined when it does, or
+ * the credential has no `iss`, or no `x5c`. Credo 0.7.5 refused such a credential when it verified it; 0.8 dropped the
+ * check, and medusa keeps reporting it.
+ */
+function issuerMismatch({ issuer }: SdJwtVc, allowInsecureHttp: boolean): string | undefined {
+  if (issuer.method !== 'x5c' || !issuer.issuer) return undefined
+  const iss = issuer.issuer
+  if (!iss.startsWith('https://') && !(iss.startsWith('http://') && allowInsecureHttp)) {
+    return 'The X509 certificate issuer must be a HTTPS URI.'
+  }
+  const leaf = X509Certificate.fromEncodedCertificate(issuer.x5c[0] as string)
+  const host = URL.canParse(iss) ? new URL(iss).hostname : undefined
+  if (leaf.sanUriNames.includes(iss) || (host !== undefined && leaf.sanDnsNames.includes(host))) return undefined
+  return "The 'iss' claim in the payload does not match a 'SAN-URI' name and the domain extracted from the HTTPS URI does not match a 'SAN-DNS' name in the x5c certificate. Either remove the 'iss' claim or make it match with at least one SAN-URI or DNS-URI entry"
+}
+
+/** The credentials of a credential response, as Credo reads them. */
+function credentialsOf(credentialResponse: unknown): unknown[] {
+  const { credentials, credential } = credentialResponse as { credentials?: unknown; credential?: unknown }
+  if (!Array.isArray(credentials)) return credential === undefined ? [] : [credential]
+  return credentials.map((entry) => (isRecord(entry) && 'credential' in entry ? entry.credential : entry))
+}
+
+/**
+ * The options that have Credo keep credentials of another `vct` or `doctype` than their configuration's, which Credo 0.8
+ * refuses and medusa keeps, with a finding (`typeMismatch`): the type they do have, in place of the one asked for.
+ * Undefined when nothing needs replacing: they are of the type asked for, cannot be decoded, or are of several types,
+ * which one record cannot hold and Credo's refusal stands for.
+ */
+function acceptingReceivedType(
+  agent: MedusaAgent,
+  credentialResponse: unknown,
+  { format, credentialConfiguration }: CredentialResponseOptions,
+): Partial<CredentialResponseOptions> | undefined {
+  const name = format === 'mso_mdoc' ? 'doctype' : 'vct'
+  // `vc+sd-jwt` without a `vct` is a W3C credential, not an SD-JWT VC.
+  const typed = format === 'mso_mdoc' || format === 'dc+sd-jwt' || credentialConfiguration.vct !== undefined
+  if (!typed) return undefined
+  let types: Set<unknown>
+  try {
+    types = new Set(
+      credentialsOf(credentialResponse).map((credential) =>
+        name === 'doctype'
+          ? Mdoc.fromBase64Url(String(credential)).docType
+          : agent.sdJwtVc.fromCompact(String(credential)).payload.vct,
+      ),
+    )
+  } catch {
+    // Credo fails on it too, with its own reason.
+    return undefined
+  }
+  const [received] = types
+  if (types.size !== 1 || received === credentialConfiguration[name]) return undefined
+  return {
+    credentialConfiguration: { ...credentialConfiguration, [name]: received },
+    // Without a `vct` in the configuration, Credo takes `vc+sd-jwt` for the W3C format; the two are read the same.
+    ...(name === 'vct' && { format: 'dc+sd-jwt' }),
+  }
 }
 
 export function createReceiptVerification(agent: MedusaAgent): ReceiptVerification {
@@ -111,21 +183,27 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
   const sdJwtVcService = agent.dependencyManager.resolve(SdJwtVcService)
   const verifySdJwtVc = sdJwtVcService.verify.bind(sdJwtVcService)
   sdJwtVcService.verify = (async (agentContext, options) => {
+    const compact = compactOf(options.sdJwtVc)
     let result: Awaited<ReturnType<typeof verifySdJwtVc>>
     try {
       result = await verifySdJwtVc(agentContext, options)
     } catch (error) {
-      // Credo 0.7.5 throws, rather than answer invalid, for a Disclosure no digest references.
-      active?.undecodable.set(options.compactSdJwtVc, error)
+      // Credo may throw, rather than answer invalid, for one it cannot decode.
+      active?.undecodable.set(compact, error)
       throw error
     }
-    if (!active || result.isValid) return result
-    // Without a decoded credential there is nothing to keep: Credo's refusal stands, and what is wrong is reported.
-    if (!result.sdJwtVc) {
-      active.undecodable.set(options.compactSdJwtVc, result.error)
+    if (!active) return result
+    if (result.isValid) {
+      const mismatch = issuerMismatch(result.sdJwtVc, agent.config.allowInsecureHttpUrls)
+      if (mismatch !== undefined) active.sdJwtVc.set(compact, new Error(mismatch))
       return result
     }
-    active.sdJwtVc.set(options.compactSdJwtVc, result.error)
+    // Without a decoded credential there is nothing to keep: Credo's refusal stands, and what is wrong is reported.
+    if (!result.sdJwtVc) {
+      active.undecodable.set(compact, result.error)
+      return result
+    }
+    active.sdJwtVc.set(compact, result.error)
     return { isValid: true, sdJwtVc: result.sdJwtVc }
   }) as SdJwtVcService['verify']
 
@@ -152,7 +230,13 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
         return keyId !== undefined || typeof thumbprint !== 'string' ? keyId : UNHELD_KEY_ID
       },
     })
-    return handle(agentContext, credentialResponse, { ...options, jwkThumbprintKmsKeyIdMapping: held })
+    const handled = await handle(agentContext, credentialResponse, {
+      ...options,
+      ...acceptingReceivedType(agent, credentialResponse, options),
+      jwkThumbprintKmsKeyIdMapping: held,
+    })
+    // The configuration asked for, which `check` compares the credential's type with.
+    return { ...handled, credentialConfiguration: options.credentialConfiguration }
   }
 
   const session = (): ReceiptSession => {
@@ -209,7 +293,7 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
         if (record instanceof SdJwtVcRecord) {
           try {
             // No `vct` type metadata is fetched: an import sends nothing to anyone.
-            await agent.sdJwtVc.verify({ compactSdJwtVc: record.firstCredential.compact, fetchTypeMetadata: false })
+            await agent.sdJwtVc.verify({ sdJwtVc: record.firstCredential.compact, fetchTypeMetadata: false })
           } catch (cause) {
             thrown = cause
           }

@@ -98,7 +98,7 @@ export function withAuthorizationDetails(
  * - `authorization_details`: adds the parameter to the form body of a POST to one of `endpoints` (PAR, token);
  * - `credential_identifier`: replaces `credential_configuration_id` with it in a credential request;
  * - `issuer_state`: adds the offer's `issuer_state` to the form body of a POST to one of `endpoints` (interactive
- *   authorization) that has none: `@openid4vc/openid4vci` 0.6.0 sends it with PAR but leaves it out there.
+ *   authorization) that has none: `@openid4vc/openid4vci` 0.11.0 sends it with PAR but leaves it out there.
  */
 export type RequestRewrite =
   | {

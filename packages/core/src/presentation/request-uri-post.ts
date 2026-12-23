@@ -8,7 +8,7 @@ import { requestFinding } from './request.js'
 import { joseHeader, jwtPayload, requestParameters } from './request-errors.js'
 
 /*
- * OpenID4VP 1.0 §5.10 `request_uri_method=post`, done by medusa itself: Credo 0.7.5 POSTs an empty body. medusa POSTs
+ * OpenID4VP 1.0 §5.10 `request_uri_method=post`, done by medusa itself: Credo 0.8.0-alpha POSTs an empty body. medusa POSTs
  * `wallet_metadata` and a fresh `wallet_nonce` as a form, offers an ephemeral key to encrypt the Request Object to,
  * decrypts it when it comes as a JWE, checks the nonce came back and the client ids agree, and hands the Request
  * Object by value to `resolve.ts`. What it finds are findings of area `presentation`, step `request`: reported, never a reason

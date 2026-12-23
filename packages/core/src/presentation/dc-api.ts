@@ -53,7 +53,7 @@ import { checkX509Chain } from './verifier-x509.js'
  * register as a Digital Credentials API wallet, so medusa never answers one: it takes the request a verifier passed to
  * `navigator.credentials.get` and the origin the browser would report, checks and matches it as it would any request,
  * builds the response the wallet would hand back (`dc_api`, or `dc_api.jwt` encrypted to the verifier's key), bound
- * to the origin, and returns it for inspection. Nothing is sent. Credo 0.7.5 resolves and presents DC API requests
+ * to the origin, and returns it for inspection. Nothing is sent. Credo 0.8.0-alpha resolves and presents DC API requests
  * (`origin`); core adds the parsing of what the page passed, the checks Credo leaves out, and the log.
  */
 
@@ -468,7 +468,7 @@ export function createDcApiInspector(
   }
 
   /**
-   * A signed request Credo 0.7.5 cannot take as such: one under client id prefix `openid_federation` (its callbacks
+   * A signed request Credo 0.8.0-alpha cannot take as such: one under client id prefix `openid_federation` (its callbacks
    * refuse the `federation` signer, and `@openid4vc/openid4vp` refuses a Request Object without `kid` before them), or
    * one with a `response_type` other than `vp_token`. medusa checks its verifier as for a request to a `response_uri`
    * (`checkVerifier`), then hands Credo its parameters as an unsigned request's, for `openid_federation` with the

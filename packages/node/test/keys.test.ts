@@ -54,7 +54,7 @@ describe('SQLite key storage', () => {
     it('creates a P-256 key that signs ES256 and survives a reopen', async () => {
       const { keyId, publicJwk } = await kms().createKey(context, { type: { kty: 'EC', crv: 'P-256' } })
       const data = new TextEncoder().encode('to be signed')
-      const { signature } = await kms().sign(context, { keyId, algorithm: 'ES256', data })
+      const { signature } = await kms().sign(context, { keyId, algorithm: 'ES256', data, expectedPublicJwk: publicJwk })
       database.close()
 
       const reopened = new NodeKeyManagementService(new SqliteKeyStorage(new WalletDatabase(join(dir, 'wallet.db'))))
@@ -71,14 +71,12 @@ describe('SQLite key storage', () => {
     it('decrypts an ECDH-ES A256GCM message sent to a stored P-256 key', async () => {
       const { keyId, publicJwk } = await kms().createKey(context, { type: { kty: 'EC', crv: 'P-256' } })
       const sender = new NodeKeyManagementService(new NodeInMemoryKeyManagementStorage())
-      const ephemeral = await sender.createKey(context, { type: { kty: 'EC', crv: 'P-256' } })
       const data = new TextEncoder().encode('to the wallet')
 
       const sealed = await sender.encrypt(context, {
         key: {
           keyAgreement: {
             algorithm: 'ECDH-ES',
-            keyId: ephemeral.keyId,
             externalPublicJwk: publicJwk,
           },
         },
@@ -90,7 +88,7 @@ describe('SQLite key storage', () => {
           keyAgreement: {
             algorithm: 'ECDH-ES',
             keyId,
-            externalPublicJwk: ephemeral.publicJwk as Kms.KmsJwkPublicEc,
+            ephemeralPublicJwk: sealed.ephemeralPublicJwk as Kms.KmsJwkPublicEc,
           },
         },
         decryption: { algorithm: 'A256GCM', iv: sealed.iv as Uint8Array, tag: sealed.tag as Uint8Array },

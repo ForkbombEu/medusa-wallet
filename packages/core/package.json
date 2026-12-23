@@ -16,19 +16,19 @@
     "dist"
   ],
   "dependencies": {
-    "@credo-ts/core": "0.7.5",
-    "@credo-ts/openid4vc": "0.7.5",
-    "@openid4vc/openid4vp": "0.6.0",
-    "@owf/mdoc": "0.8.2",
-    "@sd-jwt/core": "0.21.1"
+    "@credo-ts/core": "0.8.0-alpha-20261222162551",
+    "@credo-ts/openid4vc": "0.8.0-alpha-20261222162551",
+    "@openid4vc/openid4vp": "0.11.0",
+    "@owf/mdoc": "0.9.3",
+    "@sd-jwt/core": "0.24.3"
   },
   "devDependencies": {
-    "@credo-ts/askar": "0.7.5",
-    "@credo-ts/node": "0.7.5",
+    "@askar-ts/nodejs": "0.8.0",
+    "@credo-ts/askar": "0.8.0-alpha-20261222162551",
+    "@credo-ts/node": "0.8.0-alpha-20261222162551",
     "@medusa-wallet/browser": "workspace:*",
     "@medusa-wallet/config": "workspace:*",
     "@medusa-wallet/node": "workspace:*",
-    "@openwallet-foundation/askar-nodejs": "0.6.1",
     "fake-indexeddb": "6.2.5"
   }
 }
