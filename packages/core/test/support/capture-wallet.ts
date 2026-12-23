@@ -5,6 +5,7 @@ import {
   flowsFor,
   unsupportedReason,
 } from './issuer-matrix.js'
+import { retryUpstream } from './upstream.js'
 
 /** Minimal client for capture-wallet's session API, used by e2e tests to create flows and read evidence. */
 export const captureWalletUrl = process.env.CAPTURE_WALLET_URL?.replace(/\/$/, '')
@@ -75,13 +76,18 @@ async function json<T>(response: Response): Promise<T> {
   return (await response.json()) as T
 }
 
+/** A GET is safe to repeat, so an upstream failure is retried here, wherever it happens: a test, a hook or collection. */
+async function getJson<T>(url: string): Promise<T> {
+  return retryUpstream(`GET ${url}`, async () => json<T>(await fetch(url)))
+}
+
 /**
  * The entities the built-in trust anchor has Subordinate Statements about, from its `federation_list_endpoint`: the
  * oracle for which capture-wallet issuers medusa should report trusted. An issuer can name the anchor in its
  * `authority_hints` without being listed.
  */
 export async function listFederationMembers(anchor: string): Promise<string[]> {
-  return json<string[]>(await fetch(`${anchor}/federation_list`))
+  return getJson<string[]>(`${anchor}/federation_list`)
 }
 
 /** capture-wallet's browser page for an issuance session: what the issuer saw, live. */
@@ -104,7 +110,7 @@ export async function createIssuanceSession(options: IssuanceSessionOptions): Pr
 }
 
 export async function getSession(sessionId: string): Promise<IssuanceSession> {
-  return json(await fetch(`${baseUrl()}/sessions/${sessionId}`))
+  return getJson(`${baseUrl()}/sessions/${sessionId}`)
 }
 
 /**
@@ -122,7 +128,7 @@ export async function revokeSession(sessionId: string): Promise<void> {
 }
 
 export async function getSessionEvents(sessionId: string): Promise<CaptureEvent[]> {
-  return json(await fetch(`${baseUrl()}/sessions/${sessionId}/events`))
+  return getJson(`${baseUrl()}/sessions/${sessionId}/events`)
 }
 
 /** An HTTP request capture-wallet received during a session, as `GET /sessions/<id>/requests` lists it. */
@@ -136,8 +142,7 @@ export interface CaptureRequest {
 }
 
 export async function getSessionRequests(sessionId: string): Promise<CaptureRequest[]> {
-  return (await json<{ requests: CaptureRequest[] }>(await fetch(`${baseUrl()}/sessions/${sessionId}/requests`)))
-    .requests
+  return (await getJson<{ requests: CaptureRequest[] }>(`${baseUrl()}/sessions/${sessionId}/requests`)).requests
 }
 
 export interface CaptureIssuer {
@@ -160,7 +165,7 @@ export interface IssuerCase {
 }
 
 export async function listIssuers(): Promise<CaptureIssuer[]> {
-  return json(await fetch(`${baseUrl()}/issuers`))
+  return getJson(`${baseUrl()}/issuers`)
 }
 
 /** Every issuer × credential configuration × flow capture-wallet publishes, classified by `unsupportedReason`. */
@@ -168,11 +173,11 @@ export async function discoverIssuerCases(): Promise<IssuerCase[]> {
   const cases: IssuerCase[] = []
   for (const issuer of await listIssuers()) {
     const [issuerMetadata, authorizationServerMetadata] = await Promise.all([
-      json<{
+      getJson<{
         credential_configurations_supported: Record<string, CredentialConfigurationMetadata>
         notification_endpoint?: string
-      }>(await fetch(issuer.credential_issuer_metadata)),
-      json<AuthorizationServerMetadata>(await fetch(issuer.authorization_server_metadata)),
+      }>(issuer.credential_issuer_metadata),
+      getJson<AuthorizationServerMetadata>(issuer.authorization_server_metadata),
     ])
     const flows = flowsFor(authorizationServerMetadata)
     for (const configurationId of issuer.credential_configuration_ids) {
@@ -339,16 +344,16 @@ export async function createPresentationSession(options: PresentationSessionOpti
 }
 
 export async function getPresentationSession(sessionId: string): Promise<PresentationSession> {
-  return json(await fetch(`${baseUrl()}/openid4vp/sessions/${sessionId}`))
+  return getJson(`${baseUrl()}/openid4vp/sessions/${sessionId}`)
 }
 
 export async function getPresentationEvents(sessionId: string): Promise<CaptureEvent[]> {
-  return json(await fetch(`${baseUrl()}/openid4vp/sessions/${sessionId}/events`))
+  return getJson(`${baseUrl()}/openid4vp/sessions/${sessionId}/events`)
 }
 
 /** The client id the verifier presents under each prefix it supports, e.g. `{ x509_hash: 'x509_hash:...' }`. */
 export async function listClientIdentifiers(): Promise<Record<string, string>> {
-  return json(await fetch(`${baseUrl()}/openid4vp/client-identifiers`))
+  return getJson(`${baseUrl()}/openid4vp/client-identifiers`)
 }
 
 /**
@@ -364,18 +369,21 @@ export function walletError(session: PresentationSession): unknown {
 /**
  * Why capture-wallet refuses its test-only (FCAF) verifier scenarios, or undefined when it runs them: the deployment
  * must set `FCAF_SCENARIOS_ENABLED`, else `request_mutation`, `request_behavior` and `response_scenario` are answered
- * 400 `..._not_enabled`. Asks once, with a session that changes nothing the wallet sees.
+ * 400 `..._not_enabled`. Asks with a session that changes nothing the wallet sees and no test uses, so it is retried on
+ * an upstream failure, as the GETs are: a failed probe fails every test of the file.
  */
 export async function fcafScenariosDisabled(): Promise<string | undefined> {
-  const response = await fetch(`${baseUrl()}/openid4vp/sessions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ dcql_query: SD_JWT_PID_DCQL, response_scenario: { extra_parameters: {} } }),
+  return retryUpstream('POST /openid4vp/sessions, the FCAF probe', async () => {
+    const response = await fetch(`${baseUrl()}/openid4vp/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dcql_query: SD_JWT_PID_DCQL, response_scenario: { extra_parameters: {} } }),
+    })
+    if (response.ok) return undefined
+    const body = await response.text()
+    if (response.status === 400 && body.includes('_not_enabled')) {
+      return `capture-wallet at ${baseUrl()} has FCAF scenarios disabled (FCAF_SCENARIOS_ENABLED unset): ${body}`
+    }
+    throw new Error(`capture-wallet ${response.url}: HTTP ${response.status} ${body}`)
   })
-  if (response.ok) return undefined
-  const body = await response.text()
-  if (response.status === 400 && body.includes('_not_enabled')) {
-    return `capture-wallet at ${baseUrl()} has FCAF scenarios disabled (FCAF_SCENARIOS_ENABLED unset): ${body}`
-  }
-  throw new Error(`capture-wallet ${response.url}: HTTP ${response.status} ${body}`)
 }
