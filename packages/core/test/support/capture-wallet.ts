@@ -168,37 +168,49 @@ export async function listIssuers(): Promise<CaptureIssuer[]> {
   return getJson(`${baseUrl()}/issuers`)
 }
 
-/** Every issuer × credential configuration × flow capture-wallet publishes, classified by `unsupportedReason`. */
+/** How many issuers' metadata are fetched at once: the e2e project's worker cap (vitest.config.ts). */
+const DISCOVERY_CONCURRENCY = 4
+
+/**
+ * Every issuer × credential configuration × flow capture-wallet publishes, classified by `unsupportedReason`, in the
+ * order capture-wallet lists them.
+ */
 export async function discoverIssuerCases(): Promise<IssuerCase[]> {
-  const cases: IssuerCase[] = []
-  for (const issuer of await listIssuers()) {
-    const [issuerMetadata, authorizationServerMetadata] = await Promise.all([
-      getJson<{
-        credential_configurations_supported: Record<string, CredentialConfigurationMetadata>
-        notification_endpoint?: string
-      }>(issuer.credential_issuer_metadata),
-      getJson<AuthorizationServerMetadata>(issuer.authorization_server_metadata),
-    ])
-    const flows = flowsFor(authorizationServerMetadata)
-    for (const configurationId of issuer.credential_configuration_ids) {
-      const configuration = issuerMetadata.credential_configurations_supported[configurationId]
-      if (!configuration) throw new Error(`${issuer.id} lists ${configurationId} but its metadata does not define it`)
-      for (const flow of flows) {
-        cases.push({
-          issuerId: issuer.id,
-          credentialIssuer: issuer.credential_issuer,
-          configurationId,
-          configuration,
-          flow,
-          skipReason: unsupportedReason(configuration),
-          ...(issuerMetadata.notification_endpoint !== undefined && {
-            notificationEndpoint: issuerMetadata.notification_endpoint,
-          }),
-        })
-      }
-    }
+  const issuers = await listIssuers()
+  const cases: IssuerCase[][] = []
+  const queue = issuers.entries()
+  // Every worker takes the next issuer from the one queue.
+  const worker = async () => {
+    for (const [index, issuer] of queue) cases[index] = await casesOf(issuer)
   }
-  return cases
+  await Promise.all(Array.from({ length: DISCOVERY_CONCURRENCY }, worker))
+  return cases.flat()
+}
+
+async function casesOf(issuer: CaptureIssuer): Promise<IssuerCase[]> {
+  const [issuerMetadata, authorizationServerMetadata] = await Promise.all([
+    getJson<{
+      credential_configurations_supported: Record<string, CredentialConfigurationMetadata>
+      notification_endpoint?: string
+    }>(issuer.credential_issuer_metadata),
+    getJson<AuthorizationServerMetadata>(issuer.authorization_server_metadata),
+  ])
+  const flows = flowsFor(authorizationServerMetadata)
+  return issuer.credential_configuration_ids.flatMap((configurationId) => {
+    const configuration = issuerMetadata.credential_configurations_supported[configurationId]
+    if (!configuration) throw new Error(`${issuer.id} lists ${configurationId} but its metadata does not define it`)
+    return flows.map((flow) => ({
+      issuerId: issuer.id,
+      credentialIssuer: issuer.credential_issuer,
+      configurationId,
+      configuration,
+      flow,
+      skipReason: unsupportedReason(configuration),
+      ...(issuerMetadata.notification_endpoint !== undefined && {
+        notificationEndpoint: issuerMetadata.notification_endpoint,
+      }),
+    }))
+  })
 }
 
 /** The PID's names and birth date as SD-JWT VC, the claims every capture-wallet PID fixture carries. */
