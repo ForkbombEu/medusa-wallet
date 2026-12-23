@@ -27,7 +27,7 @@ describe('key attestation', () => {
     createKeyAttestations(
       agent,
       undefined,
-    )({ log: () => undefined, report: () => undefined, metadataOf: () => undefined })
+    )({ log: () => undefined, report: () => undefined, metadataOf: () => undefined, inPlace: () => undefined })
 
   // Just enough of Credo's binding options for medusa's resolver: the jwt proof type alone, unless `proofTypes` says.
   function bindingOptions(

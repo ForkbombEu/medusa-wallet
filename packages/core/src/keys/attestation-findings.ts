@@ -5,6 +5,7 @@ import { readStatusReference, statusName } from '../credentials/status-list.js'
 import { type DecodedJws, verifyWithKey } from '../federation/jws.js'
 import type { Finding } from '../findings.js'
 import { signedBy } from '../presentation/verifier-x509.js'
+import { acceptedJwk, isDerSequence } from './jwk-form.js'
 
 /*
  * What is wrong with a key attestation, reported so the log of an issuance an issuer refused tells whether the wallet
@@ -86,11 +87,54 @@ export async function providerAttestationFindings(
 ): Promise<Finding[]> {
   const what = `the key attestation of the wallet provider ${url}`
   return [
+    ...headerFindings(what, attestation),
     ...(await signatureFindings(agent.context, what, attestation, proofType, now)),
     ...claimFindings(what, attestation, now),
     ...levelFindings(what, attestation, proofType?.key_attestations_required),
     ...(await statusFindings(agent, what, attestation, now)),
   ]
+}
+
+/** The JWK parameters that hold private or symmetric key material (RFC 7518 §6). */
+const PRIVATE_PARAMETERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k']
+const hasPrivateKey = (jwk: unknown) => isObject(jwk) && PRIVATE_PARAMETERS.some((name) => jwk[name] !== undefined)
+
+/**
+ * The header parameters whose form a recipient may refuse the attestation for, as medusa's own OpenID4VCI library does;
+ * `alg`, `typ` and `x5c` are checked apart. An extension marked critical makes the JWS invalid for a recipient that does
+ * not support it (RFC 7515 §4.1.11): medusa supports none, and leaves it to the issuer.
+ */
+function headerFindings(what: string, { header }: DecodedJws): Finding[] {
+  const findings: Finding[] = []
+  const malformed = (message: string, spec: string) =>
+    findings.push(finding('header_malformed', `the header of ${what} ${message}`, spec))
+  if (header.crit !== undefined) {
+    findings.push(
+      finding(
+        'crit_unsupported',
+        `${what} marks header parameters as critical (crit ${JSON.stringify(header.crit)}): an issuer that does not support them must refuse it`,
+        'RFC 7515 §4.1.11',
+      ),
+    )
+  } else if (header.b64 !== undefined) malformed('has b64 without crit', 'RFC 7797 §6')
+  for (const name of ['kid', 'cty', 'jku', 'x5u']) {
+    if (header[name] === '') malformed(`has an empty ${name}`, 'RFC 7515 §4.1')
+  }
+  for (const name of ['x5t', 'x5t#S256']) {
+    const value = header[name]
+    if (value !== undefined && !(typeof value === 'string' && /^[\w-]+$/.test(value))) {
+      malformed(`has an ${name} that is not base64url`, 'RFC 7515 §4.1.7, §4.1.8')
+    }
+  }
+  if (hasPrivateKey(header.jwk)) malformed('has a jwk with a private key', 'RFC 7515 §4.1.3')
+  if (isObject(header.jwk)) {
+    for (const { message, spec } of acceptedJwk(header.jwk).problems) malformed(`has a jwk with ${message}`, spec)
+  }
+  const { trust_chain: chain } = header
+  if (chain !== undefined && !(isStrings(chain) && chain.every((entry) => entry !== ''))) {
+    malformed('has a trust_chain that is not a non-empty array of entity statements', 'OpenID Federation 1.0 §4.3')
+  }
+  return findings
 }
 
 async function signatureFindings(
@@ -171,6 +215,8 @@ async function chainFindings(
     report('x5c_invalid', 'is not a non-empty array of certificates', 'RFC 7515 §4.1.6')
     return { findings }
   }
+  // Readable all the same, as base64url is: medusa goes on with what it says.
+  const encoded = x5c.findIndex((certificate) => !isDerSequence(certificate))
   const read = x5c.map((encoded, index) => {
     try {
       return X509Certificate.fromEncodedCertificate(encoded)
@@ -179,6 +225,9 @@ async function chainFindings(
       return undefined
     }
   })
+  if (encoded !== -1 && read[encoded]) {
+    report('x5c_invalid', `has a certificate ${encoded + 1} that is not in standard base64`, 'RFC 7515 §4.1.6')
+  }
   const webCrypto = new CredoWebCrypto(agentContext)
   for (const [index, certificate] of read.entries()) {
     if (!certificate) continue
@@ -234,6 +283,23 @@ function claimFindings(what: string, { payload }: DecodedJws, now: Date): Findin
     malformed('certification', 'a URL')
   }
   if (status !== undefined && !isObject(status)) malformed('status', 'a JSON object')
+  for (const claim of ['iss', 'sub', 'jti']) {
+    const value = payload[claim]
+    if (value !== undefined && (typeof value !== 'string' || (claim === 'jti' && value === ''))) {
+      malformed(claim, claim === 'jti' ? 'a non-empty string' : 'a string')
+    }
+  }
+  const { cnf } = payload
+  if (cnf !== undefined) {
+    const confirmation = isObject(cnf) ? cnf : {}
+    const named = ['jwk', 'jwe', 'jku', 'jkt'].filter((name) => confirmation[name] !== undefined)
+    if (!isObject(cnf) || named.length > 1 || (confirmation.jwk !== undefined && confirmation.kid !== undefined)) {
+      malformed('cnf', 'the name of one key, once (RFC 7800 §3.1)')
+    } else if (hasPrivateKey(confirmation.jwk)) {
+      // Not the claim itself: the log keeps it, and no message repeats a private key.
+      findings.push(finding('claim_malformed', `${what} has a cnf whose jwk holds a private key`, 'RFC 7800 §3.2'))
+    }
+  }
   return findings
 }
 

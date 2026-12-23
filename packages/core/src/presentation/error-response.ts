@@ -3,9 +3,11 @@ import { getOid4vcCallbacks } from '@credo-ts/openid4vc'
 import { Openid4vpClient } from '@openid4vc/openid4vp'
 import type { MedusaAgent } from '../agent.js'
 import type { Exchange } from '../exchanges/types.js'
+import { encryptionJwks } from '../keys/jwk-form.js'
 import { encryptionLog, verificationOf } from './log.js'
 import { withStandInClientId } from './resolve.js'
 import { revealResponsePlaintext, verifierResponse } from './response.js'
+import { answerableRequest } from './tolerance.js'
 import type { PresentationErrorCode, SentErrorResponse, VerificationErrorResponseLog } from './types.js'
 
 /*
@@ -39,7 +41,8 @@ export function responseEncryptionJwk(
   agent: MedusaAgent,
   clientMetadata: unknown,
 ): Record<string, unknown> | undefined {
-  const jwks = isObject(clientMetadata) ? clientMetadata.jwks : undefined
+  // Without what the library refuses a key for, which says nothing of the key (`tolerance.ts`).
+  const jwks = isObject(clientMetadata) ? encryptionJwks(clientMetadata.jwks) : undefined
   const keys = isObject(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isObject) : []
   const usable = keys.filter((jwk) => {
     try {
@@ -122,7 +125,9 @@ async function send(
     const nonce = TypedArrayEncoder.toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
     const response = await client.createOpenid4vpAuthorizationResponse({
       // The request as received, verified or not: the library reads `response_mode`, `state` and `client_metadata`.
-      authorizationRequestPayload: withStandInClientId(request) as CreateResponseOptions['authorizationRequestPayload'],
+      authorizationRequestPayload: withStandInClientId(
+        answerableRequest(request),
+      ) as CreateResponseOptions['authorizationRequestPayload'],
       // The library types an Authorization Response only, `error` excluded; its code sends an Error Response as given.
       authorizationResponsePayload: {
         error,

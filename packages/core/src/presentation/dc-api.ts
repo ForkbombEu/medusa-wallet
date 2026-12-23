@@ -21,8 +21,16 @@ import {
   uncheckedVerifier,
   type VerifierCheck,
   type VerifierTrustOptions,
+  withTransactionDataAsSent,
 } from './resolve.js'
 import { planPresentation } from './selection.js'
+import {
+  acceptedRequest,
+  answerableRequest,
+  asSent,
+  criticalHeaderFindings,
+  transactionDataAsSent,
+} from './tolerance.js'
 import { requestSigner } from './trust.js'
 import type {
   DecodedPresentation,
@@ -530,24 +538,58 @@ export function createDcApiInspector(
     // A Request Object Credo cannot take is checked by medusa (`checkSigned`).
     const { client_id: signedClientId } = unverified
     let own: Awaited<ReturnType<typeof checkSigned>> | undefined
-    if (jws !== undefined && typeof signedClientId === 'string' && (refusal || signedClientId.startsWith(FEDERATION))) {
+    const checkOwn = async (compact: string, clientId: string) => {
       try {
-        own = await checkSigned(jws, unverified, signedClientId)
+        own = await checkSigned(compact, unverified, clientId)
       } catch (error) {
         recorder.report(...found)
         throw refusal ?? error
       }
-      found.push(...own.check.findings)
+      found.push(...criticalHeaderFindings(joseHeader(compact) ?? {}), ...own.check.findings)
+    }
+    const tolerated = acceptedRequest(unverified).findings
+    found.push(...tolerated)
+    if (
+      jws !== undefined &&
+      typeof signedClientId === 'string' &&
+      (refusal || signedClientId.startsWith(FEDERATION) || tolerated.length > 0)
+    ) {
+      await checkOwn(jws, signedClientId)
     }
     // A signed request's expected_origins are signed: Credo checks them against the origin it resolves with, so one
     // that misses the origin is resolved with the first it lists, and presented bound to the origin all the same.
-    const resolveOrigin = signed && !own && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
+    const resolveWithCredo = async (): Promise<OpenId4VpResolvedAuthorizationRequest> => {
+      const resolveOrigin =
+        signed && !own && !originExpected && typeof expected?.[0] === 'string' ? expected[0] : origin
+      const sent = readableParameters(own ? own.parameters : picked.data)
+      const { request: accepted } = acceptedRequest(sent)
+      const given = credoRequest(accepted, own ? 'unsigned' : shape, originExpected)
+      const resolved = await holder.resolveOpenId4VpAuthorizationRequest(given, { origin: resolveOrigin })
+      if (accepted === sent) return resolved
+      // As sent, from here on: the library takes them without (`tolerance.ts`).
+      const payload = asSent(resolved.authorizationRequestPayload, sent, accepted)
+      const entries = Array.isArray(sent.transaction_data) ? sent.transaction_data : []
+      return {
+        ...resolved,
+        authorizationRequestPayload: payload,
+        ...(resolved.transactionData && {
+          transactionData: resolved.transactionData.map((matched, index) => ({
+            ...matched,
+            entry: transactionDataAsSent(matched.entry, entries[index]),
+          })),
+        }),
+      } as OpenId4VpResolvedAuthorizationRequest
+    }
     let credo: OpenId4VpResolvedAuthorizationRequest
     try {
-      const given = own
-        ? credoRequest(readableParameters(own.parameters), 'unsigned', originExpected)
-        : credoRequest(readableParameters(picked.data), shape, originExpected)
-      credo = await holder.resolveOpenId4VpAuthorizationRequest(given, { origin: resolveOrigin })
+      credo = await resolveWithCredo().catch(async (error: unknown) => {
+        // A header or a registered claim whose form the library refuses: medusa checks the signature itself, and goes on
+        // as for a request to a response_uri, with an error finding when it does not verify.
+        const form = /^Invalid (JWS|JWT)\b/.test(describeRequestFailure(error))
+        if (!form || own || jws === undefined || typeof signedClientId !== 'string') throw error
+        await checkOwn(jws, signedClientId)
+        return resolveWithCredo()
+      })
     } catch (error) {
       recorder.report(...found)
       if (refusal) throw refusal
@@ -650,12 +692,15 @@ export function createDcApiInspector(
     log.presentation = { choice: plan.choice }
     let result: Awaited<ReturnType<typeof holder.acceptOpenId4VpAuthorizationRequest>>
     try {
-      result = await holder.acceptOpenId4VpAuthorizationRequest({
-        authorizationRequestPayload: state.credo.authorizationRequestPayload,
-        dcql: { credentials: plan.credentials },
-        ...(plan.transactionData && { transactionData: plan.transactionData }),
-        origin: request.origin,
-      })
+      const sent = state.credo.authorizationRequestPayload
+      result = await withTransactionDataAsSent(agent, sent.transaction_data, () =>
+        holder.acceptOpenId4VpAuthorizationRequest({
+          authorizationRequestPayload: answerableRequest(sent),
+          dcql: { credentials: plan.credentials },
+          ...(plan.transactionData && { transactionData: plan.transactionData }),
+          origin: request.origin,
+        }),
+      )
     } catch (cause) {
       throw new PresentationError(`Could not build the presentation: ${errorMessage(cause)}`, undefined, { cause })
     }

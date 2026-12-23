@@ -16,6 +16,7 @@ import { createIssuance, type Issuance } from './issuance/issuance.js'
 import { readIssuerTrustAnchors } from './issuance/issuer-x509.js'
 import { createDeletionNotifier } from './issuance/notification.js'
 import { createReceiptVerification } from './issuance/receipt.js'
+import { createAnswerTolerance } from './issuance/tolerance.js'
 import type { ExternalAttester, SupplyKeyAttester } from './keys/key-attestation.js'
 import { walletProviderUrlProblem } from './keys/wallet-provider.js'
 import { createDcApiInspector, type DcApiInspector } from './presentation/dc-api.js'
@@ -142,8 +143,10 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
   const encryption = createCredentialEncryption(recorder)
   // Above encryption, so an encrypted credential request carries its credential_identifier.
   const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
+  // Above encryption too, so it reads the answers decrypted; the log keeps them as they came.
+  const answers = createAnswerTolerance(authorizationDetails.fetch, recorder)
   // Credo's requests for a document the issuer assessment fetched are answered without a second request.
-  const documents = createDocumentReplay(authorizationDetails.fetch)
+  const documents = createDocumentReplay(answers.fetch)
   // Above everything else, so the log shows what a verifier endpoint really receives.
   const transport = createVerifierTransport(documents.fetch, options.platform.userAgent)
   const agent = createAgent(options, transport.fetch)
@@ -186,6 +189,7 @@ export async function openWallet(options: WalletOptions): Promise<Wallet> {
       store,
       encryption,
       authorizationDetails,
+      answers,
       documents,
       receipt,
       checkStatusOnReceipt: status.checkOnReceipt,

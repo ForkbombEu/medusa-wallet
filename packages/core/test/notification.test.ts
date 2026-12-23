@@ -12,6 +12,7 @@ import { createAuthorizationDetailsFetch } from '../src/issuance/authorization-d
 import { createCredentialEncryption } from '../src/issuance/encryption.js'
 import { createIssuance } from '../src/issuance/issuance.js'
 import { createReceiptVerification } from '../src/issuance/receipt.js'
+import { createAnswerTolerance } from '../src/issuance/tolerance.js'
 import { FAKE_ISSUER, FakeIssuer } from './support/fake-issuer.js'
 import { TestIssuer } from './support/test-issuer.js'
 
@@ -221,7 +222,8 @@ describe('notification of a credential the wallet could not store', () => {
     const recorder = createExchangeRecorder(platform.dependencies.fetch)
     const encryption = createCredentialEncryption(recorder)
     const authorizationDetails = createAuthorizationDetailsFetch(encryption.fetch)
-    const documents = createDocumentReplay(authorizationDetails.fetch)
+    const answers = createAnswerTolerance(authorizationDetails.fetch, recorder)
+    const documents = createDocumentReplay(answers.fetch)
     const agent = createAgent({ platform }, documents.fetch)
     await agent.initialize()
     const store = createExchangeStore(agent)
@@ -232,6 +234,7 @@ describe('notification of a credential the wallet could not store', () => {
         store,
         encryption,
         authorizationDetails,
+        answers,
         documents,
         receipt: createReceiptVerification(agent),
         checkStatusOnReceipt: async () => new Map(),
