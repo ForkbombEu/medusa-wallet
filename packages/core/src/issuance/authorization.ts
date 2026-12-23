@@ -1,6 +1,8 @@
 import { Kms } from '@credo-ts/core'
 import type { OpenId4VciDpopRequestOptions, OpenId4VciResolvedCredentialOffer } from '@credo-ts/openid4vc'
 import { IssuanceError } from '../errors.js'
+import { base64UrlEncode } from '../federation/jws.js'
+import type { Finding } from '../findings.js'
 import type { ProofType } from '../keys/holder-binding.js'
 
 /** medusa is a public OAuth client: no registration, no client authentication (`none`). */
@@ -42,7 +44,8 @@ export interface AuthorizationOptions {
 
 /**
  * State kept between `startAuthorization` and `completeAuthorization`. Plain JSON, so a frontend can
- * persist it between the two steps. It holds the PKCE code verifier: store it as privately as the wallet.
+ * persist it between the two steps. It holds the PKCE code verifier and the `state` sent: store it as privately as the
+ * wallet.
  * The DPoP key stays in the wallet's KMS, so only the wallet that started a session can complete it.
  */
 export interface AuthorizationSession {
@@ -54,6 +57,11 @@ export interface AuthorizationSession {
   proofType?: ProofType
   /** PKCE (RFC 7636) code verifier, sent with the token request. */
   codeVerifier: string | undefined
+  /**
+   * The `state` sent in the authorization request (RFC 6749 §4.1.1), which the authorization response must return.
+   * Absent on a session an earlier medusa started: nothing is checked then.
+   */
+  state?: string
   /** DPoP (RFC 9449) public key and algorithm; the token request must be signed with the same key. */
   dpop: { alg: string; jwk: Record<string, unknown> } | undefined
   /** The resolved offer and issuer metadata, so completing needs no second resolution. Opaque to frontends. */
@@ -75,7 +83,7 @@ export interface StartedAuthorization {
 export function toAuthorizationSession(
   resolvedOffer: OpenId4VciResolvedCredentialOffer,
   options: Required<Pick<AuthorizationOptions, 'clientId' | 'redirectUri'>> & AuthorizationOptions,
-  codeVerifier: string | undefined,
+  { codeVerifier, state }: { codeVerifier: string | undefined; state: string },
   dpop: OpenId4VciDpopRequestOptions | undefined,
 ): AuthorizationSession {
   return {
@@ -85,11 +93,38 @@ export function toAuthorizationSession(
     credentialConfigurationIds: options.credentialConfigurationIds,
     ...(options.proofType !== undefined && { proofType: options.proofType }),
     codeVerifier,
+    state,
     dpop: dpop && { alg: dpop.alg, jwk: { ...dpop.jwk.toJson({ includeKid: true }) } },
     // A JSON round trip drops anything a frontend could not persist anyway.
     resolvedOffer: JSON.parse(JSON.stringify(resolvedOffer)) as Record<string, unknown>,
     ...(options.encrypt && { encrypt: true }),
     ...(options.authorizationDetails && { authorizationDetails: true }),
+  }
+}
+
+/** A fresh `state` for one authorization request: 256 random bits, so nobody can guess it (RFC 6749 §10.10, §10.12). */
+export const newState = (): string => base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+
+/**
+ * What is wrong with the `state` of an authorization response, an error response included; undefined when it is the one
+ * sent, or none was. RFC 6749 §4.1.2 and §4.1.2.1 have the authorization server return the exact value it received, once
+ * (§3.1): an `error`, so strict mode for `issuance` refuses the response before its code is sent anywhere.
+ */
+export function stateFinding(redirectUrl: string, sent: string | undefined): Finding | undefined {
+  if (sent === undefined) return undefined
+  const returned = new URL(redirectUrl).searchParams.getAll('state')
+  if (returned.length === 1 && returned[0] === sent) return undefined
+  const problem = returned.length === 0 ? 'missing' : 'mismatch'
+  return {
+    code: `vci.authorization_response.state_${problem}`,
+    severity: 'error',
+    message:
+      returned.length === 0
+        ? 'the authorization response carries no state, though the authorization request sent one: nothing says it answers the request medusa made'
+        : `the authorization response carries state ${returned.map((value) => JSON.stringify(value)).join(' and ')}, not the one medusa sent: it may answer a request medusa did not make`,
+    spec: 'RFC 6749 §4.1.2, §10.12',
+    step: 'authorization',
+    area: 'issuance',
   }
 }
 

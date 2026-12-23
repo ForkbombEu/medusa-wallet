@@ -49,6 +49,7 @@ export function session(overrides: Partial<AuthorizationSession> = {}): Authoriz
     redirectUri: `${location.origin}/callback`,
     credentialConfigurationIds: undefined,
     codeVerifier: 'verifier',
+    state: 'the-state',
     dpop: undefined,
     resolvedOffer: { credentialOfferPayload: {}, metadata: {}, offeredCredentialConfigurations: {} },
     exchangeId: 'pending-1',

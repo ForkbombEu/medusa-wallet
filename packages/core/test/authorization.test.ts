@@ -112,7 +112,7 @@ describe('authorization session', () => {
         credentialConfigurationIds: ['pid-sd-jwt'],
         encrypt: true,
       },
-      'verifier',
+      { codeVerifier: 'verifier', state: 'the-state' },
       { alg: 'ES256', jwk },
     )
     const persisted = JSON.parse(JSON.stringify(session)) as typeof session
@@ -122,6 +122,7 @@ describe('authorization session', () => {
       credentialIssuer: 'https://issuer.medusa.test',
       credentialConfigurationIds: ['pid-sd-jwt'],
       codeVerifier: 'verifier',
+      state: 'the-state',
       encrypt: true,
     })
     const restored = fromAuthorizationSession(persisted)

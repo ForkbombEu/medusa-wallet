@@ -285,6 +285,7 @@ describe('pending authorization', () => {
     redirectUri: DEFAULT_REDIRECT_URI,
     credentialConfigurationIds: undefined,
     codeVerifier: 'verifier',
+    state: 'the-state',
     dpop: undefined,
     resolvedOffer: { credentialOfferPayload: {}, metadata: {}, offeredCredentialConfigurations: {} },
   })

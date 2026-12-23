@@ -120,7 +120,7 @@ describe('issuance', () => {
     const session = toAuthorizationSession(
       credoOffer({ authorization_code: {} }),
       { clientId: DEFAULT_CLIENT_ID, redirectUri: DEFAULT_REDIRECT_URI },
-      'verifier',
+      { codeVerifier: 'verifier', state: 'the-state' },
       undefined,
     )
 
