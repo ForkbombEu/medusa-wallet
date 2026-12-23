@@ -170,6 +170,11 @@ describe('presentation', () => {
     return `openid4vp://?${query}`
   }
 
+  // The payload of the Request Object a by-value URI carries.
+  const decodedRequest = (uri: string) => ({
+    payload: decodeSegment(new URLSearchParams(uri.split('?')[1]).get('request')?.split('.')[1]),
+  })
+
   // The same URI, its Request Object's signature altered.
   function tampered(uri: string) {
     const request = new URLSearchParams(uri.split('?')[1]).get('request') ?? ''
@@ -834,6 +839,51 @@ describe('presentation', () => {
       await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
       expect(kbJwtOf(verifier.responses[0])).toMatchObject({ aud: ORIGIN_CLIENT_ID })
     })
+
+    it('presents an mdoc by direct_post.jwt under client id prefix origin, bound to that client id', async () => {
+      const uri = await byValue(
+        { client_id: ORIGIN_CLIENT_ID },
+        { dcqlQuery: FAKE_MDOC_PID_QUERY, responseMode: 'direct_post.jwt' },
+      )
+      const request = await wallet.presentation.resolveRequest(uri)
+
+      await expect(wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
+
+      const [received] = verifier.responses
+      expect(received?.encrypted).toBe(true)
+      const { payload } = decodedRequest(uri)
+      const [key] = (payload.client_metadata as { jwks: { keys: unknown[] } }).jwks.keys
+      const verified = (clientId: string) =>
+        MdocDeviceResponse.fromBase64Url(String(presentationOf(received, 'pid-mdoc'))).verify(
+          testIssuer.credo.context,
+          {
+            trustedCertificates: [testIssuer.signerCertificate()],
+            sessionTranscriptOptions: {
+              type: 'openId4Vp',
+              clientId,
+              responseUri: FAKE_RESPONSE_URI,
+              verifierGeneratedNonce: String(payload.nonce),
+              encryptionJwk: Kms.PublicJwk.fromUnknown(key),
+            },
+          },
+        )
+      await expect(verified(ORIGIN_CLIENT_ID)).resolves.toMatchObject({ documents: [{ documentIndex: 0 }] })
+      await expect(verified('x509_hash:https://verifier.medusa.test')).rejects.toThrow()
+    })
+
+    it.each(['direct_post', 'direct_post.jwt'] as const)(
+      'declines a request under client id prefix origin by %s',
+      async (responseMode) => {
+        const uri = await byValue({ client_id: ORIGIN_CLIENT_ID }, { responseMode })
+
+        const result = await wallet.presentation.decline(await wallet.presentation.resolveRequest(uri))
+
+        expect(result).toMatchObject({ error: 'access_denied', verifierResponse: { status: 200 } })
+        expect(verifier.responses).toMatchObject([
+          { payload: { error: 'access_denied' }, encrypted: responseMode === 'direct_post.jwt' },
+        ])
+      },
+    )
 
     it('presents to an unsigned request under client id prefix origin outside the DC API', async () => {
       const { uri } = await verifier.request({

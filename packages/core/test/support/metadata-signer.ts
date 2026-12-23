@@ -1,7 +1,7 @@
+import { NativeAskar } from '@askar-ts/nodejs'
 import { AskarModule } from '@credo-ts/askar'
 import { Agent, ConsoleLogger, Kms, LogLevel, type X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
 const base64Url = (value: Uint8Array | string) => Buffer.from(value).toString('base64url')
 
@@ -34,7 +34,7 @@ export class MetadataSigner {
       dependencies: agentDependencies,
       modules: {
         askar: new AskarModule({
-          askar: askarNodeJS,
+          askar: NativeAskar,
           store: {
             id: `metadata-signer-${crypto.randomUUID()}`,
             key: 'metadata-signer',
@@ -88,6 +88,7 @@ export class MetadataSigner {
       keyId: this.keyId,
       algorithm: 'ES256',
       data: new TextEncoder().encode(input),
+      expectedPublicJwk: null,
     })
     return `${input}.${base64Url(signature)}`
   }

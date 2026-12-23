@@ -42,10 +42,11 @@ export async function heldKeyId(agent: MedusaAgent, jwk: Kms.PublicJwk): Promise
   )
   for (const keyId of [...indexed, ...(await storedKeyIds(agent, thumbprint))]) {
     try {
-      const publicJwk = Kms.PublicJwk.fromUnknown(await agent.kms.getPublicKey({ keyId }))
-      if (thumbprintOf(publicJwk) === thumbprint) return keyId
-    } catch {
-      // Not a key the KMS has (any more): try the next.
+      const { publicKey } = await agent.kms.getPublicKey({ keyId })
+      if (thumbprintOf(Kms.PublicJwk.fromUnknown(publicKey)) === thumbprint) return keyId
+    } catch (error) {
+      // Not a key the KMS has (any more): try the next. Any other error is not about the key, so it is not hidden.
+      if (!(error instanceof Kms.KeyManagementKeyNotFoundError)) throw error
     }
   }
   return undefined

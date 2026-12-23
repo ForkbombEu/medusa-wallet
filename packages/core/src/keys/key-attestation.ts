@@ -73,8 +73,7 @@ const attestationHeader = (certificate: string) => ({
 })
 
 /**
- * Signs a `key-attestation+jwt` listing `attestedKey`. The key's `kid` must be its KMS key id:
- * Credo signs the proof with the first attested key and looks it up by `kid`. `nonce`, the issuer's
+ * Signs a `key-attestation+jwt` listing `attestedKey`, under its `kid`, the KMS key id. `nonce`, the issuer's
  * `c_nonce`, makes the attestation a proof on its own (the `attestation` proof type).
  */
 export async function createKeyAttestation(
@@ -85,7 +84,7 @@ export async function createKeyAttestation(
 ): Promise<string> {
   const { iat, exp, ...additionalClaims } = attestationClaims(attestedKey, nonce)
   return agentContext.resolve(JwsService).createJwsCompact(agentContext, {
-    keyId: attester.keyId,
+    key: { keyId: attester.keyId },
     payload: new JwtPayload({ iat, exp, additionalClaims }),
     protectedHeaderOptions: attestationHeader(attester.certificate),
   })

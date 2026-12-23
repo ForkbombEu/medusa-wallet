@@ -1,0 +1,184 @@
+{
+  "node": {
+    "schema": [
+      "CREATE TABLE records (\n          type TEXT NOT NULL,\n          id TEXT NOT NULL,\n          value TEXT NOT NULL,\n          tags TEXT NOT NULL,\n          PRIMARY KEY (type, id)\n        ) STRICT",
+      "CREATE TABLE keys (\n          id TEXT NOT NULL PRIMARY KEY,\n          jwk TEXT NOT NULL\n        ) STRICT"
+    ],
+    "records": [
+      {
+        "type": "StorageVersionRecord",
+        "id": "STORAGE_VERSION_RECORD_ID",
+        "value": "{\"_tags\":{},\"metadata\":{},\"id\":\"STORAGE_VERSION_RECORD_ID\",\"createdAt\":\"2026-12-23T14:06:39.601Z\",\"storageVersion\":\"0.5\",\"updatedAt\":\"2026-12-23T14:06:39.601Z\"}",
+        "tags": "{}"
+      },
+      {
+        "type": "GenericRecord",
+        "id": "64784b63-824b-4191-94f1-75ea19fa24fd",
+        "value": "{\"_tags\":{\"medusa\":\"holder-key\",\"thumbprint\":\"5HtGuCkrlHn52kLfw_RuBcRExsQ8PrYjhYkOGfm5rL8\"},\"metadata\":{},\"id\":\"64784b63-824b-4191-94f1-75ea19fa24fd\",\"createdAt\":\"2026-12-23T14:06:39.632Z\",\"content\":{\"keyId\":\"00e18577-a6c6-4454-acd0-57c2a410abd6\"},\"updatedAt\":\"2026-12-23T14:06:39.632Z\"}",
+        "tags": "{\"medusa\":\"holder-key\",\"thumbprint\":\"5HtGuCkrlHn52kLfw_RuBcRExsQ8PrYjhYkOGfm5rL8\"}"
+      },
+      {
+        "type": "SdJwtVcRecord",
+        "id": "7ed2c74c-d239-476b-8b69-c590653fe201",
+        "value": "{\"_tags\":{},\"metadata\":{\"medusa:verification\":{\"verified\":true,\"checkedOn\":\"receipt\",\"checkedAt\":\"2026-12-23T14:06:39.664Z\",\"keyHeld\":true,\"findings\":[]}},\"multiInstanceState\":\"SingleInstanceUnused\",\"id\":\"7ed2c74c-d239-476b-8b69-c590653fe201\",\"createdAt\":\"2026-12-23T14:06:39.662Z\",\"credentialInstances\":[{\"compactSdJwtVc\":\"eyJ0eXAiOiJkYytzZC1qd3QiLCJhbGciOiJFUzI1NiIsIng1YyI6WyJNSUlCaWpDQ0FTK2dBd0lCQWdJUkFKWStWVWkzakE0cC9jYXY0YXFMRTUwd0NnWUlLb1pJemowRUF3SXdLakViTUJrR0ExVUVBeE1TVFdWa2RYTmhJRlJsYzNRZ1NYTnpkV1Z5TVFzd0NRWURWUVFHRXdKT1REQWVGdzB5TmpFeU1qTXhOREEyTXpsYUZ3MDBOakF4TURFd01EQXdNREJhTUNveEd6QVpCZ05WQkFNVEVrMWxaSFZ6WVNCVVpYTjBJRWx6YzNWbGNqRUxNQWtHQTFVRUJoTUNUa3d3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkNBQVNiS2kwY25yUndTNDB3VzZReEUyeW5nWTRHV2Q4ZTh6c0w2VjFoazhlRnl6RmFaNkdDQjhuYzNIeHJKcVJ2akEzQVhWRjdyeDljSm1qZG1ReS9JV3Uzb3pZd05EQUxCZ05WSFE4RUJBTUNCNEF3SlFZRFZSMFJCQjR3SElZYWFIUjBjSE02THk5cGMzTjFaWEl1YldWa2RYTmhMblJsYzNRd0NnWUlLb1pJemowRUF3SURTUUF3UmdJaEFLTlJQRzFvK3RwZDdyZi9aT0JpTktVaGFJRTV5Umx6aURjVTJnVWVnaUtZQWlFQW9XWVhIZmdhZEJVZERockNTbUZ5RjdUMkhSMmZrZ25aSVlzTnZRVlVFT0k9Il19.eyJ2Y3QiOiJ1cm46ZXVkaTpwaWQ6MSIsImV4cCI6MjAwMDAwMDAwMCwiY25mIjp7Imp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6InFWSC1lbkRLZFBsOVNvWmIxLU5wWS02Z19wTklsenl1LWxoMHB4M21oTU0iLCJ5Ijoid3l1X3I0WHZuUXczVFBNYThfSEJGdUp6V1pVRE5mdmthbERJSDJDWkpnayJ9fSwiaXNzIjoiaHR0cHM6Ly9pc3N1ZXIubWVkdXNhLnRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsIl9zZCI6WyJaYzhlVnNZcUI1WWV0TGx1TlhiLUNIbTBDM0Fsal9pOG9vNXBWYTFuZHhZIiwia2kyWXNzY2Zzcl9TWDVWQjhJVXlRaVJ5OFVFOUxuRTBqdzd3ZWxQa3VpcyJdLCJfc2RfYWxnIjoic2hhLTI1NiJ9.TokQR60SsTmfQAZR_QnPyKERcPp3WbVswf9v1lo_BhAQBP9cY_Kj9p-sD0ecGSPHkbPE6BhSiF0UaDBHYbwK8Q~WyJPVU83cjRHeHpDdkpISmw4IiwiZ2l2ZW5fbmFtZSIsIkFkYSJd~WyJOZk41aTBsMk90TF96eHk5IiwiZmFtaWx5X25hbWUiLCJMb3ZlbGFjZSJd~\",\"kmsKeyId\":\"00e18577-a6c6-4454-acd0-57c2a410abd6\"}],\"updatedAt\":\"2026-12-23T14:06:39.666Z\"}",
+        "tags": "{\"vct\":\"urn:eudi:pid:1\",\"extendedVctValues\":[],\"sdAlg\":\"sha-256\",\"alg\":\"ES256\",\"multiInstanceState\":\"SingleInstanceUnused\"}"
+      },
+      {
+        "type": "GenericRecord",
+        "id": "d695796c-8f3c-475e-84cb-56f534dd493f",
+        "value": "{\"_tags\":{\"medusa\":\"exchange\",\"kind\":\"issuance\"},\"metadata\":{},\"id\":\"d695796c-8f3c-475e-84cb-56f534dd493f\",\"createdAt\":\"2026-12-23T14:06:39.669Z\",\"content\":{\"id\":\"d695796c-8f3c-475e-84cb-56f534dd493f\",\"kind\":\"issuance\",\"status\":\"succeeded\",\"startedAt\":\"2026-12-23T14:06:39.604Z\",\"credentialIds\":[\"7ed2c74c-d239-476b-8b69-c590653fe201\"],\"findings\":[{\"code\":\"haip.vci.scope_missing\",\"severity\":\"warning\",\"message\":\"credential configuration(s) without scope: pid-sd-jwt, pid-mdoc\",\"spec\":\"OpenID4VC HAIP 1.0 \u00a74.1\",\"step\":\"offer\",\"area\":\"issuance\"},{\"code\":\"haip.vci.iss_not_advertised\",\"severity\":\"warning\",\"message\":\"https://issuer.medusa.test does not set authorization_response_iss_parameter_supported to true (RFC 9207 \u00a72.3)\",\"spec\":\"OpenID4VC HAIP 1.0 \u00a74\",\"step\":\"offer\",\"area\":\"issuance\"},{\"code\":\"haip.vci.wallet_attestation_not_advertised\",\"severity\":\"info\",\"message\":\"https://issuer.medusa.test does not list attest_jwt_client_auth in token_endpoint_auth_methods_supported; medusa sends no Wallet Attestation\",\"spec\":\"OpenID4VC HAIP 1.0 \u00a74.4.1\",\"step\":\"offer\",\"area\":\"issuance\"}],\"steps\":[{\"name\":\"offer\",\"startedAt\":\"2026-12-23T14:06:39.604Z\",\"messages\":[{\"request\":{\"method\":\"GET\",\"url\":\"https://issuer.medusa.test/.well-known/openid-credential-issuer\",\"headers\":{\"accept\":\"application/jwt, application/json\"},\"at\":\"2026-12-23T14:06:39.605Z\"},\"response\":{\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"at\":\"2026-12-23T14:06:39.607Z\",\"body\":\"{\\\"credential_issuer\\\":\\\"https://issuer.medusa.test\\\",\\\"credential_endpoint\\\":\\\"https://issuer.medusa.test/credential\\\",\\\"nonce_endpoint\\\":\\\"https://issuer.medusa.test/nonce\\\",\\\"credential_configurations_supported\\\":{\\\"pid-sd-jwt\\\":{\\\"format\\\":\\\"dc+sd-jwt\\\",\\\"vct\\\":\\\"urn:eudi:pid:1\\\",\\\"cryptographic_binding_methods_supported\\\":[\\\"jwk\\\"],\\\"credential_signing_alg_values_supported\\\":[\\\"ES256\\\"],\\\"proof_types_supported\\\":{\\\"jwt\\\":{\\\"proof_signing_alg_values_supported\\\":[\\\"ES256\\\"]}}},\\\"pid-mdoc\\\":{\\\"format\\\":\\\"mso_mdoc\\\",\\\"doctype\\\":\\\"eu.europa.ec.eudi.pid.1\\\",\\\"cryptographic_binding_methods_supported\\\":[\\\"cose_key\\\"],\\\"credential_signing_alg_values_supported\\\":[-7],\\\"proof_types_supported\\\":{\\\"jwt\\\":{\\\"proof_signing_alg_values_supported\\\":[\\\"ES256\\\"]}}}}}\"}},{\"request\":{\"method\":\"GET\",\"url\":\"https://issuer.medusa.test/.well-known/oauth-authorization-server\",\"headers\":{},\"at\":\"2026-12-23T14:06:39.609Z\"},\"response\":{\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"at\":\"2026-12-23T14:06:39.609Z\",\"body\":\"{\\\"issuer\\\":\\\"https://issuer.medusa.test\\\",\\\"token_endpoint\\\":\\\"https://issuer.medusa.test/token\\\",\\\"authorization_endpoint\\\":\\\"https://issuer.medusa.test/authorize\\\",\\\"pushed_authorization_request_endpoint\\\":\\\"https://issuer.medusa.test/par\\\",\\\"require_pushed_authorization_requests\\\":true,\\\"response_types_supported\\\":[\\\"code\\\"],\\\"grant_types_supported\\\":[\\\"authorization_code\\\",\\\"urn:ietf:params:oauth:grant-type:pre-authorized_code\\\"],\\\"dpop_signing_alg_values_supported\\\":[\\\"ES256\\\"],\\\"code_challenge_methods_supported\\\":[\\\"S256\\\"],\\\"pre-authorized_grant_anonymous_access_supported\\\":true}\"}}],\"finishedAt\":\"2026-12-23T14:06:39.616Z\"},{\"name\":\"authorization\",\"startedAt\":\"2026-12-23T14:06:39.617Z\",\"messages\":[{\"request\":{\"method\":\"POST\",\"url\":\"https://issuer.medusa.test/token\",\"headers\":{\"content-type\":\"application/x-www-form-urlencoded\",\"dpop\":\"eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwia2lkIjoiNWNmNDM2NmMtMjE3MC00MGEzLWJkMWYtMDI4YzMyZTFlMWM3IiwiY3J2IjoiUC0yNTYiLCJ4IjoiY05DN1lBV01oVlJobzlmTFFJNHNRNWRkX3hzVHFvSWhWQUhlT3B6cnJvZyIsInkiOiI4UzJqNFMxdGZscUl3NkVPUXg2ZlRoUTJMWnVzbEg2VDdLNkUxeVJDYTI4In19.eyJpYXQiOjE3OTgwMzQ3OTksImp0aSI6IldlVHMwdENnMGJnMnpGV3l3MGpzTDNnaEkzRmgtMWJOZDRGNVUtNXlseDQiLCJodHUiOiJodHRwczovL2lzc3Vlci5tZWR1c2EudGVzdC90b2tlbiIsImh0bSI6IlBPU1QifQ.09-yum8-m-Go-YcPnWPQ_OqBpRAV00M6jL6rvPa-sBYjaToCck3yFpZGgis6EVZ5xx1_4T-0waxHiO2T1rigUw\"},\"at\":\"2026-12-23T14:06:39.626Z\",\"body\":\"pre-authorized_code=pre-code&resource=https%3A%2F%2Fissuer.medusa.test&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Apre-authorized_code\"},\"response\":{\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"at\":\"2026-12-23T14:06:39.626Z\",\"body\":\"{\\\"access_token\\\":\\\"access-token\\\",\\\"token_type\\\":\\\"Bearer\\\",\\\"expires_in\\\":60}\"}}],\"finishedAt\":\"2026-12-23T14:06:39.627Z\"},{\"name\":\"issuance\",\"startedAt\":\"2026-12-23T14:06:39.628Z\",\"messages\":[{\"request\":{\"method\":\"POST\",\"url\":\"https://issuer.medusa.test/nonce\",\"headers\":{},\"at\":\"2026-12-23T14:06:39.628Z\"},\"response\":{\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"at\":\"2026-12-23T14:06:39.629Z\",\"body\":\"{\\\"c_nonce\\\":\\\"nonce-1\\\"}\"}},{\"request\":{\"method\":\"POST\",\"url\":\"https://issuer.medusa.test/credential\",\"headers\":{\"authorization\":\"DPoP access-token\",\"content-type\":\"application/json\",\"dpop\":\"eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwia2lkIjoiNWNmNDM2NmMtMjE3MC00MGEzLWJkMWYtMDI4YzMyZTFlMWM3IiwiY3J2IjoiUC0yNTYiLCJ4IjoiY05DN1lBV01oVlJobzlmTFFJNHNRNWRkX3hzVHFvSWhWQUhlT3B6cnJvZyIsInkiOiI4UzJqNFMxdGZscUl3NkVPUXg2ZlRoUTJMWnVzbEg2VDdLNkUxeVJDYTI4In19.eyJpYXQiOjE3OTgwMzQ3OTksImp0aSI6InZuMlN0YjBDSVZmUG1mQ1h2OGcxNEczbFQ0REJTeUIwLWF6dVhFenlqejgiLCJodHUiOiJodHRwczovL2lzc3Vlci5tZWR1c2EudGVzdC9jcmVkZW50aWFsIiwiaHRtIjoiUE9TVCIsImF0aCI6IlB4YS0xd2lmUmxQbDd5R18wb0pOZnpxcTdNZWxtT2ZvbkZnT0ZnYXB6RkkifQ.joxFpLwjmItfPtYsqirklqg5O45-sIBUUDMXgIA3H9kALMNdd8V0scbsMMm8-jTPH_9G3dNaGq-rEo4YV2sklg\"},\"at\":\"2026-12-23T14:06:39.638Z\",\"body\":\"{\\\"proofs\\\":{\\\"jwt\\\":[\\\"eyJhbGciOiJFUzI1NiIsInR5cCI6Im9wZW5pZDR2Y2ktcHJvb2Yrand0IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoicVZILWVuREtkUGw5U29aYjEtTnBZLTZnX3BOSWx6eXUtbGgwcHgzbWhNTSIsInkiOiJ3eXVfcjRYdm5RdzNUUE1hOF9IQkZ1SnpXWlVETmZ2a2FsRElIMkNaSmdrIn19.eyJhdWQiOiJodHRwczovL2lzc3Vlci5tZWR1c2EudGVzdCIsImlhdCI6MTc5ODAzNDc5OSwibm9uY2UiOiJub25jZS0xIn0.vsA_531cm56Uib3bEYkzVW1VmhsctvYwNL9o1l_Bgut98W35iRHMwK4evj_k_nJ5jzCff-OdMD4jOdap_3xhbw\\\"]},\\\"credential_configuration_id\\\":\\\"pid-sd-jwt\\\"}\"},\"response\":{\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"at\":\"2026-12-23T14:06:39.646Z\",\"body\":\"{\\\"credentials\\\":[{\\\"credential\\\":\\\"eyJ0eXAiOiJkYytzZC1qd3QiLCJhbGciOiJFUzI1NiIsIng1YyI6WyJNSUlCaWpDQ0FTK2dBd0lCQWdJUkFKWStWVWkzakE0cC9jYXY0YXFMRTUwd0NnWUlLb1pJemowRUF3SXdLakViTUJrR0ExVUVBeE1TVFdWa2RYTmhJRlJsYzNRZ1NYTnpkV1Z5TVFzd0NRWURWUVFHRXdKT1REQWVGdzB5TmpFeU1qTXhOREEyTXpsYUZ3MDBOakF4TURFd01EQXdNREJhTUNveEd6QVpCZ05WQkFNVEVrMWxaSFZ6WVNCVVpYTjBJRWx6YzNWbGNqRUxNQWtHQTFVRUJoTUNUa3d3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkNBQVNiS2kwY25yUndTNDB3VzZReEUyeW5nWTRHV2Q4ZTh6c0w2VjFoazhlRnl6RmFaNkdDQjhuYzNIeHJKcVJ2akEzQVhWRjdyeDljSm1qZG1ReS9JV3Uzb3pZd05EQUxCZ05WSFE4RUJBTUNCNEF3SlFZRFZSMFJCQjR3SElZYWFIUjBjSE02THk5cGMzTjFaWEl1YldWa2RYTmhMblJsYzNRd0NnWUlLb1pJemowRUF3SURTUUF3UmdJaEFLTlJQRzFvK3RwZDdyZi9aT0JpTktVaGFJRTV5Umx6aURjVTJnVWVnaUtZQWlFQW9XWVhIZmdhZEJVZERockNTbUZ5RjdUMkhSMmZrZ25aSVlzTnZRVlVFT0k9Il19.eyJ2Y3QiOiJ1cm46ZXVkaTpwaWQ6MSIsImV4cCI6MjAwMDAwMDAwMCwiY25mIjp7Imp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6InFWSC1lbkRLZFBsOVNvWmIxLU5wWS02Z19wTklsenl1LWxoMHB4M21oTU0iLCJ5Ijoid3l1X3I0WHZuUXczVFBNYThfSEJGdUp6V1pVRE5mdmthbERJSDJDWkpnayJ9fSwiaXNzIjoiaHR0cHM6Ly9pc3N1ZXIubWVkdXNhLnRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsIl9zZCI6WyJaYzhlVnNZcUI1WWV0TGx1TlhiLUNIbTBDM0Fsal9pOG9vNXBWYTFuZHhZIiwia2kyWXNzY2Zzcl9TWDVWQjhJVXlRaVJ5OFVFOUxuRTBqdzd3ZWxQa3VpcyJdLCJfc2RfYWxnIjoic2hhLTI1NiJ9.TokQR60SsTmfQAZR_QnPyKERcPp3WbVswf9v1lo_BhAQBP9cY_Kj9p-sD0ecGSPHkbPE6BhSiF0UaDBHYbwK8Q~WyJPVU83cjRHeHpDdkpISmw4IiwiZ2l2ZW5fbmFtZSIsIkFkYSJd~WyJOZk41aTBsMk90TF96eHk5IiwiZmFtaWx5X25hbWUiLCJMb3ZlbGFjZSJd~\\\"}]}\"}}],\"finishedAt\":\"2026-12-23T14:06:39.663Z\"},{\"name\":\"storage\",\"startedAt\":\"2026-12-23T14:06:39.666Z\",\"messages\":[],\"finishedAt\":\"2026-12-23T14:06:39.669Z\"}],\"offer\":\"openid-credential-offer://?credential_offer=%7B%22credential_issuer%22%3A%22https%3A%2F%2Fissuer.medusa.test%22%2C%22credential_configuration_ids%22%3A%5B%22pid-sd-jwt%22%5D%2C%22grants%22%3A%7B%22urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Apre-authorized_code%22%3A%7B%22pre-authorized_code%22%3A%22pre-code%22%7D%7D%7D\",\"counterparty\":\"https://issuer.medusa.test\",\"finishedAt\":\"2026-12-23T14:06:39.669Z\"},\"updatedAt\":\"2026-12-23T14:06:39.669Z\"}",
+        "tags": "{\"medusa\":\"exchange\",\"kind\":\"issuance\"}"
+      },
+      {
+        "type": "GenericRecord",
+        "id": "56ac2f11-8cf1-4ce6-854e-d791a6af06bc",
+        "value": "{\"_tags\":{\"medusa\":\"holder-key\",\"thumbprint\":\"Qp6WqF4now9xmmJ2JpnQLlv1e3I2dM2vwfSZL2lkXCs\"},\"metadata\":{},\"id\":\"56ac2f11-8cf1-4ce6-854e-d791a6af06bc\",\"createdAt\":\"2026-12-23T14:06:39.677Z\",\"content\":{\"keyId\":\"13298499-0315-4ca7-9a73-55b4771c72d3\"},\"updatedAt\":\"2026-12-23T14:06:39.677Z\"}",
+        "tags": "{\"medusa\":\"holder-key\",\"thumbprint\":\"Qp6WqF4now9xmmJ2JpnQLlv1e3I2dM2vwfSZL2lkXCs\"}"
+      },
+      {
+        "type": "MdocRecord",
+        "id": "884d0a27-da7b-476e-bcb7-ee22c9cd001c",
+        "value": "{\"_tags\":{},\"metadata\":{\"medusa:verification\":{\"verified\":true,\"checkedOn\":\"receipt\",\"checkedAt\":\"2026-12-23T14:06:39.721Z\",\"keyHeld\":true,\"findings\":[]}},\"multiInstanceState\":\"SingleInstanceUnused\",\"id\":\"884d0a27-da7b-476e-bcb7-ee22c9cd001c\",\"createdAt\":\"2026-12-23T14:06:39.720Z\",\"credentialInstances\":[{\"issuerSignedBase64Url\":\"ompuYW1lU3BhY2VzoXdldS5ldXJvcGEuZWMuZXVkaS5waWQuMYLYGFhmpGhkaWdlc3RJRBo8qwabZnJhbmRvbVggu1UUyI37MgeXBZSuLVXUuu3V3M9KqdAZr0IV_UwpngNxZWxlbWVudElkZW50aWZpZXJqZ2l2ZW5fbmFtZWxlbGVtZW50VmFsdWVjQWRh2BhYbKRoZGlnZXN0SUQaaTW7amZyYW5kb21YICogrQ3QT5lBRGR_eAANbrWsT9zKQrBAxZYnmIE1JBd3cWVsZW1lbnRJZGVudGlmaWVya2ZhbWlseV9uYW1lbGVsZW1lbnRWYWx1ZWhMb3ZlbGFjZWppc3N1ZXJBdXRohEOhASaiGCFZAY4wggGKMIIBL6ADAgECAhEAlj5VSLeMDin9xq_hqosTnTAKBggqhkjOPQQDAjAqMRswGQYDVQQDExJNZWR1c2EgVGVzdCBJc3N1ZXIxCzAJBgNVBAYTAk5MMB4XDTI2MTIyMzE0MDYzOVoXDTQ2MDEwMTAwMDAwMFowKjEbMBkGA1UEAxMSTWVkdXNhIFRlc3QgSXNzdWVyMQswCQYDVQQGEwJOTDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJsqLRyetHBLjTBbpDETbKeBjgZZ3x7zOwvpXWGTx4XLMVpnoYIHydzcfGsmpG-MDcBdUXuvH1wmaN2ZDL8ha7ejNjA0MAsGA1UdDwQEAwIHgDAlBgNVHREEHjAchhpodHRwczovL2lzc3Vlci5tZWR1c2EudGVzdDAKBggqhkjOPQQDAgNJADBGAiEAo1E8bWj62l3ut_9k4GI0pSFogTnJGXOINxTaBR6CIpgCIQChZhcd-Bp0FR0OGsJKYXIXtPYdHZ-SCdkhiw29BVQQ4gRYJDcyNGQzMTdhLWJkZDAtNDM2NC1hM2Q3LTRhNmQzMGIyZmI2ZlkBj9gYWQGKpmd2ZXJzaW9uYzEuMG9kaWdlc3RBbGdvcml0aG1nU0hBLTI1Nmx2YWx1ZURpZ2VzdHOhd2V1LmV1cm9wYS5lYy5ldWRpLnBpZC4xoho8qwabWCBvb5qjrlg73wCtYWIDbjXs_CEp_RNfk99KZUyjW_tuMRppNbtqWCC_GNlR1IEPMBM-65lhNiXI4t0GYMpb5Cc1yQaBY4u_yG1kZXZpY2VLZXlJbmZvoWlkZXZpY2VLZXmkAQIgASFYIKRu7nLrJh0NhRS9jK8Okn3OZ1KPba8ufl7OZhFCuvNqIlggffZbs_v9FDTIDIYdCs9r4PVlYcxMufpbOYGPCfll4HlnZG9jVHlwZXdldS5ldXJvcGEuZWMuZXVkaS5waWQuMWx2YWxpZGl0eUluZm-jZnNpZ25lZMB0MjAyNi0xMi0yM1QxNDowNjozOVppdmFsaWRGcm9twHQyMDI2LTEyLTIzVDE0OjA2OjM5Wmp2YWxpZFVudGlswHQyMDM2LTAxLTAxVDAwOjAwOjAwWlhAUZJUjibE8Xk4n69XFGY3W507u6Y4H1gsqE8Fnqcbg2oZQJe4IiM7_N72DPUdTnIyftv20H9EwJF9yNNjEW7BIw\",\"kmsKeyId\":\"13298499-0315-4ca7-9a73-55b4771c72d3\"}],\"updatedAt\":\"2026-12-23T14:06:39.722Z\"}",
+        "tags": "{\"docType\":\"eu.europa.ec.eudi.pid.1\",\"alg\":\"ES256\",\"multiInstanceState\":\"SingleInstanceUnused\"}"
+      }
+    ],
+    "keys": [
+      {
+        "id": "5cf4366c-2170-40a3-bd1f-028c32e1e1c7",
+        "jwk": "{\"kty\":\"EC\",\"x\":\"cNC7YAWMhVRho9fLQI4sQ5dd_xsTqoIhVAHeOpzrrog\",\"y\":\"8S2j4S1tflqIw6EOQx6fThQ2LZuslH6T7K6E1yRCa28\",\"crv\":\"P-256\",\"d\":\"jfzIBezdVC64WnRH-tl5Ui4pqDWql3oxCFaIGfOsISY\",\"kid\":\"5cf4366c-2170-40a3-bd1f-028c32e1e1c7\"}"
+      },
+      {
+        "id": "00e18577-a6c6-4454-acd0-57c2a410abd6",
+        "jwk": "{\"kty\":\"EC\",\"x\":\"qVH-enDKdPl9SoZb1-NpY-6g_pNIlzyu-lh0px3mhMM\",\"y\":\"wyu_r4XvnQw3TPMa8_HBFuJzWZUDNfvkalDIH2CZJgk\",\"crv\":\"P-256\",\"d\":\"YQ--aHeYYo-WPTR5lN0nmQjR9sv1dtKUOMViHJC5_IU\",\"kid\":\"00e18577-a6c6-4454-acd0-57c2a410abd6\"}"
+      },
+      {
+        "id": "a81e6f52-9a42-4621-b04b-212e46b6999a",
+        "jwk": "{\"kty\":\"EC\",\"x\":\"E8ldE7M126YL1aCKLxtECJc6Abij6TcIhuJwv-LnILw\",\"y\":\"k30DmRMU4_iHc1l-f7-kqze8kjitmwAZU7YlEHjZiIs\",\"crv\":\"P-256\",\"d\":\"diW-G4YYiKWjA4nrNkUDZrbwkKRtT7_QakHVPd-kiAI\",\"kid\":\"a81e6f52-9a42-4621-b04b-212e46b6999a\"}"
+      },
+      {
+        "id": "13298499-0315-4ca7-9a73-55b4771c72d3",
+        "jwk": "{\"kty\":\"EC\",\"x\":\"pG7ucusmHQ2FFL2Mrw6Sfc5nUo9try5-Xs5mEUK682o\",\"y\":\"ffZbs_v9FDTIDIYdCs9r4PVlYcxMufpbOYGPCfll4Hk\",\"crv\":\"P-256\",\"d\":\"w0aePJCaWcMgWXygYgn_ZzeI5Drw_AJhEDdB9aPj0v0\",\"kid\":\"13298499-0315-4ca7-9a73-55b4771c72d3\"}"
+      }
+    ]
+  },
+  "browser": {
+    "records": [
+      {
+        "type": "GenericRecord",
+        "id": "7d404b63-e08f-47e8-b4d1-5812ce5affe2",
+        "json": "{\"_tags\":{\"medusa\":\"holder-key\",\"thumbprint\":\"hp4l39Y9QEnpsv0pyCJzcB9gqHXlwptwpwRjH77SLmU\"},\"metadata\":{},\"id\":\"7d404b63-e08f-47e8-b4d1-5812ce5affe2\",\"createdAt\":\"2026-12-23T14:06:40.298Z\",\"content\":{\"keyId\":\"11d06430-65a3-4b3b-a853-b7077b5c237f\"},\"updatedAt\":\"2026-12-23T14:06:40.298Z\"}",
+        "tags": {
+          "medusa": "holder-key",
+          "thumbprint": "hp4l39Y9QEnpsv0pyCJzcB9gqHXlwptwpwRjH77SLmU"
+        }
+      },
+      {
+        "type": "GenericRecord",
+        "id": "c1d1a467-2003-4b6c-b53a-34b0b1730c1f",
+        "json": "{\"_tags\":{\"medusa\":\"holder-key\",\"thumbprint\":\"qek_HS32vgleqIfWIzX3LsIbShrw-z5Il5GJsMyZrp4\"},\"metadata\":{},\"id\":\"c1d1a467-2003-4b6c-b53a-34b0b1730c1f\",\"createdAt\":\"2026-12-23T14:06:40.323Z\",\"content\":{\"keyId\":\"9266eacb-f43e-42d5-98e8-60acc7c2f366\"},\"updatedAt\":\"2026-12-23T14:06:40.323Z\"}",
+        "tags": {
+          "medusa": "holder-key",
+          "thumbprint": "qek_HS32vgleqIfWIzX3LsIbShrw-z5Il5GJsMyZrp4"
+        }
+      },
+      {
+        "type": "MdocRecord",
+        "id": "b19959ff-d1d5-43b3-a910-f21e7add7ce1",
+        "json": "{\"_tags\":{},\"metadata\":{\"medusa:verification\":{\"verified\":true,\"checkedOn\":\"receipt\",\"checkedAt\":\"2026-12-23T14:06:40.348Z\",\"keyHeld\":true,\"findings\":[]}},\"multiInstanceState\":\"SingleInstanceUnused\",\"id\":\"b19959ff-d1d5-43b3-a910-f21e7add7ce1\",\"createdAt\":\"2026-12-23T14:06:40.347Z\",\"credentialInstances\":[{\"issuerSignedBase64Url\":\"ompuYW1lU3BhY2VzoXdldS5ldXJvcGEuZWMuZXVkaS5waWQuMYLYGFhmpGhkaWdlc3RJRBpGQJpVZnJhbmRvbVggBknE_qgHzygVwuvNhwkQ1g91HKpj_DAIyXorPW1JzUhxZWxlbWVudElkZW50aWZpZXJqZ2l2ZW5fbmFtZWxlbGVtZW50VmFsdWVjQWRh2BhYbKRoZGlnZXN0SUQaTsldymZyYW5kb21YIGRQTaGhac9QNwzQXGMO6pJsIwcW5LUvz_E7ioazqpKBcWVsZW1lbnRJZGVudGlmaWVya2ZhbWlseV9uYW1lbGVsZW1lbnRWYWx1ZWhMb3ZlbGFjZWppc3N1ZXJBdXRohEOhASaiGCFZAYswggGHMIIBLqADAgECAhBDHLRikiiNP0syxYOULUsfMAoGCCqGSM49BAMCMCoxGzAZBgNVBAMTEk1lZHVzYSBUZXN0IElzc3VlcjELMAkGA1UEBhMCTkwwHhcNMjYxMjIzMTQwNjQwWhcNNDYwMTAxMDAwMDAwWjAqMRswGQYDVQQDExJNZWR1c2EgVGVzdCBJc3N1ZXIxCzAJBgNVBAYTAk5MMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3lKYChbC0sOyekZfAEDF9EWColHiSvJqL__-zh3mYzcqkIQxMW4rUnnThmJHsf-hfWk0vjrSwQSTUgVB2YaB6M2MDQwCwYDVR0PBAQDAgeAMCUGA1UdEQQeMByGGmh0dHBzOi8vaXNzdWVyLm1lZHVzYS50ZXN0MAoGCCqGSM49BAMCA0cAMEQCIEVQV5moUlImATlJUShHuUK0HKenlUcxICEu8RI6Pe9UAiButMNcR5Iwypc52_tqsKUtETlMQ1-hJOmv2D4sEtfz9wRYJGRkYzEyZTk1LWMzNjQtNGRlOS04NzY3LTRhNjdmM2JiNjUxMlkBj9gYWQGKpmd2ZXJzaW9uYzEuMG9kaWdlc3RBbGdvcml0aG1nU0hBLTI1Nmx2YWx1ZURpZ2VzdHOhd2V1LmV1cm9wYS5lYy5ldWRpLnBpZC4xohpGQJpVWCBn2_WV5yQNcU7ntcxD-t8afYtpK8c5pf1BJTdjse1wkhpOyV3KWCAK4bz3o2A30ZvwjAmH5DLFs5tRBLpPlP3rRflmhDfpjW1kZXZpY2VLZXlJbmZvoWlkZXZpY2VLZXmkAQIgASFYINV98aVKmEsbBIfG6RAh5eqewqcKx9Nspv4-03eENrefIlggcBKjzuD-Dsd07qc7FDkU1EiBCX1WRTszqLgq7lEhVr5nZG9jVHlwZXdldS5ldXJvcGEuZWMuZXVkaS5waWQuMWx2YWxpZGl0eUluZm-jZnNpZ25lZMB0MjAyNi0xMi0yM1QxNDowNjo0MFppdmFsaWRGcm9twHQyMDI2LTEyLTIzVDE0OjA2OjQwWmp2YWxpZFVudGlswHQyMDM2LTAxLTAxVDAwOjAwOjAwWlhAgsFA-TU5OQ24MuxFuxQ-6QjAmn6J18Hja07G58r-PPTJjozozGRk_gLPGlEIinNmNeUYpv1VgrD_OGBLxzr-Sg\",\"kmsKeyId\":\"9266eacb-f43e-42d5-98e8-60acc7c2f366\"}],\"updatedAt\":\"2026-12-23T14:06:40.348Z\"}",
+        "tags": {
+          "docType": "eu.europa.ec.eudi.pid.1",
+          "alg": "ES256",
+          "multiInstanceState": "SingleInstanceUnused"
+        }
+      },
+      {
+        "type": "SdJwtVcRecord",
+        "id": "a4c8a59f-32be-4c42-87bf-cf5498c77645",
+        "json": "{\"_tags\":{},\"metadata\":{\"medusa:verification\":{\"verified\":true,\"checkedOn\":\"receipt\",\"checkedAt\":\"2026-12-23T14:06:40.315Z\",\"keyHeld\":true,\"findings\":[]}},\"multiInstanceState\":\"SingleInstanceUnused\",\"id\":\"a4c8a59f-32be-4c42-87bf-cf5498c77645\",\"createdAt\":\"2026-12-23T14:06:40.313Z\",\"credentialInstances\":[{\"compactSdJwtVc\":\"eyJ0eXAiOiJkYytzZC1qd3QiLCJhbGciOiJFUzI1NiIsIng1YyI6WyJNSUlCaHpDQ0FTNmdBd0lCQWdJUVF4eTBZcElvalQ5TE1zV0RsQzFMSHpBS0JnZ3Foa2pPUFFRREFqQXFNUnN3R1FZRFZRUURFeEpOWldSMWMyRWdWR1Z6ZENCSmMzTjFaWEl4Q3pBSkJnTlZCQVlUQWs1TU1CNFhEVEkyTVRJeU16RTBNRFkwTUZvWERUUTJNREV3TVRBd01EQXdNRm93S2pFYk1Ca0dBMVVFQXhNU1RXVmtkWE5oSUZSbGMzUWdTWE56ZFdWeU1Rc3dDUVlEVlFRR0V3Sk9UREJaTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEEwSUFCRmQ1U21Bb1d3dExEc25wR1h3QkF4ZlJGZ3FKUjRrcnlhaS8vL3M0ZDVtTTNLcENFTVRGdUsxSjUwNFppUjdIL29YMXBOTDQ2MHNFRWsxSUZRZG1HZ2VqTmpBME1Bc0dBMVVkRHdRRUF3SUhnREFsQmdOVkhSRUVIakFjaGhwb2RIUndjem92TDJsemMzVmxjaTV0WldSMWMyRXVkR1Z6ZERBS0JnZ3Foa2pPUFFRREFnTkhBREJFQWlCRlVGZVpxRkpTSmdFNVNWRW9SN2xDdEJ5bnA1VkhNU0FoTHZFU09qM3ZWQUlnYnJURFhFZVNNTXFYT2R2N2FyQ2xMUkU1VEVOZm9TVHByOWcrTEJMWDgvYz0iXX0.eyJ2Y3QiOiJ1cm46ZXVkaTpwaWQ6MSIsImV4cCI6MjAwMDAwMDAwMCwiY25mIjp7Imp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6InJ6UHlITnV3ck5CaFA3cFVkcmVWS19hM2ZEeWNsWHNGQnFsY3J0YzVtOGsiLCJ5IjoibTJBZk1ISHJIeGdoakVNYWQwMGlzMWl0TGFDcmhyQ2dKT2xXXzhyMS11MCJ9fSwiaXNzIjoiaHR0cHM6Ly9pc3N1ZXIubWVkdXNhLnRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsIl9zZCI6WyJldGk1YzVyQjVDdGYtRDR2ZVZtcGNhcnZ2Z3d6VFJHRGFpcWpBLW1uTGE0IiwieEZyQjJUM2ltQUlKMlNCR2I1TEF2ZGhjc1J5dExuY1UzRExSY3lidnZ2MCJdLCJfc2RfYWxnIjoic2hhLTI1NiJ9.dl2LEZ_WsTnvi1iH28DHtFDs8eWYol_s8YyCRq2vpAdal_G9KZSlK0ad6XqMMRmB8eTdrjb7zCQ9CHdjc5QQOg~WyJmUU04c29Hd3ZIY0xNRWw0IiwiZ2l2ZW5fbmFtZSIsIkFkYSJd~WyIzbE5GME1YSjR5UW5oQXAyIiwiZmFtaWx5X25hbWUiLCJMb3ZlbGFjZSJd~\",\"kmsKeyId\":\"11d06430-65a3-4b3b-a853-b7077b5c237f\"}],\"updatedAt\":\"2026-12-23T14:06:40.316Z\"}",
+        "tags": {
+          "vct": "urn:eudi:pid:1",
+          "extendedVctValues": [],
+          "sdAlg": "sha-256",
+          "alg": "ES256",
+          "multiInstanceState": "SingleInstanceUnused"
+        }
+      },
+      {
+        "type": "StorageVersionRecord",
+        "id": "STORAGE_VERSION_RECORD_ID",
+        "json": "{\"_tags\":{},\"metadata\":{},\"id\":\"STORAGE_VERSION_RECORD_ID\",\"createdAt\":\"2026-12-23T14:06:40.289Z\",\"storageVersion\":\"0.5\",\"updatedAt\":\"2026-12-23T14:06:40.289Z\"}",
+        "tags": {}
+      }
+    ],
+    "keys": [
+      {
+        "keyId": "11d06430-65a3-4b3b-a853-b7077b5c237f",
+        "publicJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "rzPyHNuwrNBhP7pUdreVK_a3fDyclXsFBqlcrtc5m8k",
+          "y": "m2AfMHHrHxghjEMad00is1itLaCrhrCgJOlW_8r1-u0",
+          "kid": "11d06430-65a3-4b3b-a853-b7077b5c237f"
+        },
+        "privateJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "rzPyHNuwrNBhP7pUdreVK_a3fDyclXsFBqlcrtc5m8k",
+          "y": "m2AfMHHrHxghjEMad00is1itLaCrhrCgJOlW_8r1-u0",
+          "d": "-KbPV1lvqVnQL0YRY1oYNH3ze-k_-bHInGUaLOXWjOk"
+        }
+      },
+      {
+        "keyId": "4ad17a84-2b4d-4da1-b4d5-91a4f628515c",
+        "publicJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "64t3ivP8f995oIKXmR6f-Es2XJmNWb5k6Q2Jq49-YO4",
+          "y": "i79z5YqN-_x2ofEw1iwgigahrd8PYhRx0PzkGLGimFQ",
+          "kid": "4ad17a84-2b4d-4da1-b4d5-91a4f628515c"
+        },
+        "privateJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "64t3ivP8f995oIKXmR6f-Es2XJmNWb5k6Q2Jq49-YO4",
+          "y": "i79z5YqN-_x2ofEw1iwgigahrd8PYhRx0PzkGLGimFQ",
+          "d": "RN4jZWNKTRo05l5HoEJXCvW3sU9yXZl6uDA30GMRadU"
+        }
+      },
+      {
+        "keyId": "9266eacb-f43e-42d5-98e8-60acc7c2f366",
+        "publicJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "1X3xpUqYSxsEh8bpECHl6p7CpwrH02ym_j7Td4Q2t58",
+          "y": "cBKjzuD-Dsd07qc7FDkU1EiBCX1WRTszqLgq7lEhVr4",
+          "kid": "9266eacb-f43e-42d5-98e8-60acc7c2f366"
+        },
+        "privateJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "1X3xpUqYSxsEh8bpECHl6p7CpwrH02ym_j7Td4Q2t58",
+          "y": "cBKjzuD-Dsd07qc7FDkU1EiBCX1WRTszqLgq7lEhVr4",
+          "d": "5NUwSCNCAwdHfnQa5vuesmOqmW57oaOFz-EhsAfliFw"
+        }
+      },
+      {
+        "keyId": "b69b0135-3e0f-40f8-b2a2-52e59394e62d",
+        "publicJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "qjl3wD7byWJTnit2hrCY-SW8NdBkds7U6MRNsxInSU0",
+          "y": "n_gnPWg-4DkIWdt9ShKc7_n0mET0Er8IvGsB9Opu23c",
+          "kid": "b69b0135-3e0f-40f8-b2a2-52e59394e62d"
+        },
+        "privateJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "qjl3wD7byWJTnit2hrCY-SW8NdBkds7U6MRNsxInSU0",
+          "y": "n_gnPWg-4DkIWdt9ShKc7_n0mET0Er8IvGsB9Opu23c",
+          "d": "pHq9FzbTBFi2RAsIigiFAJLvDCSPbPcYV5vRK8QNzDY"
+        }
+      }
+    ]
+  }
+}

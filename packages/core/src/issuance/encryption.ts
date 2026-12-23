@@ -102,8 +102,28 @@ export function planEncryption(credentialIssuer: unknown, encrypt: boolean): Enc
 }
 
 /**
+ * The resolved offer without the issuer's encryption parameters, for Credo's credential request: Credo 0.8 encrypts the
+ * request, and asks for an encrypted response, by itself when they require it, and medusa's fetch layer would encrypt
+ * the result once more. medusa's own plan (`planEncryption`), the log and the findings read the metadata as received.
+ */
+export function withoutEncryptionMetadata<
+  Offer extends {
+    metadata: {
+      credentialIssuer: { credential_request_encryption?: unknown; credential_response_encryption?: unknown }
+    }
+  },
+>(offer: Offer): Offer {
+  const {
+    credential_request_encryption: _request,
+    credential_response_encryption: _response,
+    ...credentialIssuer
+  } = offer.metadata.credentialIssuer
+  return { ...offer, metadata: { ...offer.metadata, credentialIssuer } }
+}
+
+/**
  * The wallet's fetch, encrypting the credential requests made during `during` and decrypting their responses, so
- * Credo, which sends neither encrypted, still reads plain JSON. It wraps the recorder's fetch: the exchange log
+ * Credo, told of no encryption (`withoutEncryptionMetadata`), still reads plain JSON. It wraps the recorder's fetch: the exchange log
  * keeps the JWEs as sent and received, with their plaintext beside them. A response that breaks the encryption medusa
  * asked for, but can still be read (in clear, or under another `enc` or `kid`), is an `error` finding of area
  * `issuance` and is read all the same: only strict mode refuses it (`issuance.ts`). One that cannot be decrypted

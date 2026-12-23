@@ -290,7 +290,8 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       (await wallet.exchanges.list())[0]?.findings
         .filter(({ code }) => code.startsWith('vci.key_attestation.'))
         .map(({ code, severity, step }) => `${severity} ${step} ${code.slice('vci.key_attestation.'.length)}`)
-    const x5c = ['bm90IGEgY2VydGlmaWNhdGU=']
+    // A DER SEQUENCE, all the OpenID4VCI library asks of a certificate, that is none.
+    const x5c = ['MAMCAQE=']
 
     it.each(['jwt', 'attestation'] as const)('sends it in the %s proof and reports it', async (proofType) => {
       offering(['jwt', 'attestation'], { key_storage: ['iso_18045_basic'] })
@@ -318,6 +319,7 @@ describe.each(platforms)('proof types on the %s platform', (_name, platformFor) 
       ['no iat', { payload: { iat: undefined } }, 'it has no iat', 'iat_missing'],
       ['alg none', { header: { alg: 'none' } }, 'it is not signed', 'alg_invalid'],
       ['an x5c of numbers', { header: { x5c: [1] } }, 'its x5c is not an array of strings', 'x5c_invalid'],
+      ['an x5c of no DER', { header: { x5c: ['bm90IGEgY2VydGlmaWNhdGU='] } }, 'its x5c is not a chain', 'x5c_invalid'],
       ['jwk and kid', { header: { jwk: { kty: 'EC' }, kid: '1' } }, 'its header has both jwk and kid', 'x5c_missing'],
       ['no level', { payload: { key_storage: [] } }, 'its key_storage is not a non-empty array', 'claim_malformed'],
       ['no URL', { payload: { certification: 'x' } }, 'its certification is not a URL', 'claim_malformed'],

@@ -106,7 +106,8 @@ describe('what a wallet provider attestation is found with', () => {
         ...payload,
       }),
     ].join('.')
-    const signed = await agent.kms.sign({ keyId, algorithm: 'ES256', data: new TextEncoder().encode(input) })
+    const data = new TextEncoder().encode(input)
+    const signed = await agent.kms.sign({ keyId, algorithm: 'ES256', data, expectedPublicJwk: null })
     return `${input}.${signature ?? Buffer.from(signed.signature).toString('base64url')}`
   }
 

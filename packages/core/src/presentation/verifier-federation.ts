@@ -30,7 +30,7 @@ const SPEC = 'OpenID4VP 1.0 §5.9.3'
  * A Request Object under `openid_federation` that names no `kid`. OpenID4VP 1.0 §5.9.3 has OpenID Federation's
  * processing rules followed, and OpenID Federation 1.0 §12.1.1 passes a Request Object as OpenID Connect Core 1.0 does,
  * whose §10.1 requires a `kid` when the signer's JWK Set lists several keys: an `error` then. With one key, or when the
- * federation gives no metadata to count them in, no text requires it: a `warning`, since `@openid4vc/openid4vp` 0.6.0
+ * federation gives no metadata to count them in, no text requires it: a `warning`, since `@openid4vc/openid4vp` 0.11.0
  * (`verifyJarRequestObject`), and so the wallets built on it, refuse it all the same.
  */
 function federationKidMissing(entityId: string, keys: number | undefined): Finding {

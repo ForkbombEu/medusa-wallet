@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { NativeAskar } from '@askar-ts/nodejs'
 import { AskarModule } from '@credo-ts/askar'
 import { Agent, ConsoleLogger, DateOnly, LogLevel } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
 import { nodePlatform } from '@medusa-wallet/node'
-import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   CredentialNotFoundError,
@@ -123,7 +123,7 @@ describe('wallet', () => {
       dependencies: agentDependencies,
       modules: {
         askar: new AskarModule({
-          askar: askarNodeJS,
+          askar: NativeAskar,
           store: { id: 'medusa', key: 'secret', database: { type: 'sqlite', config: { path: askarPath } } },
         }),
       },

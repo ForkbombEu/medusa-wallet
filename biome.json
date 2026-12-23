@@ -70,7 +70,7 @@
                     "message": "core runs on every platform: Node.js APIs belong in a platform adapter such as packages/node."
                   },
                   {
-                    "group": ["@credo-ts/node", "@credo-ts/askar", "@openwallet-foundation/*"],
+                    "group": ["@credo-ts/node", "@credo-ts/askar", "@openwallet-foundation/*", "@askar-ts/*"],
                     "message": "core is platform-neutral: storage, keys and runtime dependencies come from the WalletPlatform passed to openWallet."
                   }
                 ]
@@ -99,7 +99,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@credo-ts/askar", "@openwallet-foundation/*"],
+                    "group": ["@credo-ts/askar", "@openwallet-foundation/*", "@askar-ts/*"],
                     "message": "The Node.js platform loads no native addon: storage is node:sqlite and keys are @credo-ts/node's node:crypto KMS."
                   }
                 ]
@@ -139,7 +139,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@credo-ts/*", "@openid4vc/*", "@openwallet-foundation/*"],
+                    "group": ["@credo-ts/*", "@openid4vc/*", "@openwallet-foundation/*", "@askar-ts/*"],
                     "message": "The CLI talks only to @medusa-wallet/core: add what you need to core's public API."
                   }
                 ]
@@ -162,7 +162,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@credo-ts/*", "@openid4vc/*", "@openwallet-foundation/*"],
+                    "group": ["@credo-ts/*", "@openid4vc/*", "@openwallet-foundation/*", "@askar-ts/*"],
                     "message": "The web app talks only to @medusa-wallet/core and @medusa-wallet/browser: add what you need to core's public API."
                   }
                 ]

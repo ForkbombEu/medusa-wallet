@@ -44,7 +44,7 @@ import {
   type RequestRewrite,
   withAuthorizationDetails,
 } from './authorization-details.js'
-import { type CredentialEncryption, planEncryption } from './encryption.js'
+import { type CredentialEncryption, planEncryption, withoutEncryptionMetadata } from './encryption.js'
 import { issuerAnchorFindings } from './issuer-x509.js'
 import { NOTIFICATION_METADATA_KEY, sendNotification, toNotificationContext } from './notification.js'
 import { advertisingGrant, credoOfferFor, type ResolvedOffer, toResolvedOffer } from './offer.js'
@@ -273,7 +273,7 @@ export function createIssuance(
 
   /**
    * The offer's `issuer_state`, added to the request to the authorization servers' interactive authorization
-   * endpoints: `@openid4vc/openid4vci` 0.6.0 leaves it out there, though OpenID4VCI 1.0 §4.1.1 has the wallet send it
+   * endpoints: `@openid4vc/openid4vci` 0.11.0 leaves it out there, though OpenID4VCI 1.0 §4.1.1 has the wallet send it
    * in the authorization request. Undefined when the offer has none or no server has such an endpoint.
    */
   function issuerStateRewrite(
@@ -354,11 +354,12 @@ export function createIssuance(
           : undefined
         let response: CredentialResponse
         try {
+          // Credo sees the offer without the issuer's encryption metadata, so medusa's fetch layer alone encrypts.
           response = await details.during(rewrite ? [rewrite] : [], () =>
             encryption.during(plan, () =>
               verification.during(() =>
                 holder.requestCredentials({
-                  resolvedCredentialOffer,
+                  resolvedCredentialOffer: withoutEncryptionMetadata(resolvedCredentialOffer),
                   accessToken: token.accessToken,
                   ...(cNonce !== undefined && { cNonce }),
                   ...(issued.dpop !== undefined && { dpop: issued.dpop }),
@@ -527,7 +528,7 @@ export function createIssuance(
             }),
         )
       } catch (cause) {
-        // Credo 0.7.5 refuses interactive authorization itself (`STANDARDS.md`, To confirm).
+        // Credo 0.8.0-alpha refuses interactive authorization itself (`STANDARDS.md`, To confirm).
         if (/Interactive Authorization is not supported/.test(errorMessage(cause))) {
           throw new IssuanceError(PRESENTATION_DURING_ISSUANCE('interactive authorization endpoint'), undefined, {
             cause,

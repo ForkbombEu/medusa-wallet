@@ -9,6 +9,7 @@ import {
   readNotificationContext,
 } from '../issuance/notification.js'
 import { keepReport, type ReceiptVerification, toReport } from '../issuance/receipt.js'
+import { UNHELD_KEY_ID } from '../keys/holder-keys.js'
 import { decodeMdocRecord, decodeSdJwtVcRecord } from './decode.js'
 import type { CheckStatus, CheckStatusOptions, CredentialStatus } from './status.js'
 import type { Credential } from './types.js'
@@ -138,7 +139,10 @@ export function createCredentialRepository(
       if (input.includes('~')) {
         let record: SdJwtVcRecord
         try {
-          record = SdJwtVcRecord.fromSdJwtVc(agent.sdJwtVc.fromCompact(input))
+          const sdJwtVc = agent.sdJwtVc.fromCompact(input)
+          // Credo stores no credential bound to a JWK without a key id: `verified` replaces it with the wallet's own.
+          if (sdJwtVc.holder?.method === 'jwk') sdJwtVc.kmsKeyId = UNHELD_KEY_ID
+          record = SdJwtVcRecord.fromSdJwtVc(sdJwtVc)
         } catch (cause) {
           const error = new UnsupportedCredentialError('Input looks like an SD-JWT but could not be parsed', { cause })
           error.findings = await receipt.undecodable(input, cause)
@@ -148,7 +152,9 @@ export function createCredentialRepository(
       }
       let record: MdocRecord
       try {
-        record = MdocRecord.fromMdoc(Mdoc.fromBase64Url(input))
+        const mdoc = Mdoc.fromBase64Url(input)
+        mdoc.deviceKeyId = UNHELD_KEY_ID
+        record = MdocRecord.fromMdoc(mdoc)
       } catch (cause) {
         throw new UnsupportedCredentialError('Input is neither a compact SD-JWT VC nor a base64url mdoc', { cause })
       }
