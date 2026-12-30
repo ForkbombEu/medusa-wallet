@@ -29,6 +29,7 @@ import {
   SD_JWT_PID_DCQL,
   walletError,
 } from './support/capture-wallet.js'
+import { retryUpstream } from './support/upstream.js'
 
 /*
  * OpenID4VP 1.0 against a misbehaving capture-wallet verifier: its test-only (FCAF) scenarios deliver a request that
@@ -533,14 +534,15 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       allowInsecureHttp,
       strict: { enabled: true, areas: ['trust'] },
     })
-    const session = await createIssuanceSession({
-      issuer_configuration_id: ISSUER,
-      credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
-      flow: 'pre_authorized_code',
+    // Vitest does not retry a hook. A failed attempt stores nothing.
+    const [credential] = await retryUpstream('receiving the PID', async () => {
+      const session = await createIssuanceSession({
+        issuer_configuration_id: ISSUER,
+        credential_configuration_id: 'urn:eu.europa.ec.eudi:pid:1.sd-jwt.jwt-proof',
+        flow: 'pre_authorized_code',
+      })
+      return wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(session.deeplink))
     })
-    const [credential] = await wallet.issuance.receivePreAuthorized(
-      await wallet.issuance.resolveOffer(session.deeplink),
-    )
     if (!credential) throw new Error(`${ISSUER} issued no SD-JWT VC PID`)
     pid = credential
     fcafDisabled = await fcafScenariosDisabled()
@@ -752,8 +754,10 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier', () => {
       let strictAnchoredWallet: Wallet
 
       beforeAll(async () => {
-        const created = await createPresentationSession(BASE)
-        const request = await wallet.presentation.resolveRequest(created.deeplink)
+        const request = await retryUpstream('resolving a request for its certificate chain', async () => {
+          const created = await createPresentationSession(BASE)
+          return wallet.presentation.resolveRequest(created.deeplink)
+        })
         const signer = request.verifier.signer
         const anchor = signer?.chain?.at(-1)?.der
         if (signer?.method !== 'x5c' || anchor === undefined) {

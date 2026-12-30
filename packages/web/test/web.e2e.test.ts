@@ -12,6 +12,7 @@ import {
 } from '../../core/test/support/capture-wallet.js'
 import { generateKeyAttester } from '../../core/test/support/certificate.js'
 import { TestIssuer } from '../../core/test/support/test-issuer.js'
+import { retryUpstream } from '../../core/test/support/upstream.js'
 import { DEPLOYMENT_ATTESTER, OWN_ATTESTER } from '../src/lib/settings.js'
 
 // Smoke test of the built app in a real browser against capture-wallet, through the default CORS proxy (ghisa).
@@ -38,19 +39,26 @@ const DEVICE_BOUND_SESSION = {
 // The session of each offer, to read what capture-wallet heard.
 const sessions = new Map<string, string>()
 
-/** A capture-wallet session for `flow`, returning its id and offer deeplink. */
+/**
+ * A capture-wallet session for `flow`, returning its id and offer deeplink. Asked for again on an upstream failure:
+ * neither the hook nor these tests are retried, and nothing has used the session yet.
+ */
 async function createSession(
   flow: 'pre_authorized_code' | 'authorization_code',
   session: Record<string, string> = SESSION,
   options: Record<string, unknown> = {},
 ): Promise<{ session_id: string; deeplink: string }> {
-  const response = await fetch(`${captureWalletUrl}/sessions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...session, flow, ...options }),
+  return retryUpstream('POST /sessions', async () => {
+    const response = await fetch(`${captureWalletUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...session, flow, ...options }),
+    })
+    // Not an assertion: one is never taken for an upstream failure.
+    if (!response.ok)
+      throw new Error(`capture-wallet ${response.url}: HTTP ${response.status} ${await response.text()}`)
+    return (await response.json()) as { session_id: string; deeplink: string }
   })
-  expect(response.ok).toBe(true)
-  return (await response.json()) as { session_id: string; deeplink: string }
 }
 
 /** A capture-wallet session for `flow`, returning its offer deeplink. */
