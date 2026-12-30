@@ -20,6 +20,7 @@ import {
   type PresentationSession,
   SD_JWT_PID_DCQL,
 } from './support/capture-wallet.js'
+import { retryUpstream } from './support/upstream.js'
 
 /*
  * DCQL beyond one credential per query against capture-wallet's verifier, each case a session with a dcql_query of
@@ -45,15 +46,16 @@ describe.skipIf(!captureWalletUrl)('capture-wallet verifier, DCQL', () => {
   const sdJwts: Credential[] = []
   let mdoc: Credential
 
+  // For the hook below, which Vitest does not retry. A failed attempt stores nothing.
   async function receive(configuration: string): Promise<Credential> {
-    const session = await createIssuanceSession({
-      issuer_configuration_id: ISSUER,
-      credential_configuration_id: configuration,
-      flow: 'pre_authorized_code',
+    const [credential] = await retryUpstream(`receiving ${configuration}`, async () => {
+      const session = await createIssuanceSession({
+        issuer_configuration_id: ISSUER,
+        credential_configuration_id: configuration,
+        flow: 'pre_authorized_code',
+      })
+      return wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(session.deeplink))
     })
-    const [credential] = await wallet.issuance.receivePreAuthorized(
-      await wallet.issuance.resolveOffer(session.deeplink),
-    )
     if (!credential) throw new Error(`${ISSUER} issued no ${configuration}`)
     return credential
   }

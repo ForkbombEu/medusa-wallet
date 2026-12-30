@@ -25,6 +25,7 @@ import {
   SD_JWT_PID_DCQL,
 } from './support/capture-wallet.js'
 import { TestIssuer } from './support/test-issuer.js'
+import { retryUpstream } from './support/upstream.js'
 
 /*
  * OpenID4VP 1.0 against capture-wallet's verifier: a PID received from its `eu-pid-jwt-proof-only` issuer, as SD-JWT
@@ -81,18 +82,21 @@ const allChecksPass = (session: PresentationSession, transactionData: boolean) =
   })
 }
 
-/** A PID in each format from capture-wallet's `eu-pid-jwt-proof-only` issuer. */
+/**
+ * A PID in each format from capture-wallet's `eu-pid-jwt-proof-only` issuer. Hooks call it, which Vitest does not retry:
+ * each PID is asked for again, in a new session, on an upstream failure. A failed attempt stores nothing.
+ */
 async function receivePids(wallet: Wallet): Promise<Record<Format, Credential>> {
   const held = {} as Record<Format, Credential>
   for (const format of Object.keys(CONFIGURATIONS) as Format[]) {
-    const session = await createIssuanceSession({
-      issuer_configuration_id: ISSUER,
-      credential_configuration_id: CONFIGURATIONS[format],
-      flow: 'pre_authorized_code',
+    const [credential] = await retryUpstream(`receiving the ${format} PID`, async () => {
+      const session = await createIssuanceSession({
+        issuer_configuration_id: ISSUER,
+        credential_configuration_id: CONFIGURATIONS[format],
+        flow: 'pre_authorized_code',
+      })
+      return wallet.issuance.receivePreAuthorized(await wallet.issuance.resolveOffer(session.deeplink))
     })
-    const [credential] = await wallet.issuance.receivePreAuthorized(
-      await wallet.issuance.resolveOffer(session.deeplink),
-    )
     if (!credential) throw new Error(`${ISSUER} issued no ${format} PID`)
     held[format] = credential
   }
