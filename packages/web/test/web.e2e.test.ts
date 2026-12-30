@@ -19,6 +19,10 @@ import { DEPLOYMENT_ATTESTER, OWN_ATTESTER } from '../src/lib/settings.js'
 const captureWalletUrl = process.env.CAPTURE_WALLET_URL?.replace(/\/$/, '')
 const chromePath = process.env.WEB_E2E_CHROME ?? chromium.executablePath()
 const runnable = Boolean(captureWalletUrl) && existsSync(chromePath)
+// Skipped, these tests leave a green check that says nothing about the web wallet: in CI a missing Chromium is a failure.
+if (captureWalletUrl && !runnable && process.env.GITHUB_ACTIONS === 'true') {
+  throw new Error(`No Chromium at ${chromePath}: the e2e job installs it before the tests (.github/workflows/ci.yml)`)
+}
 
 const SESSION = {
   issuer_configuration_id: 'eu-pid-jwt-proof-only',
