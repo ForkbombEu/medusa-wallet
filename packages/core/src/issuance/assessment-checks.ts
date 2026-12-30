@@ -666,7 +666,8 @@ export function requestEncryptionKeyProblems(
   encryption: Json,
 ): { message: string; severity: FindingSeverity; spec: string }[] {
   const keys = isObject(encryption.jwks) && Array.isArray(encryption.jwks.keys) ? encryption.jwks.keys : []
-  const problems = acceptedJwks(encryption.jwks).problems.map(({ key, message, severity, spec }) => ({
+  const required = { kid: `${VCI} §12.2.4`, alg: `${VCI} §10` }
+  const problems = acceptedJwks(encryption.jwks, () => required).problems.map(({ key, message, severity, spec }) => ({
     message: `${key} of credential_request_encryption.jwks has ${message}`,
     severity,
     spec,
@@ -676,7 +677,7 @@ export function requestEncryptionKeyProblems(
     const message = 'a key of credential_request_encryption.jwks has no alg'
     problems.push({ message, severity: 'error', spec: `${VCI} §10` })
   }
-  const kids = objects.map((key) => key.kid).filter((kid) => typeof kid === 'string')
+  const kids = objects.map((key) => key.kid).filter((kid) => typeof kid === 'string' && kid !== '')
   if (new Set(kids).size !== kids.length) {
     const message = 'two keys of credential_request_encryption.jwks have the same kid'
     problems.push({ message, severity: 'error', spec: `${VCI} §12.2.4` })
