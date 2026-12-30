@@ -213,4 +213,4 @@ WEB_E2E_CHROME=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome \
   pnpm exec vitest run --project e2e packages/web
 ```
 
-It is skipped when `CAPTURE_WALLET_URL` is unset or no Chromium is found (`WEB_E2E_CHROME`, else the revision `playwright-core` expects).
+It is skipped when `CAPTURE_WALLET_URL` is unset or no Chromium is found (`WEB_E2E_CHROME`, else the revision `playwright-core` expects, which `pnpm --filter @medusa-wallet/web exec playwright-core install --no-shell chromium` downloads). CI installs that revision, and there a missing Chromium fails the run instead of skipping these tests.

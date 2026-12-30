@@ -61,4 +61,6 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
       - run: task install
+      # The revision playwright-core expects, for web.e2e.test.ts; the runner image has the libraries it needs.
+      - run: pnpm --filter @medusa-wallet/web exec playwright-core install --no-shell chromium
       - run: task test:e2e
