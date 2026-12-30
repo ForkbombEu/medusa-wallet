@@ -345,7 +345,7 @@ export function createReceiptVerification(agent: MedusaAgent): ReceiptVerificati
           credentialFinding(
             'types_mixed',
             `one credential response holds credentials of several types (\`${name}\` ${types.join(', ')}), not of the one configuration requested: medusa stores one credential for each type`,
-            'OpenID4VCI 1.0 §8',
+            'OpenID4VCI 1.0 §3.3.2, §8.3',
             'warning',
           ),
         )

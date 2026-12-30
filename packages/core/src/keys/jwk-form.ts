@@ -24,11 +24,18 @@ export function isDerSequence(value: unknown): value is string {
   return length >= 0x80 && bytes.length === 2 + size + length
 }
 
-/** The string parameters of a JWK (RFC 7517 §4, RFC 7518 §6), `kty` aside, each of which must not be empty. */
-const STRING_PARAMETERS = [
-  ...['use', 'alg', 'kid', 'x5u', 'x5t', 'x5t#S256', 'crv', 'x', 'y'],
-  ...['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi', 'k'],
-]
+/** The string parameters of any JWK (RFC 7517 §4), `kty` aside, and of its key (RFC 7518 §6): the libraries want none empty. */
+const COMMON_PARAMETERS = ['use', 'alg', 'kid', 'x5u', 'x5t', 'x5t#S256']
+const KEY_PARAMETERS = ['crv', 'x', 'y', 'n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi', 'k']
+
+/**
+ * The parameters of a public key whose value cannot be empty, by `kty`: an EC coordinate MUST be the full size of one
+ * (RFC 7518 §6.2.1.2, §6.2.1.3), and an RSA integer has at least one octet (§2, Base64urlUInt).
+ */
+const NEVER_EMPTY: Record<string, { parameters: readonly string[]; spec: string }> = {
+  EC: { parameters: ['x', 'y'], spec: 'RFC 7518 §6.2.1' },
+  RSA: { parameters: ['n', 'e'], spec: 'RFC 7518 §2, §6.3.1' },
+}
 
 export interface JwkProblem {
   parameter: string
@@ -38,9 +45,10 @@ export interface JwkProblem {
 }
 
 /**
- * `jwk` without the parameters the libraries refuse it for, and what is wrong with each: an empty string (a `warning`:
- * RFC 7517 gives no value a MUST), and an `x5c` that is no chain of certificates (an `error`: its first "MUST" be the
- * certificate of the key, §4.7). The key itself is as before. A value of another type is left for the library to refuse.
+ * `jwk` without the parameters the libraries refuse it for, and what is wrong with each: an empty string (a `warning`,
+ * since no MUST of RFC 7517 rules it out, but an `error` for `NEVER_EMPTY`), and an `x5c` that is no chain of
+ * certificates (an `error`: the first "MUST" be the certificate of the key, RFC 7517 §4.7). The key itself is as before.
+ * A value of another type is left for the library to refuse.
  */
 export function acceptedJwk(jwk: Record<string, unknown>): { jwk: Record<string, unknown>; problems: JwkProblem[] } {
   const accepted = { ...jwk }
@@ -49,8 +57,14 @@ export function acceptedJwk(jwk: Record<string, unknown>): { jwk: Record<string,
     delete accepted[parameter]
     problems.push({ parameter, severity, message, spec })
   }
-  for (const parameter of STRING_PARAMETERS) {
+  for (const parameter of COMMON_PARAMETERS) {
     if (jwk[parameter] === '') drop(parameter, 'warning', `an empty ${parameter}`, 'RFC 7517 §4')
+  }
+  const never = NEVER_EMPTY[String(jwk.kty)]
+  for (const parameter of KEY_PARAMETERS) {
+    if (jwk[parameter] !== '') continue
+    if (never?.parameters.includes(parameter)) drop(parameter, 'error', `an empty ${parameter}`, never.spec)
+    else drop(parameter, 'warning', `an empty ${parameter}`, 'RFC 7518 §6')
   }
   if (Array.isArray(jwk.key_ops) && jwk.key_ops.includes('')) {
     drop('key_ops', 'warning', 'an empty value in key_ops', 'RFC 7517 §4.3')

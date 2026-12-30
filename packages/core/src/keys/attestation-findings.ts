@@ -269,9 +269,9 @@ function claimFindings(what: string, { payload }: DecodedJws, now: Date): Findin
   else if (typeof iat === 'number' && iat - SKEW_SECONDS > now.getTime() / 1000) {
     findings.push(finding('iat_future', `${what} was issued in the future, at ${isoDate(iat)}`, `${D1}, F.4`))
   }
-  const malformed = (claim: string, form: string) =>
+  const malformed = (claim: string, form: string, spec = D1) =>
     findings.push(
-      finding('claim_malformed', `${what} has a ${claim} that is not ${form}: ${JSON.stringify(payload[claim])}`, D1),
+      finding('claim_malformed', `${what} has a ${claim} that is not ${form}: ${JSON.stringify(payload[claim])}`, spec),
     )
   for (const claim of ['iat', 'exp']) {
     if (payload[claim] !== undefined && !Number.isInteger(payload[claim])) malformed(claim, 'an integer')
@@ -283,10 +283,14 @@ function claimFindings(what: string, { payload }: DecodedJws, now: Date): Findin
     malformed('certification', 'a URL')
   }
   if (status !== undefined && !isObject(status)) malformed('status', 'a JSON object')
-  for (const claim of ['iss', 'sub', 'jti']) {
+  for (const [claim, spec] of [
+    ['iss', 'RFC 7519 §4.1.1'],
+    ['sub', 'RFC 7519 §4.1.2'],
+    ['jti', 'RFC 7519 §4.1.7'],
+  ] as const) {
     const value = payload[claim]
     if (value !== undefined && (typeof value !== 'string' || (claim === 'jti' && value === ''))) {
-      malformed(claim, claim === 'jti' ? 'a non-empty string' : 'a string')
+      malformed(claim, claim === 'jti' ? 'a non-empty string' : 'a string', spec)
     }
   }
   const { cnf } = payload
@@ -294,7 +298,9 @@ function claimFindings(what: string, { payload }: DecodedJws, now: Date): Findin
     const confirmation = isObject(cnf) ? cnf : {}
     const named = ['jwk', 'jwe', 'jku', 'jkt'].filter((name) => confirmation[name] !== undefined)
     if (!isObject(cnf) || named.length > 1 || (confirmation.jwk !== undefined && confirmation.kid !== undefined)) {
-      malformed('cnf', 'the name of one key, once (RFC 7800 §3.1)')
+      // RFC 7800 §3.1 allows one key, and at most one of `jwk`, `jwe` and `jku`; a `kid` or `jkt` beside a `jwk` may
+      // name the same key, which the library refuses all the same.
+      malformed('cnf', 'an object that names one key in one way', 'RFC 7800 §3.1')
     } else if (hasPrivateKey(confirmation.jwk)) {
       // Not the claim itself: the log keeps it, and no message repeats a private key.
       findings.push(finding('claim_malformed', `${what} has a cnf whose jwk holds a private key`, 'RFC 7800 §3.2'))
