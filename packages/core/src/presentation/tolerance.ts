@@ -89,7 +89,7 @@ export function acceptedRequest(request: Record<string, unknown>): AcceptedReque
     )
   }
   if (isObject(request.client_metadata)) {
-    const metadata = acceptedClientMetadata(request.client_metadata)
+    const metadata = acceptedClientMetadata(request.client_metadata, request.response_mode)
     accepted.client_metadata = metadata.clientMetadata
     findings.push(...metadata.findings)
   }
@@ -138,8 +138,20 @@ const JARM_ALGORITHMS = [
   'authorization_encrypted_response_enc',
 ]
 
+/**
+ * What OpenID4VP 1.0 requires of a key of `client_metadata.jwks`: a `kid` of each (§5.1), and an `alg` of one the
+ * response may be encrypted to (§8.3), so not of a key for signatures, nor when the response goes in clear.
+ */
+const requiredOf = (responseMode: unknown) => (key: Record<string, unknown>) => ({
+  kid: `${VP} §5.1`,
+  ...(['direct_post.jwt', 'dc_api.jwt'].includes(String(responseMode)) && key.use !== 'sig' && { alg: `${VP} §8.3` }),
+})
+
 /** `client_metadata` as the library takes it, for a response encrypted to one of its keys too. */
-export function acceptedClientMetadata(metadata: Record<string, unknown>): {
+export function acceptedClientMetadata(
+  metadata: Record<string, unknown>,
+  responseMode: unknown,
+): {
   clientMetadata: Record<string, unknown>
   findings: Finding[]
 } {
@@ -147,7 +159,7 @@ export function acceptedClientMetadata(metadata: Record<string, unknown>): {
   const findings: Finding[] = []
   const found = (code: string, severity: FindingSeverity, message: string, spec: string) =>
     findings.push(requestFinding(`client_metadata.${code}`, severity, message, spec))
-  const { jwks, problems } = acceptedJwks(metadata.jwks)
+  const { jwks, problems } = acceptedJwks(metadata.jwks, requiredOf(responseMode))
   if (problems.length > 0) accepted.jwks = jwks
   for (const { key, severity, message, spec } of problems) {
     found('jwk_malformed', severity, `${key} of client_metadata.jwks has ${message}: medusa leaves it out`, spec)

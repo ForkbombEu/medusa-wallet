@@ -198,6 +198,14 @@ describe.each(platforms)('an issuer the libraries refuse, on the %s platform', (
         delete key.alg
       }),
     ],
+    ...['kid', 'alg', 'crv'].map((parameter): (typeof cases)[number] => [
+      `an encryption key with an empty ${parameter}`,
+      'vci.issuer_metadata.encryption_invalid',
+      'error',
+      encryption((_parameters, key) => {
+        key[parameter] = ''
+      }),
+    ]),
     [
       'two encryption keys of one kid',
       'vci.issuer_metadata.encryption_invalid',
@@ -347,6 +355,28 @@ describe.each(platforms)('an issuer the libraries refuse, on the %s platform', (
         }),
     ],
   ]
+
+  it('names the text that requires what is empty in its encryption keys, once each', async () => {
+    encryption((parameters, key) => {
+      parameters.jwks = {
+        keys: [
+          { ...key, kid: '' },
+          { ...key, kid: '' },
+          { ...key, alg: '' },
+        ],
+      }
+    })()
+    await open()
+
+    const { findings } = await wallet.issuance.resolveOffer(issuer.offer('pre-authorized_code'))
+
+    const ofKeys = findings.filter(({ code }) => code === 'vci.issuer_metadata.encryption_invalid')
+    expect(ofKeys.map(({ severity, spec }) => [severity, spec])).toEqual([
+      ['error', 'OpenID4VCI 1.0 §12.2.4'],
+      ['error', 'OpenID4VCI 1.0 §12.2.4'],
+      ['error', 'OpenID4VCI 1.0 §10'],
+    ])
+  })
 
   it.each(cases)('receives from one with %s, and reports it', async (_case, code, severity, arrange, flow) => {
     arrange()

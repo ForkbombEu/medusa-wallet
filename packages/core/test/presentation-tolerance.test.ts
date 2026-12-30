@@ -103,8 +103,27 @@ const cases: Case[] = [
   [
     'another key with an empty kid',
     'vp.client_metadata.jwk_malformed',
-    'warning',
+    'error',
     withKey({}, [{ kty: 'EC', crv: 'P-256', use: 'sig', kid: '' }]),
+  ],
+  ['an encryption key with an empty alg', 'vp.client_metadata.jwk_malformed', 'error', withKey({ alg: '' })],
+  [
+    'an encryption key with an empty alg, answered in clear',
+    'vp.client_metadata.jwk_malformed',
+    'warning',
+    (holder) => ({ ...withKey({ alg: '' })(holder), responseMode: 'direct_post' }),
+  ],
+  [
+    'a signature key with an empty alg',
+    'vp.client_metadata.jwk_malformed',
+    'warning',
+    withKey({}, [{ kty: 'EC', crv: 'P-256', use: 'sig', kid: 'other', alg: '' }]),
+  ],
+  [
+    'another key with an empty crv',
+    'vp.client_metadata.jwk_malformed',
+    'error',
+    withKey({}, [{ kty: 'EC', crv: '', use: 'sig', kid: 'other', x: 'AA', y: 'AA' }]),
   ],
   [
     'another key with an empty x',
@@ -193,6 +212,19 @@ describe('a request the library refuses', () => {
     await expect(holder.wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
   })
 
+  it('names the text that requires what is empty in an encryption key, once each', async () => {
+    const holder = await open()
+    const { uri } = await holder.request({ dcqlQuery: QUERY, ...withKey({ kid: '', alg: '' })(holder) })
+
+    const { findings } = await holder.wallet.presentation.resolveRequest(uri)
+
+    const ofKey = findings.filter(({ code }) => code.startsWith('vp.client_metadata.jwk_'))
+    expect(ofKey.map(({ severity, spec }) => [severity, spec]).sort()).toEqual([
+      ['error', 'OpenID4VP 1.0 §5.1'],
+      ['error', 'OpenID4VP 1.0 §8.3'],
+    ])
+  })
+
   it('declines one with a malformed encryption key, encrypted', async () => {
     const holder = await open()
     const { uri } = await holder.request({ dcqlQuery: QUERY, ...withKey({ x5c: [NOT_DER] })(holder) })
@@ -276,6 +308,11 @@ describe('a DC API request the library refuses', () => {
         responseMode: 'dc_api.jwt',
         parameters: withKey({ x5c: [NOT_DER] })(holder).parameters ?? {},
       }),
+    ],
+    [
+      'unsigned, with an encryption key with an empty alg',
+      'vp.client_metadata.jwk_malformed',
+      (holder) => ({ responseMode: 'dc_api.jwt', parameters: withKey({ alg: '' })(holder).parameters ?? {} }),
     ],
     [
       'with padded transaction_data',
