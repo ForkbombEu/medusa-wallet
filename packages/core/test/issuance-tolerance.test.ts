@@ -77,11 +77,13 @@ describe.each(platforms)('an issuer the libraries refuse, on the %s platform', (
       const holder = holderOf((await request.json()) as Json)
       return Response.json({ credentials: [{ credential: await testIssuer.sdJwtVc(undefined, holder) }] })
     }
-    issuer.routes[`${FAKE_ISSUER}/authorize`] = () =>
-      new Response(null, {
-        status: 302,
-        headers: { location: `${DEFAULT_REDIRECT_URI}?code=code-1&iss=${encodeURIComponent(FAKE_ISSUER)}` },
-      })
+    // Returns the `state` pushed, as RFC 6749 §4.1.2 requires: what is wrong with this issuer is elsewhere.
+    issuer.routes[`${FAKE_ISSUER}/authorize`] = async () => {
+      const pushed = issuer.requests.findLast((request) => request.url === PAR)
+      const state = new URLSearchParams(await pushed?.clone().text()).get('state') ?? ''
+      const answer = new URLSearchParams({ code: 'code-1', iss: FAKE_ISSUER, state })
+      return new Response(null, { status: 302, headers: { location: `${DEFAULT_REDIRECT_URI}?${answer}` } })
+    }
   })
   afterEach(async () => {
     await wallet?.close()
