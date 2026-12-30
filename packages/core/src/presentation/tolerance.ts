@@ -66,7 +66,7 @@ export function acceptedRequest(request: Record<string, unknown>): AcceptedReque
         'request.nonce_empty',
         'error',
         'the nonce is empty: nothing ties the presentation to this request, so it can be replayed',
-        `${VP} §5.2`,
+        `${VP} §5.2, RFC 6749 §3.1`,
       ),
     )
   }
