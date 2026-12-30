@@ -89,7 +89,7 @@ export interface Issuance {
    * Exchanges the code in `redirectUrl`, the URL the authorization server redirected to, for an access token,
    * then stores every credential the issuer returns. A `state` missing from `redirectUrl`, or not the session's, is an
    * `error` finding (`vci.authorization_response.state_missing`, `.state_mismatch`). Strict mode for `issuance` refuses
-   * it; otherwise the code is sent when PKCE binds it to this session, and refused (IssuanceError) when nothing does.
+   * it before the code is sent anywhere; otherwise the issuance goes on, with or without PKCE.
    */
   completeAuthorization(session: AuthorizationSession, redirectUrl: string): Promise<Credential[]>
   /**
@@ -602,34 +602,22 @@ export function createIssuance(
   /**
    * Checks the `state` of the authorization response before its code is used. An error response has no code to protect:
    * its own error, which the caller reads next, is the failure, the finding kept. Strict mode for `issuance` refuses a
-   * wrong `state`. Without it, the response is still used, with the finding, where someone else's code could not
-   * be redeemed: `followed`, medusa itself was redirected to it from the URL it opened, or the session has a PKCE code
-   * verifier, which the token endpoint compares with the challenge the code was issued for (RFC 7636 §4.6). A URL handed
-   * in for a session without PKCE is refused: `state` is then all that ties the code to this login (RFC 6749 §10.12).
+   * wrong `state`. Without it the response is still used, with the finding, also in a session without PKCE, where RFC
+   * 6749 §10.12 and RFC 9700 §2.1 would have it refused: a deliberate deviation (STANDARDS.md, To confirm).
    */
-  function checkState(exchange: Exchange, session: AuthorizationSession, redirectUrl: string, followed: boolean) {
-    const finding = stateFinding(redirectUrl, session.state)
+  function checkState(exchange: Exchange, session: AuthorizationSession, redirectUrl: string) {
+    const finding = stateFinding(redirectUrl, session)
     if (!finding) return
     recorder.report(finding)
     if (!new URL(redirectUrl).searchParams.has('code')) return
     const refused = strictRefusals(strict, [finding])
     if (refused.length > 0) throw new StrictModeError(refused, { exchangeId: exchange.id })
-    if (followed || session.codeVerifier !== undefined) return
-    throw new IssuanceError(
-      `Authorization refused: ${finding.message}. The authorization server supports no PKCE, so its code could be someone else's`,
-      undefined,
-    )
   }
 
-  async function complete(
-    exchange: Exchange,
-    session: AuthorizationSession,
-    redirectUrl: string,
-    { followed = false } = {},
-  ) {
+  async function complete(exchange: Exchange, session: AuthorizationSession, redirectUrl: string) {
     const { resolvedCredentialOffer, dpop } = fromAuthorizationSession(session)
     const token = await recorder.step('authorization', async () => {
-      checkState(exchange, session, redirectUrl, followed)
+      checkState(exchange, session, redirectUrl)
       let code: string
       try {
         code = holder.parseAuthorizationCodeFromAuthorizationResponse({
@@ -773,7 +761,7 @@ export function createIssuance(
             allowInsecureHttp: agent.config.allowInsecureHttpUrls,
           }),
         )
-        return complete(exchange, session, redirectUrl, { followed: true })
+        return complete(exchange, session, redirectUrl)
       })
     },
   }
