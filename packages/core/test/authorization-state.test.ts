@@ -26,6 +26,8 @@ const PAR = `${FAKE_ISSUER}/par`
 const TOKEN = `${FAKE_ISSUER}/token`
 const MISSING = 'vci.authorization_response.state_missing'
 const MISMATCH = 'vci.authorization_response.state_mismatch'
+const UNBOUND =
+  "without PKCE nothing else ties the code to this login, so the credential received may be someone else's"
 
 let testIssuer: TestIssuer
 beforeAll(async () => {
@@ -120,26 +122,24 @@ describe('authorization state', () => {
       expect(stateCodes(await lastExchange())).toEqual([])
     })
 
-    it.each(WRONG)(
-      'whose state %s is completed with an error finding: PKCE binds the code',
-      async (_name, states, code) => {
-        const { session } = await start()
+    it.each(WRONG)('whose state %s is completed with an error finding', async (_name, states, code) => {
+      const { session } = await start()
 
-        const url = answer(session, states(String(session.state)))
-        await expect(wallet.issuance.completeAuthorization(session, url)).resolves.toHaveLength(1)
+      const url = answer(session, states(String(session.state)))
+      await expect(wallet.issuance.completeAuthorization(session, url)).resolves.toHaveLength(1)
 
-        const exchange = await lastExchange()
-        expect(stateCodes(exchange)).toEqual([code])
-        expect(exchange?.findings.find((finding) => finding.code === code)).toMatchObject({
-          severity: 'error',
-          area: 'issuance',
-          step: 'authorization',
-          spec: 'RFC 6749 §4.1.2, §10.12',
-        })
-        const token = new URLSearchParams(await sentTo(TOKEN)[0]?.text())
-        expect(token.get('code_verifier')).toBe(session.codeVerifier)
-      },
-    )
+      const exchange = await lastExchange()
+      expect(stateCodes(exchange)).toEqual([code])
+      expect(exchange?.findings.find((finding) => finding.code === code)).toMatchObject({
+        severity: 'error',
+        area: 'issuance',
+        step: 'authorization',
+        spec: 'RFC 6749 §4.1.2, §10.12',
+      })
+      expect(exchange?.findings.find((finding) => finding.code === code)?.message).not.toContain(UNBOUND)
+      const token = new URLSearchParams(await sentTo(TOKEN)[0]?.text())
+      expect(token.get('code_verifier')).toBe(session.codeVerifier)
+    })
 
     it.each(WRONG)('whose state %s is refused in strict mode, its code sent nowhere', async (_name, states, code) => {
       await open({ strict: { enabled: true, areas: ['issuance'] } })
@@ -157,9 +157,29 @@ describe('authorization state', () => {
     })
 
     it.each(WRONG)(
-      'whose state %s is refused without PKCE: nothing else ties the code to the login',
+      "whose state %s is completed without PKCE too, the finding saying the credential may be someone else's",
       async (_name, states, code) => {
         await advertise({ code_challenge_methods_supported: undefined })
+        const { session } = await start()
+        expect(session.codeVerifier).toBeUndefined()
+
+        const url = answer(session, states(String(session.state)))
+        await expect(wallet.issuance.completeAuthorization(session, url)).resolves.toHaveLength(1)
+
+        expect(await wallet.credentials.list()).toHaveLength(1)
+        const exchange = await lastExchange()
+        expect(stateCodes(exchange)).toEqual([code])
+        const finding = exchange?.findings.find((finding) => finding.code === code)
+        expect(finding).toMatchObject({ severity: 'error', area: 'issuance' })
+        expect(finding?.message).toContain(UNBOUND)
+      },
+    )
+
+    it.each(WRONG)(
+      'whose state %s is refused in strict mode without PKCE, its code sent nowhere',
+      async (_name, states, code) => {
+        await advertise({ code_challenge_methods_supported: undefined })
+        await open({ strict: { enabled: true, areas: ['issuance'] } })
         const { session } = await start()
         expect(session.codeVerifier).toBeUndefined()
 
@@ -167,10 +187,11 @@ describe('authorization state', () => {
           .completeAuthorization(session, answer(session, states(String(session.state))))
           .catch((thrown: unknown) => thrown)
 
-        expect(error).toBeInstanceOf(IssuanceError)
-        expect((error as IssuanceError).message).toMatch(/^Authorization refused: .*could be someone else's$/)
-        expect(stateCodes(await lastExchange())).toEqual([code])
+        expect(error).toBeInstanceOf(StrictModeError)
+        expect((error as StrictModeError).findings.map((finding) => finding.code)).toEqual([code])
         expect(sentTo(TOKEN)).toEqual([])
+        expect(await wallet.credentials.list()).toEqual([])
+        expect(await lastExchange()).toMatchObject({ status: 'failed' })
       },
     )
 
@@ -223,7 +244,7 @@ describe('authorization state', () => {
       expect(stateCodes(await lastExchange())).toEqual(codes)
     })
 
-    it('goes on without PKCE too: medusa was redirected by the server it asked', async () => {
+    it('goes on without PKCE too', async () => {
       await advertise({ code_challenge_methods_supported: undefined })
       approve(() => undefined)
 

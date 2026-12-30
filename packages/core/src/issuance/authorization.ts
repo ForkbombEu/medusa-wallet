@@ -109,19 +109,28 @@ export const newState = (): string => base64UrlEncode(crypto.getRandomValues(new
  * What is wrong with the `state` of an authorization response, an error response included; undefined when it is the one
  * sent, or none was. RFC 6749 §4.1.2 and §4.1.2.1 have the authorization server return the exact value it received, once
  * (§3.1): an `error`, so strict mode for `issuance` refuses the response before its code is sent anywhere.
+ * Without PKCE, `state` is all that ties a code to the login, and the message says so.
  */
-export function stateFinding(redirectUrl: string, sent: string | undefined): Finding | undefined {
+export function stateFinding(
+  redirectUrl: string,
+  { state: sent, codeVerifier }: AuthorizationSession,
+): Finding | undefined {
   if (sent === undefined) return undefined
   const returned = new URL(redirectUrl).searchParams.getAll('state')
   if (returned.length === 1 && returned[0] === sent) return undefined
   const problem = returned.length === 0 ? 'missing' : 'mismatch'
+  const answer =
+    returned.length === 0
+      ? 'the authorization response carries no state, though the authorization request sent one: nothing says it answers the request medusa made'
+      : `the authorization response carries state ${returned.map((value) => JSON.stringify(value)).join(' and ')}, not the one medusa sent: it may answer a request medusa did not make`
+  const unbound =
+    codeVerifier === undefined
+      ? "; without PKCE nothing else ties the code to this login, so the credential received may be someone else's"
+      : ''
   return {
     code: `vci.authorization_response.state_${problem}`,
     severity: 'error',
-    message:
-      returned.length === 0
-        ? 'the authorization response carries no state, though the authorization request sent one: nothing says it answers the request medusa made'
-        : `the authorization response carries state ${returned.map((value) => JSON.stringify(value)).join(' and ')}, not the one medusa sent: it may answer a request medusa did not make`,
+    message: `${answer}${unbound}`,
     spec: 'RFC 6749 §4.1.2, §10.12',
     step: 'authorization',
     area: 'issuance',
