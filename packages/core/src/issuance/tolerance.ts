@@ -183,7 +183,9 @@ const ANSWERS: Record<AnswerKind, AnswerRules> = {
   interactive: {
     name: 'interactive authorization',
     prefix: 'vci.interactive_response',
-    spec: 'OpenID4VCI 1.1 (draft), Interactive Authorization Endpoint',
+    // The draft the library implements. Later ones build on the authorization challenge endpoint instead, and have the
+    // server leave `auth_session` out when it sends the wallet to the web (editor's draft of 10 December 2026, §6.2.1.2).
+    spec: "OpenID4VCI 1.1 editor's draft of 17 February 2026 §6.2",
     optional: [],
     // medusa never answers the session: it only follows the redirect.
     standIn: { auth_session: STAND_IN },
@@ -192,7 +194,8 @@ const ANSWERS: Record<AnswerKind, AnswerRules> = {
   challenge: {
     name: 'authorization challenge',
     prefix: 'vci.challenge_response',
-    spec: 'draft-ietf-oauth-first-party-apps',
+    // `presentation` is the library's: the draft does not define it.
+    spec: 'draft-ietf-oauth-first-party-apps-04 §5.2',
     optional: ['auth_session', 'presentation', 'request_uri'],
     required: ['authorization_code'],
   },
@@ -200,6 +203,7 @@ const ANSWERS: Record<AnswerKind, AnswerRules> = {
     name: 'token',
     prefix: 'vci.token_response',
     spec: 'RFC 6749 §5.1',
+    // `c_nonce` is of the OpenID4VCI drafts before the Nonce Endpoint, here and in the credential response.
     optional: ['scope', 'refresh_token', 'c_nonce'],
     // Nothing reads it: the credential request goes with DPoP when the server supports it, with Bearer otherwise.
     standIn: { token_type: 'Bearer' },

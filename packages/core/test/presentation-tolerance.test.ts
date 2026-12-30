@@ -81,6 +81,12 @@ const cases: Case[] = [
     }),
   ],
   [
+    'a verifier_attestations without format',
+    'vp.request.verifier_info_invalid',
+    'warning',
+    () => ({ parameters: { verifier_attestations: [{ format: '', data: 'x' }] } }),
+  ],
+  [
     'a jwks_uri over http',
     'vp.client_metadata.jwks_uri_not_https',
     'warning',
@@ -99,6 +105,12 @@ const cases: Case[] = [
     'vp.client_metadata.jwk_malformed',
     'warning',
     withKey({}, [{ kty: 'EC', crv: 'P-256', use: 'sig', kid: '' }]),
+  ],
+  [
+    'another key with an empty x',
+    'vp.client_metadata.jwk_malformed',
+    'error',
+    withKey({}, [{ kty: 'EC', crv: 'P-256', use: 'sig', kid: 'other', x: '', y: 'AA' }]),
   ],
   [
     'transaction_data in padded base64',
@@ -177,7 +189,7 @@ describe('a request the library refuses', () => {
     const request = await holder.wallet.presentation.resolveRequest(uri.replace(/client_id=[^&]*/, 'client_id='))
 
     expect(severities(request.findings, 'vp.request.client_id_mismatch')).toEqual(['error'])
-    expect(severities(request.findings, 'vp.request.empty_parameter')).toEqual(['warning'])
+    expect(severities(request.findings, 'vp.request.empty_parameter')).toEqual(['error'])
     await expect(holder.wallet.presentation.present(request)).resolves.toMatchObject({ ok: true })
   })
 

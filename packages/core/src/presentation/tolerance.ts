@@ -31,12 +31,13 @@ const OPTIONAL_PARAMETERS = ['scope', 'wallet_nonce']
 /** The parameters medusa looks at in a request by value or by reference (RFC 9101 §5). */
 const OUTER_PARAMETERS = ['client_id', 'scope']
 
+/** An `error` for the `client_id` beside a Request Object, which RFC 9101 §5 requires; the others are optional. */
 const emptyParameter = (name: string) =>
   requestFinding(
     'request.empty_parameter',
-    'warning',
+    name === 'client_id' ? 'error' : 'warning',
     `the request has an empty ${name}: medusa reads it as absent`,
-    'RFC 6749 §3.1',
+    name === 'client_id' ? 'RFC 6749 §3.1, RFC 9101 §5' : 'RFC 6749 §3.1',
   )
 
 /** The URI of a request by value or by reference without its empty parameters. */
@@ -76,12 +77,14 @@ export function acceptedRequest(request: Record<string, unknown>): AcceptedReque
     if (kept.length === entries.length) continue
     if (kept.length > 0) accepted[name] = kept
     else delete accepted[name]
+    // `verifier_attestations` is the drafts' name: OpenID4VP 1.0 has the wallet ignore a parameter it does not define.
+    const final = name === 'verifier_info'
     findings.push(
       requestFinding(
         'request.verifier_info_invalid',
-        'error',
+        final ? 'error' : 'warning',
         `an entry of ${name} has an empty format: medusa leaves it out`,
-        `${VP} §5.1`,
+        final ? `${VP} §5.1` : `${VP} §5`,
       ),
     )
   }
@@ -96,7 +99,7 @@ export function acceptedRequest(request: Record<string, unknown>): AcceptedReque
     entries.forEach(({ problem }, index) => {
       if (problem === undefined) return
       const message = `transaction_data ${index + 1} ${problem}`
-      findings.push(requestFinding('transaction_data.malformed', 'error', message, `${VP} §5.1`))
+      findings.push(requestFinding('transaction_data.malformed', 'error', message, `${VP} §2, §5.1`))
     })
   }
   return findings.length > 0 ? { request: accepted, findings } : { request, findings }
@@ -152,12 +155,12 @@ export function acceptedClientMetadata(metadata: Record<string, unknown>): {
   const { jwks_uri: uri } = metadata
   if (typeof uri === 'string' && URL.canParse(uri) && !/^https:/i.test(uri)) {
     delete accepted.jwks_uri
-    // Not a parameter of OpenID4VP 1.0: medusa reads the keys of `jwks` only.
+    // Not a parameter of OpenID4VP 1.0, which has the wallet ignore it (§5.1); RFC 7591 §2 defines it, without asking https.
     found(
       'jwks_uri_not_https',
       'warning',
       `client_metadata.jwks_uri ${uri} is not https, and medusa ignores it`,
-      'RFC 7591 §2',
+      `${VP} §5.1`,
     )
   }
   for (const name of JARM_ALGORITHMS) {

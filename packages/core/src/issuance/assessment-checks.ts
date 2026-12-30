@@ -662,21 +662,24 @@ export function issuerMetadataFindings(
 }
 
 /** What is wrong with `credential_request_encryption.jwks`, key by key, which the libraries refuse the metadata for. */
-export function requestEncryptionKeyProblems(encryption: Json): { message: string; severity: FindingSeverity }[] {
+export function requestEncryptionKeyProblems(
+  encryption: Json,
+): { message: string; severity: FindingSeverity; spec: string }[] {
   const keys = isObject(encryption.jwks) && Array.isArray(encryption.jwks.keys) ? encryption.jwks.keys : []
-  const problems: { message: string; severity: FindingSeverity }[] = acceptedJwks(encryption.jwks).problems.map(
-    ({ key, message, severity }) => ({
-      message: `${key} of credential_request_encryption.jwks has ${message}`,
-      severity,
-    }),
-  )
+  const problems = acceptedJwks(encryption.jwks).problems.map(({ key, message, severity, spec }) => ({
+    message: `${key} of credential_request_encryption.jwks has ${message}`,
+    severity,
+    spec,
+  }))
   const objects = keys.filter(isObject)
   if (objects.some((key) => typeof key.alg !== 'string')) {
-    problems.push({ message: 'a key of credential_request_encryption.jwks has no alg', severity: 'error' })
+    const message = 'a key of credential_request_encryption.jwks has no alg'
+    problems.push({ message, severity: 'error', spec: `${VCI} §10` })
   }
   const kids = objects.map((key) => key.kid).filter((kid) => typeof kid === 'string')
   if (new Set(kids).size !== kids.length) {
-    problems.push({ message: 'two keys of credential_request_encryption.jwks have the same kid', severity: 'error' })
+    const message = 'two keys of credential_request_encryption.jwks have the same kid'
+    problems.push({ message, severity: 'error', spec: `${VCI} §12.2.4` })
   }
   return problems
 }
@@ -694,8 +697,8 @@ export const issuerInfoAccepted = (value: unknown): boolean =>
 
 function encryptionFindings(metadata: Json): Finding[] {
   const found: Finding[] = []
-  const invalid = (message: string, severity: FindingSeverity = 'error') =>
-    found.push(assessmentFinding('vci.issuer_metadata.encryption_invalid', severity, message, `${VCI} §12.2.4`))
+  const invalid = (message: string, severity: FindingSeverity = 'error', spec = `${VCI} §12.2.4`) =>
+    found.push(assessmentFinding('vci.issuer_metadata.encryption_invalid', severity, message, spec))
   const request = metadata.credential_request_encryption
   if (request !== undefined) {
     if (!isObject(request)) invalid('credential_request_encryption is not an object')
@@ -705,7 +708,7 @@ function encryptionFindings(metadata: Json): Finding[] {
       else if (!keys.every((key) => isObject(key) && typeof key.kid === 'string')) {
         invalid('a key of credential_request_encryption.jwks has no kid')
       }
-      for (const { message, severity } of requestEncryptionKeyProblems(request)) invalid(message, severity)
+      for (const { message, severity, spec } of requestEncryptionKeyProblems(request)) invalid(message, severity, spec)
       if (!isNonEmptyStringArray(request.enc_values_supported)) {
         invalid('credential_request_encryption has no non-empty enc_values_supported')
       }
@@ -910,8 +913,9 @@ const supportsGrant = (metadata: Json, grant: string): boolean =>
 export const SIGNING_ALGORITHMS: Record<string, string> = {
   dpop_signing_alg_values_supported: 'RFC 9449 §4.2, §5.1',
   introspection_endpoint_auth_signing_alg_values_supported: 'RFC 8414 §2',
-  client_attestation_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth',
-  client_attestation_pop_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth',
+  // The draft bans `none` from these lists in client metadata (§9) only; a server must refuse an attestation under it.
+  client_attestation_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth-12 §7.1, §8',
+  client_attestation_pop_signing_alg_values_supported: 'draft-ietf-oauth-attestation-based-client-auth-12 §7.2, §8',
 }
 
 export const namesNoAlgorithm = (alg: unknown) =>
